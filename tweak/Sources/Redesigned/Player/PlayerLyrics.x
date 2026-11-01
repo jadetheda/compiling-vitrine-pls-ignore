@@ -66,6 +66,7 @@ static BOOL sg_alone;                       // the lines have the player to them
 static BOOL sg_touching;                    // a finger is on the player, which holds the clock (SGRPlayerTouchWatcher)
 static NSTimer *sg_rest;
 static __weak UIGestureRecognizer *sg_wake; // on the player, on while alone: the tap that brings the controls back
+static CGRect sg_lastValidCoverFrame;       // fallback while the player's cover list is hidden or laying out
 
 SGRLyricsHide SGRLyricsHideMode(void) {
     NSInteger stored = SGInt(SGRKeyLyricsAutoHide, -1);
@@ -190,12 +191,30 @@ static CGRect untransformed(UIView *view, UIView *host) {
     return CGRectOffset(frame, -t.tx, -t.ty);
 }
 
+static CGRect validCoverFrameIn(UIView *host) {
+    CGRect cover = SGRPlayerCoverFrameIn(host);
+    if (!CGRectIsNull(cover) && cover.size.width >= 150.0) {
+        sg_lastValidCoverFrame = cover;
+        return cover;
+    }
+    if (sg_lastValidCoverFrame.size.width >= 150.0) {
+        return sg_lastValidCoverFrame;
+    }
+    CGFloat side = MIN(310.0, MAX(220.0, host.bounds.size.width - 80.0));
+    CGFloat safeTop = host.safeAreaInsets.top > 20.0 ? host.safeAreaInsets.top : 47.0;
+    return CGRectMake((host.bounds.size.width - side) * 0.5, safeTop + 88.0, side, side);
+}
+
 static SGRLyricsLayout layoutIn(UIView *host) {
     SGRLyricsLayout l = {0};
     UIView *info = sg_info.viewIfLoaded, *duration = sg_duration.viewIfLoaded, *title = sg_titleElement;
     if (!host || host.bounds.size.height < kLivingHeight || !info || !duration) return l;
-    CGRect area = SGRPlayerArtworkAreaIn(host), cover = SGRPlayerCoverFrameIn(host);
-    if (CGRectIsNull(area) || CGRectIsNull(cover)) return l;
+    CGRect area = SGRPlayerArtworkAreaIn(host);
+    if (CGRectIsNull(area) || area.size.width < 100.0) {
+        area = CGRectMake(0.0, 80.0, host.bounds.size.width, host.bounds.size.width + 40.0);
+    }
+    CGRect cover = validCoverFrameIn(host);
+    if (CGRectIsNull(cover)) return l;
     CGRect row = untransformed(info, host), bar = untransformed(duration, host);
     // The thumbnail takes the title's own leading edge, so the two line up down the page.
     CGFloat leading = title ? CGRectGetMinX(untransformed(title, host)) : CGRectGetMinX(area) + SGRSideMargin;
@@ -715,7 +734,7 @@ static void replace(void) {
     placeTitleRow(l);
     sg_floating.viewIfLoaded.alpha = sg_open ? 0 : 1;
     if (!sg_open) return;
-    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
+    SGRPlayerLyricsOverlay *overlay = overlayIn(host);
     if (!overlay.superview) return;
     if (overlay.superview == host && host.subviews.lastObject != overlay) [host bringSubviewToFront:overlay];
     if (sg_alone) {
@@ -728,6 +747,21 @@ static void replace(void) {
     place(overlay, host, l);
     overlay.thumb.transform = thumbTransform(l);
     overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
+    UIImage *picture = SGRNowPlayingArtwork(NULL, NULL);
+    if (picture && overlay.cover.image != picture) overlay.cover.image = picture;
+    overlay.stage.hidden = NO;
+    overlay.stage.alpha = 1.0;
+    overlay.stage.transform = CGAffineTransformIdentity;
+    overlay.thumb.hidden = NO;
+    overlay.thumb.alpha = (sg_alone && !keepsTitle()) ? 0.0 : 1.0;
+    overlay.lyrics.hidden = NO;
+    overlay.lyrics.alpha = 1.0;
+    if (!overlay.lyrics.browsingBegan) {
+        overlay.lyrics.browsingBegan = ^(BOOL onward) {
+            if (!onward) setAlone(NO, YES);
+            else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
+        };
+    }
     overlay.lyrics.frame = overlay.stage.bounds;
     SGRPlayerCoverList().alpha = 0;
 }
@@ -751,12 +785,31 @@ static void replace(void) {
     replace();
 }
 
-// The bar morphs back out of a full size cover as the player closes, so the thumbnail is put away first.
+// Preserve the open lyrics stage while minimizing and reopening the Now Playing player.
 - (void)viewWillDisappear:(BOOL)animated {
-    if (sg_open) setOpen(NO, NO);
+    [sg_rest invalidate];
+    sg_rest = nil;
     // The landscape screen outlives the lines for a track without lyrics, but not the player.
     SGRPlayerShowLandscape(NO);
     %orig;
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    if (sg_open && sg_alone && !((UIViewController *)self).viewIfLoaded.window) {
+        setAlone(NO, NO);
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    UIView *host = ((UIViewController *)self).viewIfLoaded;
+    if (host) sg_host = host;
+    if (sg_open && !sg_rest && !sg_alone) {
+        restartRest();
+    }
+    SGRPlayerLyricsChanged();
+    replace();
 }
 %end
 
