@@ -61,3 +61,12 @@ Special constraint: Keep Spotify's checkmark/plus UI icon at Apple Music's star 
 - **Fixes Applied**:
   - Calibrated `SGRQueuePreviewViewController` 1:1 to all measured pixel values (`343 x 123 pt`, `26.0 pt` continuous corners, `#1C1C1E`, `91.5 x 91.5 pt` art, `textX = 124.5 pt`, `SGRQueueDisplayFont(17.0, UIFontWeightSemibold)`, `#98989F` Artist/Album, `15.0 pt` Artist / `13.5 pt` Album, `chevron.right` at `13.5 pt` right margin, space-separated cap-centered `[E]` badge).
   - Documented intentional dark-mode hardcoding in `viewDidLoad` with instructions for future light-mode adaptation.
+
+### 4. Third Pass: Real SF Pro Display Optical Master + 124pt Height + 13pt Album Size
+- **Investigation of `vitrine_new_queue_aotl_a19843e2.PNG` & `vitrine_new_queue_card_power_e307c4fe.PNG` (`7:45`/`7:47`)**:
+  - Pixel inspection confirmed the uploaded `7:45`/`7:47` screenshots rendered the earlier pre-`976c1fa` binary (`#1A191B` bg, `342.00 pt` width, `0.58`/`0.44` white alpha, `14.67 pt` art gap), likely from a cached `vitrine-1.0.0-beta.16.ipa` artifact in Files/sideloader.
+  - Even against `976c1fa`, re-measuring `apple_music_queue_card_aotl` and `apple_music_queue_card_power` revealed 4 remaining sub-pixel / optical discrepancies:
+    1. `SGRQueueDisplayFont`: copying `NSCTFontUIUsageAttribute` from `systemFontOfSize:` caused CoreText/UIKit to snap back to SF Pro Text at `17.0 pt` instead of preserving the `'opsz' = 28.0` SF Pro Display master. Fixed by resolving `[UIFont systemFontOfSize:28.0 weight:weight]`, stripping `NSCTFontUIUsageAttribute` + size attributes, keeping the Display PostScript name + `'opsz' = 28.0` + `'wght'`, and instantiating at `size` via `CTFontCreateWithFontDescriptor`.
+    2. Card height & artwork: Apple Music's card is `124.00 pt` (`16 + 92 + 16`) on both 4-line (`Power`) and 5-line (`All of the Lights (Interlude)`) tracks; updated `artSide = 92.0`, `textX = 124.5`, and `cardH = MAX(124.0, totalTextH + 24.0)`.
+    3. Album font: `13.0 pt` Regular matches Apple Music's `9.33 pt` cap height, `16.00 pt` line height, and `105.67 pt` first-line width (`"My Beautiful Dark"`).
+    4. Chevron right offset: `13.0 pt` (`round((cardH - 14.0) * 0.5)` vertically) matches Apple Music's `13.00 pt` margin.

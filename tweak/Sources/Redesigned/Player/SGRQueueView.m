@@ -68,18 +68,31 @@ static UIFont *SGRQueueDisplayFont(CGFloat size, UIFontWeight weight) {
         UIFont *font = [UIFont fontWithName:[NSString stringWithFormat:@".SFUIDisplay-%@", suffix] size:size];
         if (font && [font.fontName containsString:@"SFUI"]) return font;
 
-        UIFont *base = [UIFont systemFontOfSize:size weight:weight];
-        NSMutableDictionary *attrs = [base.fontDescriptor.fontAttributes mutableCopy] ?: [NSMutableDictionary dictionary];
-        NSMutableDictionary *vars = [attrs[(__bridge NSString *)kCTFontVariationAttribute] mutableCopy] ?: [NSMutableDictionary dictionary];
+        // Resolve the 28pt Display optical face first and strip NSCTFontUIUsageAttribute so CoreText
+        // does not re-snap back to SF Pro Text when instantiating at < 20pt sizes (e.g. 17pt).
+        UIFont *displayBase = [UIFont systemFontOfSize:28.0 weight:weight];
+        NSDictionary *rawAttrs = CFBridgingRelease(CTFontDescriptorCopyAttributes((__bridge CTFontDescriptorRef)displayBase.fontDescriptor));
+        NSMutableDictionary *attrs = rawAttrs ? [rawAttrs mutableCopy] : [NSMutableDictionary dictionary];
+        [attrs removeObjectForKey:@"NSCTFontUIUsageAttribute"];
+        [attrs removeObjectForKey:(__bridge NSString *)kCTFontSizeAttribute];
+        [attrs removeObjectForKey:UIFontDescriptorSizeAttribute];
+        NSString *psName = CFBridgingRelease(CTFontCopyPostScriptName((__bridge CTFontRef)displayBase));
+        if (psName.length) {
+            attrs[(__bridge NSString *)kCTFontNameAttribute] = psName;
+        }
+        id rawVars = attrs[(__bridge NSString *)kCTFontVariationAttribute];
+        NSMutableDictionary *vars = [rawVars isKindOfClass:[NSDictionary class]] ? [rawVars mutableCopy] : [NSMutableDictionary dictionary];
         vars[@(0x6F70737A)] = @(28.0); // 'opsz' Display optical master
         attrs[(__bridge NSString *)kCTFontVariationAttribute] = vars;
         attrs[(__bridge NSString *)kCTFontOpticalSizeAttribute] = @(28.0);
-        UIFontDescriptor *dispDesc = [UIFontDescriptor fontDescriptorWithFontAttributes:attrs];
-        UIFont *dispFont = dispDesc ? [UIFont fontWithDescriptor:dispDesc size:size] : nil;
+        CTFontDescriptorRef dispDesc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+        CTFontRef ctFont = dispDesc ? CTFontCreateWithFontDescriptor(dispDesc, size, NULL) : NULL;
+        if (dispDesc) CFRelease(dispDesc);
+        UIFont *dispFont = ctFont ? CFBridgingRelease(ctFont) : nil;
         if (dispFont && ([dispFont.fontName containsString:@"SFUI"] || [dispFont.familyName containsString:@"System"])) {
             return dispFont;
         }
-        return base;
+        return [UIFont systemFontOfSize:size weight:weight];
     }
     return SGRQueueFont(size, weight);
 }
@@ -2698,8 +2711,8 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.clipsToBounds = YES;
 
-    CGFloat artSide = 91.5;
-    CGFloat textX = 16.0 + artSide + 17.0; // 124.5 pt matching Apple Music's 17pt art-to-text gap
+    CGFloat artSide = 92.0;
+    CGFloat textX = 16.0 + artSide + 16.5; // 124.5 pt matching Apple Music's 16.5-17pt art-to-text gap
     CGFloat textW = (cardW - 35.0) - textX;
 
     UIFont *titleFont = SGRQueueDisplayFont(17.0, UIFontWeightSemibold);
@@ -2723,7 +2736,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
 
     UIFont *artistFont = SGRQueueFont(15.0, UIFontWeightRegular);
-    UIFont *albumFont = SGRQueueFont(13.5, UIFontWeightRegular);
+    UIFont *albumFont = SGRQueueFont(13.0, UIFontWeightRegular);
     UIColor *secondaryGray = [UIColor colorWithRed:(152.0 / 255.0) green:(152.0 / 255.0) blue:(159.0 / 255.0) alpha:1.0];
     NSString *artistText = self.item.artist ?: @"";
     NSString *albumText = self.item.albumTitle ?: @"";
@@ -2748,7 +2761,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat gap2 = 0.0; // Natural descender/ascender spacing gives Apple Music's crisp 4.66pt ink gap
     CGFloat totalTextH = titleH + gap1 + artistH + gap2 + albumH;
 
-    CGFloat cardH = MAX(123.0, totalTextH + 24.0);
+    CGFloat cardH = MAX(124.0, totalTextH + 24.0);
     self.preferredContentSize = CGSizeMake(cardW, cardH);
 
     UIImageView *art = [[UIImageView alloc] initWithFrame:CGRectMake(16.0, round((cardH - artSide) * 0.5), artSide, artSide)];
@@ -2772,7 +2785,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
     UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
     UIImageView *chev = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal]];
-    chev.frame = CGRectMake(cardW - 13.5 - 9.0, (cardH - 14.0) * 0.5, 9.0, 14.0);
+    chev.frame = CGRectMake(cardW - 13.0 - 9.0, round((cardH - 14.0) * 0.5), 9.0, 14.0);
     chev.contentMode = UIViewContentModeScaleAspectFit;
     chev.userInteractionEnabled = NO;
     chev.accessibilityElementsHidden = YES;
