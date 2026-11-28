@@ -2684,25 +2684,25 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    // Dark mode (UIUserInterfaceStyleDark, #1A191B surface, and light-on-dark typography/chevron) is
+    // Dark mode (UIUserInterfaceStyleDark, #1C1C1E surface, and light-on-dark typography/chevron) is
     // hardcoded here on purpose because Spotify across the board is always dark mode regardless of iOS
     // system appearance. If Spotify or Vitrine ever gains a light mode, update this preview card to
     // adapt dynamically and provide a light-mode surface/palette like Apple Music's card does.
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     CGFloat screenW = [UIScreen mainScreen].bounds.size.width;
-    CGFloat cardW = MIN(342.0, screenW - 32.0);
+    CGFloat cardW = MIN(343.0, screenW - 32.0);
 
-    // Solid opaque charcoal (#1A191B) matching Apple Music's dark preview card without background bleed
-    self.view.backgroundColor = [UIColor colorWithRed:(26.0 / 255.0) green:(25.0 / 255.0) blue:(27.0 / 255.0) alpha:1.0];
-    self.view.layer.cornerRadius = 22.0;
+    // Solid opaque #1C1C1E (Apple Music dark preview card surface) with soft continuous 26pt corners
+    self.view.backgroundColor = [UIColor colorWithRed:(28.0 / 255.0) green:(28.0 / 255.0) blue:(30.0 / 255.0) alpha:1.0];
+    self.view.layer.cornerRadius = 26.0;
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.clipsToBounds = YES;
 
-    CGFloat artSide = 92.0;
-    CGFloat textX = 16.0 + artSide + 14.0;
-    CGFloat textW = (cardW - 38.0) - textX;
+    CGFloat artSide = 91.5;
+    CGFloat textX = 16.0 + artSide + 17.0; // 124.5 pt matching Apple Music's 17pt art-to-text gap
+    CGFloat textW = (cardW - 35.0) - textX;
 
-    UIFont *titleFont = SGRQueueDisplayFont(17.5, UIFontWeightBold);
+    UIFont *titleFont = SGRQueueDisplayFont(17.0, UIFontWeightSemibold);
     NSString *rawTitle = self.item.title.length ? self.item.title : @"Track";
     NSMutableAttributedString *titleAttr = [[NSMutableAttributedString alloc] initWithString:rawTitle attributes:@{
         NSFontAttributeName: titleFont,
@@ -2711,18 +2711,20 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     if (self.item.isExplicit) {
         UIImage *badgeImg = SGRExplicitBadgeImageNP();
         if (badgeImg) {
-            [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@"\u2009" attributes:@{
+            [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{
                 NSFontAttributeName: titleFont,
             }]];
             NSTextAttachment *att = [[NSTextAttachment alloc] init];
             att.image = badgeImg;
-            att.bounds = CGRectMake(0.0, -1.5, badgeImg.size.width, badgeImg.size.height);
+            CGFloat badgeY = round((titleFont.capHeight - badgeImg.size.height) * 0.5);
+            att.bounds = CGRectMake(0.0, badgeY, badgeImg.size.width, badgeImg.size.height);
             [titleAttr appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
         }
     }
 
-    UIFont *artistFont = SGRQueueFont(14.5, UIFontWeightRegular);
+    UIFont *artistFont = SGRQueueFont(15.0, UIFontWeightRegular);
     UIFont *albumFont = SGRQueueFont(13.5, UIFontWeightRegular);
+    UIColor *secondaryGray = [UIColor colorWithRed:(152.0 / 255.0) green:(152.0 / 255.0) blue:(159.0 / 255.0) alpha:1.0];
     NSString *artistText = self.item.artist ?: @"";
     NSString *albumText = self.item.albumTitle ?: @"";
 
@@ -2742,11 +2744,11 @@ static UIColor *SGRQueueDeleteRedColor(void) {
                                                                              context:nil].size.height) : 0.0;
     CGFloat albumH = albumText.length ? MIN(albumMaxH, MAX(albumSingleH, measuredAlbumH)) : 0.0;
 
-    CGFloat gap1 = artistH > 0.0 ? 2.5 : 0.0;
-    CGFloat gap2 = albumH > 0.0 ? 2.0 : 0.0;
+    CGFloat gap1 = artistH > 0.0 ? 2.0 : 0.0;
+    CGFloat gap2 = 0.0; // Natural descender/ascender spacing gives Apple Music's crisp 4.66pt ink gap
     CGFloat totalTextH = titleH + gap1 + artistH + gap2 + albumH;
 
-    CGFloat cardH = MAX(124.0, totalTextH + 28.0);
+    CGFloat cardH = MAX(123.0, totalTextH + 24.0);
     self.preferredContentSize = CGSizeMake(cardW, cardH);
 
     UIImageView *art = [[UIImageView alloc] initWithFrame:CGRectMake(16.0, round((cardH - artSide) * 0.5), artSide, artSide)];
@@ -2767,9 +2769,10 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
     [self.view addSubview:art];
 
-    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.5 weight:UIImageSymbolWeightSemibold];
-    UIImageView *chev = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:[UIColor colorWithWhite:1.0 alpha:0.35] renderingMode:UIImageRenderingModeAlwaysOriginal]];
-    chev.frame = CGRectMake(cardW - 16.0 - 10.0, (cardH - 14.0) * 0.5, 10.0, 14.0);
+    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+    UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
+    UIImageView *chev = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal]];
+    chev.frame = CGRectMake(cardW - 13.5 - 9.0, (cardH - 14.0) * 0.5, 9.0, 14.0);
     chev.contentMode = UIViewContentModeScaleAspectFit;
     chev.userInteractionEnabled = NO;
     chev.accessibilityElementsHidden = YES;
@@ -2789,7 +2792,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
         UILabel *artistLabel = [[UILabel alloc] initWithFrame:CGRectMake(textX, textY + titleH + gap1, textW, artistH)];
         artistLabel.text = artistText;
         artistLabel.font = artistFont;
-        artistLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.58];
+        artistLabel.textColor = secondaryGray;
         artistLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         artistLabel.userInteractionEnabled = NO;
         artistLabel.accessibilityElementsHidden = YES;
@@ -2800,7 +2803,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
         UILabel *albumLabel = [[UILabel alloc] initWithFrame:CGRectMake(textX, textY + titleH + gap1 + artistH + gap2, textW, albumH)];
         albumLabel.text = albumText;
         albumLabel.font = albumFont;
-        albumLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.44];
+        albumLabel.textColor = secondaryGray;
         albumLabel.numberOfLines = 2;
         albumLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         albumLabel.userInteractionEnabled = NO;

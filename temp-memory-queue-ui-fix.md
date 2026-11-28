@@ -50,3 +50,14 @@ Special constraint: Keep Spotify's checkmark/plus UI icon at Apple Music's star 
 - [x] Run `check-layers.sh` and syntax/balance verification, then safety commit & push `feat/apple-music-queue`.
 - [x] Address Search Results + Autoplay OFF bug in `temp-memory-autoplay-queue-fix.md`.
 - [x] Bug check passes (Pass 1 & 2) and deslopification passes (Pass 1 & 2) completed.
+
+### 3. Second Pass Pixel Calibration Against Apple Music Preview Card Screenshots
+- **Discrepancies Measured (`apple_aotl` / `apple_power` vs `vitrine_aotl` / `vitrine_power`)**:
+  - Card corner radius was `22.0 pt` (visibly sharper corners) vs Apple Music's `26.0 pt` continuous curve (`+23.67 pt` top flat edge offset).
+  - Card dimensions (`342 x 125.33 pt`) and surface (`#1A191B`) differed slightly from Apple Music's `343 x 122.67 pt` `#1C1C1E` (`rgb(28, 28, 30)`).
+  - Title used `17.5 pt Bold` (`capHeight = 12.33 pt`, noticeably thicker stroke weight on `POWER` / `All Of The Lights`) instead of Apple Music's `17.0 pt Semibold` SF Pro Display (`capHeight = 12.00 pt`).
+  - Explicit `[E]` badge thin-space separator sat too tight against the title and lacked cap-height vertical centering.
+  - Artist (`14.5 pt`, `0.58` alpha) and Album (`13.5 pt`, dim `0.44` alpha `rgb(127,126,127)`) were dimmer and slightly narrower-gapped from the artwork (`textX = 122.0 pt`) than Apple Music's uniform `#98989F` (`rgb(152, 152, 159)`) secondary label color, `15.0 pt` Artist, `17.0 pt` artwork-to-text gap (`textX = 124.5 pt`), tighter Artist->Album spacing (`gap2 = 0.0`), and `13.5 pt` trailing `chevron.right` (`rgb(90, 90, 94)`).
+- **Fixes Applied**:
+  - Calibrated `SGRQueuePreviewViewController` 1:1 to all measured pixel values (`343 x 123 pt`, `26.0 pt` continuous corners, `#1C1C1E`, `91.5 x 91.5 pt` art, `textX = 124.5 pt`, `SGRQueueDisplayFont(17.0, UIFontWeightSemibold)`, `#98989F` Artist/Album, `15.0 pt` Artist / `13.5 pt` Album, `chevron.right` at `13.5 pt` right margin, space-separated cap-centered `[E]` badge).
+  - Documented intentional dark-mode hardcoding in `viewDidLoad` with instructions for future light-mode adaptation.
