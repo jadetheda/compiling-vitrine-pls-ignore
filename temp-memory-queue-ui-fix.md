@@ -70,3 +70,8 @@ Special constraint: Keep Spotify's checkmark/plus UI icon at Apple Music's star 
     2. Card height & artwork: Apple Music's card is `124.00 pt` (`16 + 92 + 16`) on both 4-line (`Power`) and 5-line (`All of the Lights (Interlude)`) tracks; updated `artSide = 92.0`, `textX = 124.5`, and `cardH = MAX(124.0, totalTextH + 24.0)`.
     3. Album font: `13.0 pt` Regular matches Apple Music's `9.33 pt` cap height, `16.00 pt` line height, and `105.67 pt` first-line width (`"My Beautiful Dark"`).
     4. Chevron right offset: `13.0 pt` (`round((cardH - 14.0) * 0.5)` vertically) matches Apple Music's `13.00 pt` margin.
+
+### 5. Fourth Pass: Remove Explicit Badge on Preview Card + Concentric Corner Radii (`32pt` / `16pt`)
+- **Findings**:
+  - Apple Music's queue long-press preview card omits the `[E]` explicit badge (only Now Playing header and Queue Rows show `[E]`). Removed explicit `NSTextAttachment` from `SGRQueuePreviewViewController` so preview card titles match Apple Music cleanly.
+  - Pixel curve-fitting against `apple_music_queue_card_aotl` vs `vitrine` continuous squircle corners showed Apple Music uses `16.0 pt` artwork corner radius (`err = 2.01`) and concentric `32.0 pt` (`16.0 + 16.0`) card corner radius (`err = 5.62`). Updated `SGRQueuePreviewViewController` card `cornerRadius = 32.0` and artwork `cornerRadius = 16.0` (both `kCACornerCurveContinuous`).

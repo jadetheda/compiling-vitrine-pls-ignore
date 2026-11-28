@@ -2705,9 +2705,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat screenW = [UIScreen mainScreen].bounds.size.width;
     CGFloat cardW = MIN(343.0, screenW - 32.0);
 
-    // Solid opaque #1C1C1E (Apple Music dark preview card surface) with soft continuous 26pt corners
+    // Solid opaque #1C1C1E (Apple Music dark preview card surface) with 32pt concentric continuous corners
     self.view.backgroundColor = [UIColor colorWithRed:(28.0 / 255.0) green:(28.0 / 255.0) blue:(30.0 / 255.0) alpha:1.0];
-    self.view.layer.cornerRadius = 26.0;
+    self.view.layer.cornerRadius = 32.0;
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.clipsToBounds = YES;
 
@@ -2717,23 +2717,6 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 
     UIFont *titleFont = SGRQueueDisplayFont(17.0, UIFontWeightSemibold);
     NSString *rawTitle = self.item.title.length ? self.item.title : @"Track";
-    NSMutableAttributedString *titleAttr = [[NSMutableAttributedString alloc] initWithString:rawTitle attributes:@{
-        NSFontAttributeName: titleFont,
-        NSForegroundColorAttributeName: UIColor.whiteColor,
-    }];
-    if (self.item.isExplicit) {
-        UIImage *badgeImg = SGRExplicitBadgeImageNP();
-        if (badgeImg) {
-            [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{
-                NSFontAttributeName: titleFont,
-            }]];
-            NSTextAttachment *att = [[NSTextAttachment alloc] init];
-            att.image = badgeImg;
-            CGFloat badgeY = round((titleFont.capHeight - badgeImg.size.height) * 0.5);
-            att.bounds = CGRectMake(0.0, badgeY, badgeImg.size.width, badgeImg.size.height);
-            [titleAttr appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
-        }
-    }
 
     UIFont *artistFont = SGRQueueFont(15.0, UIFontWeightRegular);
     UIFont *albumFont = SGRQueueFont(13.0, UIFontWeightRegular);
@@ -2743,9 +2726,10 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 
     CGFloat titleSingleH = ceil(titleFont.lineHeight);
     CGFloat titleMaxH = ceil(titleFont.lineHeight * 2.0 + 2.0);
-    CGFloat measuredTitleH = ceil([titleAttr boundingRectWithSize:CGSizeMake(textW, titleMaxH + 2.0)
-                                                         options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                                                         context:nil].size.height);
+    CGFloat measuredTitleH = ceil([rawTitle boundingRectWithSize:CGSizeMake(textW, titleMaxH + 2.0)
+                                                        options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                                     attributes:@{NSFontAttributeName: titleFont}
+                                                        context:nil].size.height);
     CGFloat titleH = MIN(titleMaxH, MAX(titleSingleH, measuredTitleH));
 
     CGFloat artistH = artistText.length ? ceil(artistFont.lineHeight) : 0.0;
@@ -2767,7 +2751,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     UIImageView *art = [[UIImageView alloc] initWithFrame:CGRectMake(16.0, round((cardH - artSide) * 0.5), artSide, artSide)];
     art.contentMode = UIViewContentModeScaleAspectFill;
     art.clipsToBounds = YES;
-    art.layer.cornerRadius = 12.0;
+    art.layer.cornerRadius = 16.0;
     art.layer.cornerCurve = kCACornerCurveContinuous;
     art.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     art.userInteractionEnabled = NO;
@@ -2794,7 +2778,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat textY = round((cardH - totalTextH) * 0.5);
 
     UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(textX, textY, textW, titleH)];
-    titleLabel.attributedText = titleAttr;
+    titleLabel.text = rawTitle;
+    titleLabel.font = titleFont;
+    titleLabel.textColor = UIColor.whiteColor;
     titleLabel.numberOfLines = 2;
     titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     titleLabel.userInteractionEnabled = NO;
