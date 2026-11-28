@@ -66,6 +66,7 @@ void SGRAlbumHoldPage(UIView *page);
 
 void SGRAlbumClearNavigationBar(UIView *page);
 // Focus target track from queue preview card
+extern NSNotificationName const SGRAlbumTrackFocusRequestedNotification;
 void SGRSetAlbumTrackToFocus(NSString *uri, NSString *title);
 NSString *SGRFocusTrackTitle(void);
 NSString *SGRFocusTrackURI(void);
