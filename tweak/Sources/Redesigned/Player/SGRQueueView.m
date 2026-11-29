@@ -1142,6 +1142,9 @@ static void SGRApplyCustomKeyOrder(NSMutableArray<SGRQueueItem *> *items, NSArra
 - (void)refreshForAutoplaySettingChange {
     [self rebuildContinuePlayingWithState:(SGPlayerState() ?: _uncappedState) shuffleJustTurnedOn:NO];
     [self notifyObservers];
+    if (SGFlag(SGRKeyQueueAutoplay, YES) && _continuePlayingItems.count == 0) {
+        [self invalidateUncappedStateAndRefetch];
+    }
 }
 
 - (void)setOptimisticShuffle:(BOOL)shuffling {
@@ -2703,7 +2706,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     // adapt dynamically and provide a light-mode surface/palette like Apple Music's card does.
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     CGFloat screenW = [UIScreen mainScreen].bounds.size.width;
-    CGFloat cardW = MIN(343.0, screenW - 32.0);
+    CGFloat maxCardW = MIN(343.0, screenW - 32.0);
 
     // Solid opaque #1C1C1E (Apple Music dark preview card surface) with 32pt concentric continuous corners
     self.view.backgroundColor = [UIColor colorWithRed:(28.0 / 255.0) green:(28.0 / 255.0) blue:(30.0 / 255.0) alpha:1.0];
@@ -2713,7 +2716,6 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 
     CGFloat artSide = 92.0;
     CGFloat textX = 16.0 + artSide + 16.5; // 124.5 pt matching Apple Music's 16.5-17pt art-to-text gap
-    CGFloat textW = (cardW - 35.0) - textX;
 
     UIFont *titleFont = SGRQueueDisplayFont(17.0, UIFontWeightSemibold);
     NSString *rawTitle = self.item.title.length ? self.item.title : @"Track";
@@ -2723,6 +2725,17 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     UIColor *secondaryGray = [UIColor colorWithRed:(152.0 / 255.0) green:(152.0 / 255.0) blue:(159.0 / 255.0) alpha:1.0];
     NSString *artistText = self.item.artist ?: @"";
     NSString *albumText = self.item.albumTitle ?: @"";
+
+    // Dynamic width calculation matching Apple Music 1:1:
+    CGFloat titleMeasureW = ceil([rawTitle sizeWithAttributes:@{NSFontAttributeName: titleFont}].width);
+    CGFloat artistMeasureW = artistText.length ? ceil([artistText sizeWithAttributes:@{NSFontAttributeName: artistFont}].width) : 0.0;
+    CGFloat albumMeasureW = albumText.length ? ceil([albumText sizeWithAttributes:@{NSFontAttributeName: albumFont}].width) : 0.0;
+    CGFloat maxSingleW = MAX(titleMeasureW, MAX(artistMeasureW, albumMeasureW));
+
+    // Dynamic card width:
+    // fixed padding = 16.0 (left) + 92.0 (art) + 16.5 (art-to-text gap) + 12.5 (text-to-chev gap) + 8.5 (chev width) + 13.5 (margin) = 159.0pt
+    CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(159.0 + maxSingleW)));
+    CGFloat textW = (cardW - 34.5) - textX;
 
     CGFloat titleSingleH = ceil(titleFont.lineHeight);
     CGFloat titleMaxH = ceil(titleFont.lineHeight * 2.0 + 2.0);
@@ -2766,10 +2779,11 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
     [self.view addSubview:art];
 
-    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+    // Apple Music chevron: pointSize 20.0 yields full 8.0x14.33pt glyph at 13.5pt right margin
+    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold];
     UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
     UIImageView *chev = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal]];
-    chev.frame = CGRectMake(cardW - 13.0 - 9.0, round((cardH - 14.0) * 0.5), 9.0, 14.0);
+    chev.frame = CGRectMake(cardW - 13.5 - 8.5, round((cardH - 14.5) * 0.5), 8.5, 14.5);
     chev.contentMode = UIViewContentModeScaleAspectFit;
     chev.userInteractionEnabled = NO;
     chev.accessibilityElementsHidden = YES;
@@ -3587,6 +3601,39 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     [self applyNowPlayingSaveStateForURI:[SGRQueueSession shared].nowPlayingItem.uri];
 }
 
+- (void)updateContinueHeaderContent {
+    BOOL isAutoplaySection = NO;
+    if (_futureItems.count > 0 && _futureItems.firstObject.isAutoplay) {
+        isAutoplaySection = YES;
+    } else if (_futureItems.count > 0 && SGRIsNonContextURI([SGRQueueSession shared].activeContextURI)) {
+        isAutoplaySection = YES;
+    }
+
+    if (isAutoplaySection) {
+        // Apple Music Autoplay section: "Autoplay" with infinity symbol
+        UIImageSymbolConfiguration *infCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
+        UIImage *infImg = [[UIImage systemImageNamed:@"infinity" withConfiguration:infCfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:@"Autoplay " attributes:@{
+            NSFontAttributeName: SGRQueueFont(17.0, UIFontWeightSemibold),
+            NSForegroundColorAttributeName: UIColor.whiteColor,
+        }];
+        if (infImg) {
+            NSTextAttachment *att = [[NSTextAttachment alloc] init];
+            att.image = infImg;
+            att.bounds = CGRectMake(0.0, -1.0, infImg.size.width, infImg.size.height);
+            [attr appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
+        }
+        _continueTitleLabel.attributedText = attr;
+        _continueSubtitleLabel.text = @"Similar songs will keep playing";
+    } else {
+        _continueTitleLabel.attributedText = nil;
+        _continueTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
+        _continueTitleLabel.textColor = UIColor.whiteColor;
+        _continueTitleLabel.text = @"Playing Next";
+        _continueSubtitleLabel.text = [SGRQueueSession shared].contextSubtitle ?: @"";
+    }
+}
+
 - (void)updateNowPlayingCardWithItem:(SGRQueueItem *)item subtitle:(NSString *)subtitle {
     NSString *titleText = item.title.length ? item.title : @"Not Playing";
     NSString *titleKey = [NSString stringWithFormat:@"%@|%d", titleText, item.isExplicit ? 1 : 0];
@@ -3614,7 +3661,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _lastNPArtistKey = [artistText copy];
         _npArtistLabel.text = artistText;
     }
-    _continueSubtitleLabel.text = subtitle ?: @"";
+    [self updateContinueHeaderContent];
     [self applyNowPlayingSaveStateForURI:item.uri];
 
     UIImage *liveArt = SGRNowPlayingArtwork(NULL, NULL);
@@ -4400,9 +4447,11 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 - (void)handleAutoplayPillTap {
     BOOL next = !SGFlag(SGRKeyQueueAutoplay, YES);
     SGSetEnabled(SGRKeyQueueAutoplay, next);
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [gen impactOccurred];
     [[SGRQueueSession shared] refreshForAutoplaySettingChange];
     [self updatePlaybackPillsWithState:SGPlayerState()];
-    [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
+    [self syncFromSessionAnimatedReorder:YES forceRebuild:YES];
     [self setNeedsLayout];
     [self layoutIfNeeded];
 }
@@ -4448,6 +4497,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [gen impactOccurred];
     SGRPlayerMinimizeIfOpen();
+    SGOpenSpotifyURI([NSURL URLWithString:@"spotify:search"]);
 }
 
 - (void)handleClearHistoryTap {

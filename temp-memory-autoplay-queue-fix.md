@@ -32,3 +32,16 @@ When the Autoplay pill toggle (`SGRKeyQueueAutoplay`) is OFF and the user taps a
 - [x] Run Bug Check Pass 1 & 2 + Deslopification Pass 1 & 2.
 - [x] Run `./scripts/check-layers.sh` (0 violations).
 - [x] Safety commit & push `feat/apple-music-queue`.
+
+### 3. Immediate Autoplay Queue Visibility & Dynamic Autoplay Header
+- **Problem**:
+  - Toggling Autoplay in the queue was confusing because:
+    1. The section header was permanently hardcoded to `"Continue Playing"`, even when 100% of the displayed tracks were Autoplay recommendations.
+    2. `handleAutoplayPillTap` used `syncFromSessionAnimatedReorder:NO forceRebuild:YES`, preventing smooth row insertion/deletion animations.
+    3. Toggling Autoplay ON when the queue was empty did not trigger an immediate lookahead refetch.
+- **Fixes Applied**:
+  - Added `updateContinueHeaderContent`:
+    - When `_futureItems` contains Autoplay tracks (or non-context queue), sets the header to an attributed string **"Autoplay ♾️"** with an inline `infinity` symbol attachment and subtitle **"Similar songs will keep playing"** (matching Apple Music).
+    - When playing context tracks (album/playlist), sets the header to **"Playing Next"** with subtitle **"From <Context>"**.
+  - Updated `handleAutoplayPillTap` to pass `animateReorder:YES` with medium haptic feedback, animating the appearance or removal of autoplay rows smoothly.
+  - In `refreshForAutoplaySettingChange`, triggers `invalidateUncappedStateAndRefetch` if Autoplay was turned ON and `_continuePlayingItems` was empty, immediately populating the Autoplay queue.

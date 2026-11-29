@@ -75,3 +75,12 @@ Special constraint: Keep Spotify's checkmark/plus UI icon at Apple Music's star 
 - **Findings**:
   - Apple Music's queue long-press preview card omits the `[E]` explicit badge (only Now Playing header and Queue Rows show `[E]`). Removed explicit `NSTextAttachment` from `SGRQueuePreviewViewController` so preview card titles match Apple Music cleanly.
   - Pixel curve-fitting against `apple_music_queue_card_aotl` vs `vitrine` continuous squircle corners showed Apple Music uses `16.0 pt` artwork corner radius (`err = 2.01`) and concentric `32.0 pt` (`16.0 + 16.0`) card corner radius (`err = 5.62`). Updated `SGRQueuePreviewViewController` card `cornerRadius = 32.0` and artwork `cornerRadius = 16.0` (both `kCACornerCurveContinuous`).
+
+### 6. Fifth Pass: Dynamic Preview Card Width + 20pt Chevron + Add Songs Search Navigation
+- **Dynamic Card Width (`apple_music_queue_card_not_like_us_9a9e93e0.PNG` vs `vitrine_queue_card_not_like_us_546fef81.PNG`)**:
+  - In Apple Music, the long-press preview card dynamically sizes horizontally to fit the track title, artist, and album text, centered on screen (e.g. 277pt for "Not Like Us", 316pt for "Thought I Was Dead", capped at 343pt for "All of the Lights").
+  - Implemented single-line text width measurement `maxSingleW = MAX(titleMeasureW, MAX(artistMeasureW, albumMeasureW))` and set dynamic `cardW = MAX(240.0, MIN(maxCardW, ceil(159.0 + maxSingleW)))`.
+- **Chevron Glyph Dimensions**:
+  - Upgraded `UIImageSymbolConfiguration` pointSize from 15.0 to 20.0 Semibold (`frame = (cardW - 13.5 - 8.5, (cardH - 14.5)*0.5, 8.5, 14.5)`), producing Apple Music's exact 8.0x14.33pt rendered glyph at 13.5pt right margin instead of the previous 6x10.33pt glyph.
+- **Add Songs to Queue Search Navigation**:
+  - Updated `handleAddSongsToQueueTap` to navigate to `spotify:search` via `SGOpenSpotifyURI([NSURL URLWithString:@"spotify:search"])` alongside `SGRPlayerMinimizeIfOpen()`, immediately presenting Spotify's Search screen rather than leaving the player minimized with no active navigation.
