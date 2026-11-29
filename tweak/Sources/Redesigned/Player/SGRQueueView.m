@@ -1133,7 +1133,6 @@ static void SGRApplyCustomKeyOrder(NSMutableArray<SGRQueueItem *> *items, NSArra
 }
 
 - (void)invalidateUncappedStateAndRefetch {
-    _uncappedState = nil;
     _lastUncappedFetchKey = nil;
     SPTPlayerState *st = SGPlayerState();
     if (st) [self requestUncappedStateForState:st];
@@ -2931,13 +2930,24 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     NSArray<NSNumber *> *_cachedActivePillSlots;
     NSUInteger _clearPromptGeneration;
 
-    // Drag-to-Reorder & Row Delete State
+    // Drag-to-Reorder, Row Delete & Autoplay Toggle Animation State
     SGRQueueRowView *_draggingRow;
     UIView *_dragSnapshotView;
     NSInteger _dragCurrentIndex;
     CGFloat _dragGrabOffsetY;
     BOOL _isSettlingDrag;
     NSInteger _activeDeleteAnimations;
+    BOOL _activeAutoplayToggleAnimation;
+    BOOL _animatingAutoplayReveal;
+    BOOL _animatingAutoplayFadeOut;
+    BOOL _suppressSessionSyncDuringAutoplayTap;
+    BOOL _lastRenderedAutoplayOn;
+    NSUInteger _autoplayToggleGeneration;
+    NSUInteger _dyingContinueRowsCount;
+    NSMutableArray<SGRQueueRowView *> *_dyingContinueRows;
+    NSAttributedString *_emptyPromptAutoplayOffText;
+    NSAttributedString *_emptyPromptAutoplayOnText;
+    NSInteger _emptyPromptConfiguredMode;
     BOOL _landscapeMode;
 }
 
@@ -2975,6 +2985,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     _userQueueRowsByKey = [NSMutableDictionary dictionary];
     _queueRowViews = [NSMutableArray array];
     _queueRowsByKey = [NSMutableDictionary dictionary];
+    _dyingContinueRows = [NSMutableArray array];
+    _lastRenderedAutoplayOn = SGFlag(SGRKeyQueueAutoplay, YES);
+    _emptyPromptConfiguredMode = -1;
 
     [self refreshActivePillSlotsCache];
     [self buildViewHierarchy];
@@ -3077,8 +3090,25 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 }
 
 - (void)handleSessionUpdated:(__unused NSNotification *)note {
-    BOOL sessionShuffle = [SGRQueueSession shared].isShuffling;
-    BOOL animateShuffle = (self.window != nil && !self.hidden && self.alpha > 0.5 && sessionShuffle != _lastRenderedShuffling);
+    if (_suppressSessionSyncDuringAutoplayTap) return;
+    SGRQueueSession *session = [SGRQueueSession shared];
+    BOOL sessionShuffle = session.isShuffling;
+    BOOL visible = (self.window != nil && !self.hidden && self.alpha > 0.5);
+    BOOL autoplayOn = SGFlag(SGRKeyQueueAutoplay, YES);
+    if (visible && !_activeAutoplayToggleAnimation && !_draggingRow && !_isSettlingDrag && _activeDeleteAnimations == 0 && !SGRReduceMotion()) {
+        BOOL sameNowPlaying = (_currentItem.uri.length > 0 && [session.nowPlayingItem.uri isEqualToString:_currentItem.uri]);
+        BOOL becameAutoplayPopulated = (sameNowPlaying &&
+                                        _futureItems.count == 0 &&
+                                        session.continuePlayingItems.count > 0 &&
+                                        autoplayOn &&
+                                        _lastRenderedAutoplayOn &&
+                                        (session.continuePlayingItems.firstObject.isAutoplay || SGRIsNonContextURI(session.activeContextURI)));
+        if (becameAutoplayPopulated) {
+            [self performAutoplayToggleTransitionToEnabled:YES];
+            return;
+        }
+    }
+    BOOL animateShuffle = (visible && sessionShuffle != _lastRenderedShuffling);
     [self syncFromSessionAnimatedReorder:animateShuffle forceRebuild:NO];
 }
 
@@ -3301,7 +3331,10 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
     [promptStr appendAttributedString:[[NSAttributedString alloc] initWithString:@" AutoPlay."
                                                                       attributes:@{NSFontAttributeName: promptFont, NSForegroundColorAttributeName: promptColor}]];
-    _emptyQueuePromptLabel.attributedText = promptStr;
+    _emptyPromptAutoplayOffText = [promptStr copy];
+    _emptyPromptAutoplayOnText = [[NSAttributedString alloc] initWithString:@"There\u2019s no music in the queue."
+                                                                 attributes:@{NSFontAttributeName: promptFont, NSForegroundColorAttributeName: promptColor}];
+    [self configureEmptyQueuePromptForAutoplay:SGFlag(SGRKeyQueueAutoplay, YES)];
     [_scrollView addSubview:_emptyQueuePromptLabel];
 
     [self updatePlaybackPillsWithState:SGPlayerState()];
@@ -3361,6 +3394,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 #pragma mark - Open / Close Transition Helpers
 
 - (void)prepareForOpenTransition {
+    [self resetAutoplayToggleAnimationState];
     [self closeParkedSwipeRowsExcept:nil animated:NO];
     SGRQueueSession *session = [SGRQueueSession shared];
     [session ensureResolvedIfNeeded];
@@ -3418,6 +3452,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 - (void)willMoveToWindow:(UIWindow *)newWindow {
     [super willMoveToWindow:newWindow];
     if (!newWindow) {
+        [self resetAutoplayToggleAnimationState];
         if (_clearPromptOverlay) {
             _clearPromptOverlay.hidden = YES;
             [_clearPromptOverlay removeFromSuperview];
@@ -3498,6 +3533,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 }
 
 - (void)reloadTracks {
+    [self resetAutoplayToggleAnimationState];
     [[SGRQueueSession shared] ensureResolvedIfNeeded];
     _clampAtZeroOnDragOrDecel = NO;
     _didSetInitialOffset = YES;
@@ -3539,7 +3575,10 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     SPTPlayerState *state = SGPlayerState();
     [self updatePlaybackPillsWithState:state];
 
-    if (!forceRebuild && (_draggingRow || _isSettlingDrag || _activeDeleteAnimations > 0)) return;
+    if (!forceRebuild && (_draggingRow || _isSettlingDrag || _activeDeleteAnimations > 0 || _activeAutoplayToggleAnimation)) return;
+    if (forceRebuild && !animateReorder && _activeAutoplayToggleAnimation) {
+        [self resetAutoplayToggleAnimationState];
+    }
     for (SGRQueueRowView *row in _userQueueRowViews) {
         if (!forceRebuild && row.isSwipeParked) return;
     }
@@ -3559,6 +3598,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
     _lastStateFingerprint = fp;
     _lastRenderedShuffling = session.isShuffling;
+    _lastRenderedAutoplayOn = SGFlag(SGRKeyQueueAutoplay, YES);
 
     _currentItem = np;
     [_historyItems setArray:hist];
@@ -3609,27 +3649,14 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         isAutoplaySection = YES;
     }
 
+    _continueTitleLabel.attributedText = nil;
+    _continueTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
+    _continueTitleLabel.textColor = UIColor.whiteColor;
+    _continueTitleLabel.text = @"Continue Playing";
+
     if (isAutoplaySection) {
-        // Apple Music Autoplay section: "Autoplay" with infinity symbol
-        UIImageSymbolConfiguration *infCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
-        UIImage *infImg = [[UIImage systemImageNamed:@"infinity" withConfiguration:infCfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-        NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:@"Autoplay " attributes:@{
-            NSFontAttributeName: SGRQueueFont(17.0, UIFontWeightSemibold),
-            NSForegroundColorAttributeName: UIColor.whiteColor,
-        }];
-        if (infImg) {
-            NSTextAttachment *att = [[NSTextAttachment alloc] init];
-            att.image = infImg;
-            att.bounds = CGRectMake(0.0, -1.0, infImg.size.width, infImg.size.height);
-            [attr appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
-        }
-        _continueTitleLabel.attributedText = attr;
-        _continueSubtitleLabel.text = @"Similar songs will keep playing";
+        _continueSubtitleLabel.text = @"AutoPlaying similar music";
     } else {
-        _continueTitleLabel.attributedText = nil;
-        _continueTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
-        _continueTitleLabel.textColor = UIColor.whiteColor;
-        _continueTitleLabel.text = @"Playing Next";
         _continueSubtitleLabel.text = [SGRQueueSession shared].contextSubtitle ?: @"";
     }
 }
@@ -3725,6 +3752,50 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     [rowViews setArray:nextViews];
 }
 
+- (NSArray<SGRQueueRowView *> *)reconcileContinueRowsForWidth:(CGFloat)w
+                                                   animateKept:(BOOL)animateKept
+                                                  hideInserted:(BOOL)hideInserted
+                                                   hasInserted:(BOOL *)outHasInserted {
+    [self cleanupDyingContinueRows];
+
+    NSMutableDictionary<NSString *, SGRQueueRowView *> *nextQueueMap = [NSMutableDictionary dictionaryWithCapacity:_futureItems.count];
+    NSMutableArray<SGRQueueRowView *> *nextQueueViews = [NSMutableArray arrayWithCapacity:_futureItems.count];
+    BOOL anyInserted = NO;
+
+    for (NSUInteger i = 0; i < _futureItems.count; i++) {
+        SGRQueueItem *it = _futureItems[i];
+        SGRQueueRowView *row = _queueRowsByKey[it.key];
+        CGRect targetFrame = CGRectMake(0.0, i * kQueueRowPitch, w, kQueueRowPitch);
+        if (row) {
+            [_queueRowsByKey removeObjectForKey:it.key];
+            row.isUserQueue = NO;
+            [row configureWithItem:it isHistory:NO rowIndex:(NSInteger)i];
+            if (!animateKept) {
+                row.frame = targetFrame;
+                row.alpha = 1.0;
+            }
+        } else {
+            row = [[SGRQueueRowView alloc] initWithFrame:targetFrame];
+            row.delegate = self;
+            row.isUserQueue = NO;
+            [row configureWithItem:it isHistory:NO rowIndex:(NSInteger)i];
+            if (hideInserted) {
+                row.alpha = 0.0;
+            }
+            anyInserted = YES;
+            [_queueRowsContainerView addSubview:row];
+        }
+        nextQueueMap[it.key] = row;
+        [nextQueueViews addObject:row];
+    }
+
+    NSArray<SGRQueueRowView *> *removedRows = _queueRowsByKey.allValues;
+    _queueRowsByKey = nextQueueMap;
+    [_queueRowViews setArray:nextQueueViews];
+    if (outHasInserted) *outHasInserted = anyInserted;
+    return removedRows;
+}
+
 - (void)reconcileTrackRowsAnimated:(BOOL)animateReorder {
     CGFloat w = MAX(320.0, self.bounds.size.width);
 
@@ -3745,52 +3816,26 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
                                 width:w];
 
     // 2B. Reconcile Continue Playing Rows by key (smooth ~0.35s spring reorder on Shuffle toggle, zero artwork flash)
-    NSMutableDictionary<NSString *, SGRQueueRowView *> *nextQueueMap = [NSMutableDictionary dictionaryWithCapacity:_futureItems.count];
-    NSMutableArray<SGRQueueRowView *> *nextQueueViews = [NSMutableArray arrayWithCapacity:_futureItems.count];
-    NSMutableArray<SGRQueueRowView *> *newlyInserted = [NSMutableArray array];
+    BOOL shouldAnimate = (animateReorder && !SGRReduceMotion());
+    NSArray<SGRQueueRowView *> *removedRows = [self reconcileContinueRowsForWidth:w
+                                                                      animateKept:shouldAnimate
+                                                                     hideInserted:shouldAnimate
+                                                                      hasInserted:NULL];
 
-    for (NSUInteger i = 0; i < _futureItems.count; i++) {
-        SGRQueueItem *it = _futureItems[i];
-        SGRQueueRowView *row = _queueRowsByKey[it.key];
-        CGRect targetFrame = CGRectMake(0.0, i * kQueueRowPitch, w, kQueueRowPitch);
-        if (row) {
-            [_queueRowsByKey removeObjectForKey:it.key];
-            row.isUserQueue = NO;
-            [row configureWithItem:it isHistory:NO rowIndex:(NSInteger)i];
-            if (!animateReorder) {
-                row.frame = targetFrame;
-                row.alpha = 1.0;
-            }
-        } else {
-            row = [[SGRQueueRowView alloc] initWithFrame:targetFrame];
-            row.delegate = self;
-            row.isUserQueue = NO;
-            [row configureWithItem:it isHistory:NO rowIndex:(NSInteger)i];
-            if (animateReorder) {
-                row.alpha = 0.0;
-                [newlyInserted addObject:row];
-            }
-            [_queueRowsContainerView addSubview:row];
-        }
-        nextQueueMap[it.key] = row;
-        [nextQueueViews addObject:row];
-    }
-
-    NSArray<SGRQueueRowView *> *removedRows = _queueRowsByKey.allValues;
-    _queueRowsByKey = nextQueueMap;
-    [_queueRowViews setArray:nextQueueViews];
-
-    if (animateReorder && !SGRReduceMotion()) {
+    if (shouldAnimate) {
+        __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-            for (NSUInteger i = 0; i < self->_queueRowViews.count; i++) {
-                SGRQueueRowView *r = self->_queueRowViews[i];
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return;
+            for (NSUInteger i = 0; i < s->_queueRowViews.count; i++) {
+                SGRQueueRowView *r = s->_queueRowViews[i];
                 r.frame = CGRectMake(0.0, i * kQueueRowPitch, w, kQueueRowPitch);
                 r.alpha = 1.0;
             }
             for (SGRQueueRowView *oldRow in removedRows) {
                 oldRow.alpha = 0.0;
             }
-            [self updateStickyHeadersAndClipping];
+            [s updateStickyHeadersAndClipping];
         } completion:^(__unused BOOL finished) {
             for (SGRQueueRowView *oldRow in removedRows) {
                 [oldRow removeFromSuperview];
@@ -3800,16 +3845,48 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         for (SGRQueueRowView *oldRow in removedRows) {
             [oldRow removeFromSuperview];
         }
-        for (SGRQueueRowView *ins in newlyInserted) {
-            ins.alpha = 1.0;
+        for (SGRQueueRowView *r in _queueRowViews) {
+            r.alpha = 1.0;
         }
     }
 }
 
 #pragma mark - Layout, Dual Sticky Headers & Sharp Clipping Planes
 
+- (void)configureEmptyQueuePromptForAutoplay:(BOOL)autoplayOn {
+    NSInteger mode = autoplayOn ? 1 : 0;
+    if (_emptyPromptConfiguredMode == mode) return;
+    NSAttributedString *target = autoplayOn ? _emptyPromptAutoplayOnText : _emptyPromptAutoplayOffText;
+    if (!target) return;
+    _emptyPromptConfiguredMode = mode;
+    _emptyQueuePromptLabel.attributedText = target;
+    _emptyQueuePromptLabel.accessibilityLabel = autoplayOn
+        ? @"There\u2019s no music in the queue."
+        : @"To keep music playing, turn on AutoPlay.";
+}
+
+- (void)cleanupDyingContinueRows {
+    for (SGRQueueRowView *oldRow in _dyingContinueRows) {
+        [oldRow removeFromSuperview];
+    }
+    [_dyingContinueRows removeAllObjects];
+    _dyingContinueRowsCount = 0;
+}
+
+- (void)resetAutoplayToggleAnimationState {
+    _autoplayToggleGeneration++;
+    _activeAutoplayToggleAnimation = NO;
+    _animatingAutoplayReveal = NO;
+    _animatingAutoplayFadeOut = NO;
+    [self cleanupDyingContinueRows];
+    _continueHeaderView.clipsToBounds = NO;
+    _continueHeaderView.alpha = 1.0;
+    _queueRowsClipView.alpha = 1.0;
+    _emptyQueuePromptLabel.alpha = 1.0;
+}
+
 - (void)placeEmptyQueuePromptForWidth:(CGFloat)w {
-    _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, 280.0, 50.0);
+    _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, 300.0, 56.0);
     _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : 230.5);
 }
 
@@ -3929,16 +4006,20 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
     BOOL hasUserQueue = (_userQueueItems.count > 0);
     BOOL hasContinue  = (_futureItems.count > 0);
-    BOOL queueEmpty   = (!hasUserQueue && !hasContinue && !SGFlag(SGRKeyQueueAutoplay, YES));
-    _emptyQueuePromptLabel.hidden = !queueEmpty;
+    BOOL autoplayOn   = SGFlag(SGRKeyQueueAutoplay, YES);
+    BOOL queueEmpty   = (!hasUserQueue && !hasContinue);
+    [self configureEmptyQueuePromptForAutoplay:autoplayOn];
+    if (!_activeAutoplayToggleAnimation) {
+        _emptyQueuePromptLabel.hidden = !queueEmpty;
+        _continueHeaderView.hidden    = (!hasContinue || queueEmpty);
+        _continueTitleLabel.hidden    = (!hasContinue || queueEmpty);
+        _continueSubtitleLabel.hidden = (!hasContinue || queueEmpty);
+        _queueRowsClipView.hidden     = !hasContinue;
+    }
     _userQueueHeaderView.hidden   = !hasUserQueue;
     _userQueueRowsClipView.hidden = !hasUserQueue;
-    _continueHeaderView.hidden    = (!hasContinue || queueEmpty);
-    _queueRowsClipView.hidden     = !hasContinue;
-    _continueTitleLabel.hidden    = (!hasContinue || queueEmpty);
-    _continueSubtitleLabel.hidden = (!hasContinue || queueEmpty);
 
-    if (queueEmpty) {
+    if (queueEmpty || _activeAutoplayToggleAnimation) {
         [self placeEmptyQueuePromptForWidth:w];
     }
 
@@ -3969,7 +4050,11 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
     CGFloat totalBottom = 0.0;
     if (hasContinue) {
-        totalBottom = [self continueRowsStartDocY] + MAX((NSUInteger)1, _queueRowViews.count) * kQueueRowPitch + 24.0;
+        NSUInteger activeOrFadingCount = (_activeAutoplayToggleAnimation && _dyingContinueRowsCount > _queueRowViews.count)
+            ? _dyingContinueRowsCount : MAX((NSUInteger)1, _queueRowViews.count);
+        totalBottom = [self continueRowsStartDocY] + activeOrFadingCount * kQueueRowPitch + 24.0;
+    } else if (_activeAutoplayToggleAnimation && _animatingAutoplayFadeOut && _dyingContinueRowsCount > 0) {
+        totalBottom = [self continueRowsStartDocY] + _dyingContinueRowsCount * kQueueRowPitch + 24.0;
     } else if (hasUserQueue) {
         totalBottom = [self userQueueRowsStartDocY] + _userQueueRowViews.count * kQueueRowPitch + 48.0 + 24.0;
     } else {
@@ -3980,7 +4065,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat histH = [self historyTotalHeight];
     _scrollView.contentInset = UIEdgeInsetsMake(histH, 0.0, 36.0, 0.0);
 
-    if (hadPending || !_didSetInitialOffset || (!_scrollView.isTracking && !_scrollView.isDecelerating)) {
+    if (!_activeAutoplayToggleAnimation && (hadPending || !_didSetInitialOffset || (!_scrollView.isTracking && !_scrollView.isDecelerating))) {
         _didSetInitialOffset = YES;
         _hasPendingScrollOffset = NO;
         [self setCurrentScrollOffset:targetScrollOffset];
@@ -4096,18 +4181,24 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     }
 
     // 2B. Section 2B: Continue Playing Sticky Header & Rows
-    if (hasContinue) {
+    if (hasContinue || (_activeAutoplayToggleAnimation && _animatingAutoplayFadeOut)) {
         CGFloat contHdrDocY = MAX(continueNatDocY, subHeaderPinTop);
-        _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, continueHdrH);
-        _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY + continueHdrH * 0.5);
+        if (!_animatingAutoplayReveal) {
+            _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, continueHdrH);
+            _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY + continueHdrH * 0.5);
+        }
 
         CGFloat contClipTop = contHdrDocY + continueHdrH;
         CGFloat rowsStartY  = [self continueRowsStartDocY];
-        CGFloat contBotDocY = rowsStartY + _queueRowViews.count * kQueueRowPitch + 120.0;
+        NSUInteger rowCountForClip = hasContinue ? _queueRowViews.count : _dyingContinueRowsCount;
+        if (_activeAutoplayToggleAnimation && _dyingContinueRowsCount > rowCountForClip) {
+            rowCountForClip = _dyingContinueRowsCount;
+        }
+        CGFloat contBotDocY = rowsStartY + rowCountForClip * kQueueRowPitch + 120.0;
         CGFloat contClipH   = MAX(0.0, contBotDocY - contClipTop);
         _queueRowsClipView.bounds = CGRectMake(0.0, 0.0, w, contClipH);
         _queueRowsClipView.center = CGPointMake(w * 0.5, contClipTop + contClipH * 0.5);
-        _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, _queueRowViews.count * kQueueRowPitch);
+        _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, rowCountForClip * kQueueRowPitch);
     }
 
     // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising 4-pill bar / header
@@ -4444,16 +4535,349 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     });
 }
 
+- (void)animateAutoplayPillVisualTransitionWithState:(SPTPlayerState *)state {
+    for (NSUInteger slot = 0; slot < 4; slot++) {
+        if (SGRQueuePillKindForSlot(slot) == SGRQueuePillAutoplay) {
+            UIButton *pill = _pillButtons[slot];
+            [UIView transitionWithView:pill
+                              duration:0.18
+                               options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                            animations:^{
+                [self updatePlaybackPillsWithState:state];
+            } completion:nil];
+            return;
+        }
+    }
+    [self updatePlaybackPillsWithState:state];
+}
+
+- (void)applySessionModelAndStaticRows:(SGRQueueSession *)session width:(CGFloat)w {
+    _currentItem = session.nowPlayingItem;
+    [_historyItems setArray:session.historyItems];
+    [_userQueueItems setArray:session.userQueuedItems];
+    [_futureItems setArray:session.continuePlayingItems];
+    [self updateNowPlayingCardWithItem:session.nowPlayingItem subtitle:session.contextSubtitle];
+    [self reconcileStaticSectionItems:_historyItems rowsByKey:&_historyRowsByKey rowViews:_historyRowViews container:_historyRowsContainerView isHistory:YES isUserQueue:NO width:w];
+    [self reconcileStaticSectionItems:_userQueueItems rowsByKey:&_userQueueRowsByKey rowViews:_userQueueRowViews container:_userQueueRowsContainerView isHistory:NO isUserQueue:YES width:w];
+}
+
+- (void)completeAutoplayToggleAnimationForGeneration:(NSUInteger)gen {
+    if (_autoplayToggleGeneration != gen) return;
+    _animatingAutoplayReveal = NO;
+    _animatingAutoplayFadeOut = NO;
+    _activeAutoplayToggleAnimation = NO;
+    [self cleanupDyingContinueRows];
+    _continueHeaderView.clipsToBounds = NO;
+    _continueHeaderView.alpha = 1.0;
+    BOOL hasFuture = (_futureItems.count > 0);
+    BOOL isNowEmpty = (_userQueueItems.count == 0 && !hasFuture);
+    _continueHeaderView.hidden = !hasFuture;
+    _queueRowsClipView.hidden = !hasFuture;
+    _emptyQueuePromptLabel.alpha = 1.0;
+    _emptyQueuePromptLabel.hidden = !isNowEmpty;
+    [self setNeedsLayout];
+    [self syncFromSessionAnimatedReorder:NO forceRebuild:NO];
+}
+
+- (void)performAutoplayToggleTransitionToEnabled:(BOOL)autoplayOn {
+    SGRQueueSession *session = [SGRQueueSession shared];
+    CGFloat w = self.bounds.size.width;
+    if (SGRReduceMotion() || w < 100.0 || self.window == nil || self.hidden || self.alpha <= 0.5) {
+        [self resetAutoplayToggleAnimationState];
+        [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
+        return;
+    }
+
+    BOOL hadUserQueue = (_userQueueItems.count > 0);
+    BOOL hadFuture = (_futureItems.count > 0);
+    BOOL wasEmpty = (!hadUserQueue && !hadFuture);
+
+    CGFloat prevContinueHdrH = hadUserQueue ? kContinueAfterQueueHeaderHeight : [self continueSectionHeaderHeight];
+    CGFloat prevContinueRowsStartY = [self continueRowsStartDocY];
+    NSUInteger prevFutureCount = _queueRowViews.count;
+
+    BOOL hasUserQueue = (session.userQueuedItems.count > 0);
+    BOOL hasFuture = (session.continuePlayingItems.count > 0);
+    BOOL isNowEmpty = (!hasUserQueue && !hasFuture);
+
+    _lastStateFingerprint = [self fingerprintForSession:session];
+    _lastRenderedShuffling = session.isShuffling;
+    _lastRenderedAutoplayOn = autoplayOn;
+
+    // 1. Both before and after have no Continue Playing tracks
+    if (!hadFuture && !hasFuture) {
+        [self resetAutoplayToggleAnimationState];
+        [self applySessionModelAndStaticRows:session width:w];
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+        if (isNowEmpty) {
+            _emptyQueuePromptLabel.hidden = NO;
+            _emptyQueuePromptLabel.alpha = 1.0;
+            [self placeEmptyQueuePromptForWidth:w];
+            [UIView transitionWithView:_emptyQueuePromptLabel
+                              duration:0.18
+                               options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                            animations:^{
+                [self configureEmptyQueuePromptForAutoplay:autoplayOn];
+            } completion:nil];
+        }
+        return;
+    }
+
+    NSUInteger gen = ++_autoplayToggleGeneration;
+    [self applySessionModelAndStaticRows:session width:w];
+
+    BOOL anyInserted = NO;
+    NSArray<SGRQueueRowView *> *removedRows = [self reconcileContinueRowsForWidth:w
+                                                                      animateKept:YES
+                                                                     hideInserted:YES
+                                                                      hasInserted:&anyInserted];
+
+    if (hadFuture && hasFuture && !anyInserted && removedRows.count == 0) {
+        // Nothing in Continue Playing changed (e.g. mid-album before tail autoplay)
+        _activeAutoplayToggleAnimation = NO;
+        _animatingAutoplayReveal = NO;
+        _animatingAutoplayFadeOut = NO;
+        for (NSUInteger i = 0; i < _queueRowViews.count; i++) {
+            SGRQueueRowView *r = _queueRowViews[i];
+            r.frame = CGRectMake(0.0, i * kQueueRowPitch, w, kQueueRowPitch);
+            r.alpha = 1.0;
+        }
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+        return;
+    }
+
+    if (removedRows.count > 0) {
+        [_dyingContinueRows addObjectsFromArray:removedRows];
+        _dyingContinueRowsCount = prevFutureCount;
+    }
+
+    BOOL becamePopulatedFromNoContinue = (!hadFuture && hasFuture);
+    BOOL becameNoContinueFromPopulated = (hadFuture && !hasFuture);
+
+    _activeAutoplayToggleAnimation = YES;
+    _animatingAutoplayReveal = becamePopulatedFromNoContinue;
+    _animatingAutoplayFadeOut = becameNoContinueFromPopulated;
+
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+
+    CGFloat scrollY = _scrollView.contentOffset.y;
+    CGFloat pinOffset = [self continueHeaderPinOffset];
+    BOOL hasPills = ([self activePillSlots].count > 0);
+    CGFloat pillsPinDocY = MAX([self pillsBarTopDocY], scrollY + pinOffset);
+    CGFloat subHeaderPinTop = pillsPinDocY + (hasPills ? [self firstSectionHeaderOffset] : 0.0);
+    CGFloat contHdrDocY = MAX([self continueHeaderNaturalDocY], subHeaderPinTop);
+    CGFloat continueHdrH = hasUserQueue ? kContinueAfterQueueHeaderHeight : [self continueSectionHeaderHeight];
+
+    __weak typeof(self) weakSelf = self;
+
+    if (becamePopulatedFromNoContinue) {
+        // 2. Apple Music Turn-ON reveal: empty prompt fades out quickly (0.08s),
+        // Continue Playing header clips downward (0.03s delay, 0.25s), rows fade in at final Y (0.03s delay, 0.25s).
+        _queueRowsClipView.hidden = NO;
+        _queueRowsClipView.alpha = 1.0;
+
+        _continueHeaderView.hidden = NO;
+        _continueTitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = NO;
+        _continueHeaderView.clipsToBounds = YES;
+        _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, 0.0);
+        _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY);
+        _continueHeaderView.alpha = 0.0;
+
+        if (wasEmpty) {
+            [self placeEmptyQueuePromptForWidth:w];
+            _emptyQueuePromptLabel.hidden = NO;
+            [UIView animateWithDuration:0.08
+                                  delay:0.0
+                                options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                             animations:^{
+                __strong typeof(weakSelf) s = weakSelf;
+                if (!s || s->_autoplayToggleGeneration != gen) return;
+                s->_emptyQueuePromptLabel.alpha = 0.0;
+            } completion:^(__unused BOOL finished) {
+                __strong typeof(weakSelf) s = weakSelf;
+                if (!s || s->_autoplayToggleGeneration != gen) return;
+                s->_emptyQueuePromptLabel.hidden = YES;
+                s->_emptyQueuePromptLabel.alpha = 1.0;
+            }];
+        } else {
+            _emptyQueuePromptLabel.hidden = YES;
+            _emptyQueuePromptLabel.alpha = 1.0;
+        }
+
+        [UIView animateWithDuration:0.25
+                              delay:0.03
+                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s || s->_autoplayToggleGeneration != gen) return;
+            s->_continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, continueHdrH);
+            s->_continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY + continueHdrH * 0.5);
+            s->_continueHeaderView.alpha = 1.0;
+            for (SGRQueueRowView *row in s->_queueRowViews) {
+                row.alpha = 1.0;
+            }
+        } completion:^(__unused BOOL finished) {
+            [weakSelf completeAutoplayToggleAnimationForGeneration:gen];
+        }];
+    } else if (becameNoContinueFromPopulated) {
+        // 3. Apple Music Turn-OFF fade-out: header fades (0.12s), outgoing rows fade out cleanly (0.24s),
+        // scrollOffset glides back into range if needed, and empty prompt fades in (0.06s delay, 0.22s).
+        _continueHeaderView.hidden = NO;
+        _continueTitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = NO;
+        _continueHeaderView.clipsToBounds = NO;
+        _queueRowsClipView.hidden = NO;
+        _queueRowsClipView.alpha = 1.0;
+
+        CGFloat prevContClipTop = contHdrDocY + prevContinueHdrH;
+        CGFloat prevContBotDocY = prevContinueRowsStartY + prevFutureCount * kQueueRowPitch + 120.0;
+        CGFloat prevContClipH = MAX(0.0, prevContBotDocY - prevContClipTop);
+        _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, prevContinueHdrH);
+        _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY + prevContinueHdrH * 0.5);
+        _queueRowsClipView.bounds = CGRectMake(0.0, 0.0, w, prevContClipH);
+        _queueRowsClipView.center = CGPointMake(w * 0.5, prevContClipTop + prevContClipH * 0.5);
+        _queueRowsContainerView.frame = CGRectMake(0.0, prevContinueRowsStartY - prevContClipTop, w, prevFutureCount * kQueueRowPitch);
+
+        CGFloat targetScrollY = scrollY;
+        BOOL adjustScroll = NO;
+        if (isNowEmpty && scrollY > 0.5) {
+            targetScrollY = 0.0;
+            adjustScroll = YES;
+        } else if (hasUserQueue && scrollY > 0.5) {
+            CGFloat viewportH = MAX(100.0, _scrollView.bounds.size.height);
+            CGFloat uqBottom = [self userQueueRowsStartDocY] + _userQueueRowViews.count * kQueueRowPitch + kAddSongsRowHeight + 24.0;
+            CGFloat newContentH = MAX(viewportH + 92.0, uqBottom);
+            CGFloat newMaxY = MAX(0.0, newContentH - viewportH + 36.0);
+            if (scrollY > newMaxY) {
+                targetScrollY = newMaxY;
+                adjustScroll = YES;
+            }
+        }
+
+        if (isNowEmpty) {
+            [self configureEmptyQueuePromptForAutoplay:autoplayOn];
+            [self placeEmptyQueuePromptForWidth:w];
+            _emptyQueuePromptLabel.alpha = 0.0;
+            _emptyQueuePromptLabel.hidden = NO;
+        }
+
+        NSArray<SGRQueueRowView *> *fadingRows = [_dyingContinueRows copy];
+
+        [UIView animateWithDuration:0.12
+                              delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s || s->_autoplayToggleGeneration != gen) return;
+            s->_continueHeaderView.alpha = 0.0;
+        } completion:nil];
+
+        [UIView animateWithDuration:0.24
+                              delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s || s->_autoplayToggleGeneration != gen) return;
+            for (SGRQueueRowView *oldRow in fadingRows) {
+                oldRow.alpha = 0.0;
+            }
+            if (adjustScroll) {
+                s->_clampAtZeroOnDragOrDecel = NO;
+                s->_scrollView.contentOffset = CGPointMake(0.0, targetScrollY);
+                [s updateStickyHeadersAndClipping];
+            }
+        } completion:^(__unused BOOL finished) {
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return;
+            for (SGRQueueRowView *oldRow in fadingRows) {
+                [oldRow removeFromSuperview];
+            }
+            [s->_dyingContinueRows removeObjectsInArray:fadingRows];
+            if (!isNowEmpty) {
+                [s completeAutoplayToggleAnimationForGeneration:gen];
+            }
+        }];
+
+        if (isNowEmpty) {
+            [UIView animateWithDuration:0.22
+                                  delay:0.06
+                                options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                             animations:^{
+                __strong typeof(weakSelf) s = weakSelf;
+                if (!s || s->_autoplayToggleGeneration != gen) return;
+                s->_emptyQueuePromptLabel.alpha = 1.0;
+            } completion:^(__unused BOOL finished) {
+                [weakSelf completeAutoplayToggleAnimationForGeneration:gen];
+            }];
+        }
+    } else {
+        // 4. Context tracks remain + tail Autoplay rows added or removed
+        _continueHeaderView.hidden = NO;
+        _continueTitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = NO;
+        _continueHeaderView.alpha = 1.0;
+        _queueRowsClipView.hidden = NO;
+        _queueRowsClipView.alpha = 1.0;
+        _emptyQueuePromptLabel.hidden = YES;
+        _emptyQueuePromptLabel.alpha = 1.0;
+
+        CGFloat viewportH = MAX(100.0, _scrollView.bounds.size.height);
+        CGFloat newBottom = [self continueRowsStartDocY] + MAX((NSUInteger)1, _queueRowViews.count) * kQueueRowPitch + 24.0;
+        CGFloat newContentH = MAX(viewportH + 92.0, newBottom);
+        CGFloat newMaxY = MAX(0.0, newContentH - viewportH + 36.0);
+        BOOL adjustScroll = (scrollY > newMaxY);
+        CGFloat targetScrollY = adjustScroll ? newMaxY : scrollY;
+
+        NSArray<SGRQueueRowView *> *fadingRows = [_dyingContinueRows copy];
+
+        [UIView animateWithDuration:0.26
+                              delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s || s->_autoplayToggleGeneration != gen) return;
+            for (NSUInteger i = 0; i < s->_queueRowViews.count; i++) {
+                SGRQueueRowView *r = s->_queueRowViews[i];
+                r.frame = CGRectMake(0.0, i * kQueueRowPitch, w, kQueueRowPitch);
+                r.alpha = 1.0;
+            }
+            for (SGRQueueRowView *oldRow in fadingRows) {
+                oldRow.alpha = 0.0;
+            }
+            if (adjustScroll) {
+                s->_clampAtZeroOnDragOrDecel = NO;
+                s->_scrollView.contentOffset = CGPointMake(0.0, targetScrollY);
+            }
+            [s updateStickyHeadersAndClipping];
+        } completion:^(__unused BOOL finished) {
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return;
+            for (SGRQueueRowView *oldRow in fadingRows) {
+                [oldRow removeFromSuperview];
+            }
+            [s->_dyingContinueRows removeObjectsInArray:fadingRows];
+            [s completeAutoplayToggleAnimationForGeneration:gen];
+        }];
+    }
+}
+
 - (void)handleAutoplayPillTap {
+    [self closeParkedSwipeRowsExcept:nil animated:YES];
     BOOL next = !SGFlag(SGRKeyQueueAutoplay, YES);
     SGSetEnabled(SGRKeyQueueAutoplay, next);
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [gen impactOccurred];
+
+    _suppressSessionSyncDuringAutoplayTap = YES;
     [[SGRQueueSession shared] refreshForAutoplaySettingChange];
-    [self updatePlaybackPillsWithState:SGPlayerState()];
-    [self syncFromSessionAnimatedReorder:YES forceRebuild:YES];
-    [self setNeedsLayout];
-    [self layoutIfNeeded];
+    _suppressSessionSyncDuringAutoplayTap = NO;
+
+    [self animateAutoplayPillVisualTransitionWithState:SGPlayerState()];
+    [self performAutoplayToggleTransitionToEnabled:next];
 }
 
 - (void)handleTransitionsPillTap {
@@ -4824,8 +5248,9 @@ static UIColor *SGRQueueClearCoralColor(void) {
     } else {
         CGFloat w = self.bounds.size.width;
         BOOL hasContinue = (_futureItems.count > 0);
-        BOOL showEmptyPrompt = (!hasContinue && !SGFlag(SGRKeyQueueAutoplay, YES));
+        BOOL showEmptyPrompt = (!hasContinue);
         if (showEmptyPrompt) {
+            [self configureEmptyQueuePromptForAutoplay:SGFlag(SGRKeyQueueAutoplay, YES)];
             [self placeEmptyQueuePromptForWidth:w];
             _emptyQueuePromptLabel.alpha = 0.0;
             _emptyQueuePromptLabel.hidden = NO;
@@ -5044,8 +5469,9 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 
     BOOL uqBecameEmpty = (isUQ && _userQueueItems.count == 0);
     BOOL cpBecameEmpty = (!isUQ && _futureItems.count == 0);
-    BOOL queueEmpty = (_userQueueItems.count == 0 && _futureItems.count == 0 && !SGFlag(SGRKeyQueueAutoplay, YES));
+    BOOL queueEmpty = (_userQueueItems.count == 0 && _futureItems.count == 0);
     if (queueEmpty) {
+        [self configureEmptyQueuePromptForAutoplay:SGFlag(SGRKeyQueueAutoplay, YES)];
         [self placeEmptyQueuePromptForWidth:w];
         _emptyQueuePromptLabel.alpha = 0.0;
         _emptyQueuePromptLabel.hidden = NO;
