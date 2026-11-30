@@ -4,7 +4,6 @@
 
 @interface SPTPlayerTrack : NSObject
 @property (nonatomic, readonly) id URI;
-@property (nonatomic, readonly, copy) NSString *UID;
 @property (nonatomic, readonly) id artistURI;
 @property (nonatomic, readonly) NSString *artistName;
 @property (nonatomic, readonly) NSString *trackTitle;
