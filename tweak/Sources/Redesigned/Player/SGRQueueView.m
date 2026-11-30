@@ -2781,6 +2781,16 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 // SGRQueueView: Main Inline Apple Music Queue View
 // ============================================================================
 
+static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, NSString *activeCtxURI) {
+    NSString *trackURI = state ? SGURIString(state.track.URI) : nil;
+    if (!trackURI.length) trackURI = currentItem.uri;
+    if ([trackURI hasPrefix:@"spotify:episode:"]) return YES;
+    NSString *ctxURI = state ? SGURIString(state.contextURI) : nil;
+    if (!ctxURI.length) ctxURI = activeCtxURI;
+    if ([ctxURI hasPrefix:@"spotify:show:"]) return YES;
+    return NO;
+}
+
 @interface SGRQueueView () <UIScrollViewDelegate, SGRQueueRowViewDelegate, UIContextMenuInteractionDelegate>
 @end
 
@@ -2895,6 +2905,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     NSAttributedString *_emptyPromptAutoplayOnText;
     NSInteger _emptyPromptConfiguredMode;
     BOOL _landscapeMode;
+    BOOL _isPodcastMode;
 }
 
 @synthesize landscapeMode = _landscapeMode;
@@ -2935,6 +2946,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     _lastRenderedAutoplayOn = SGFlag(SGRKeyQueueAutoplay, YES);
     _emptyPromptConfiguredMode = -1;
 
+    _isPodcastMode = SGRIsPodcastState(SGPlayerState(), nil, [SGRQueueSession shared].activeContextURI);
     [self refreshActivePillSlotsCache];
     [self buildViewHierarchy];
     SGAddPlayerStateObserver(self);
@@ -2957,12 +2969,21 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     return (hit == self) ? nil : hit;
 }
 
+- (SGRQueuePillKind)effectivePillKindForSlot:(NSUInteger)slot {
+    if (_isPodcastMode) {
+        if (slot == 0) return SGRQueuePillSleepTimer;
+        if (slot == 1) return SGRQueuePillSpeedPitch;
+        return SGRQueuePillNone;
+    }
+    return SGRQueuePillKindForSlot(slot);
+}
+
 - (BOOL)hasActiveSleepTimerPill {
     BOOL timerActive = NO;
     SGRPlayerSleepTimerSummary(&timerActive);
     if (!timerActive) return NO;
     for (NSUInteger slot = 0; slot < 4; slot++) {
-        if (SGRQueuePillKindForSlot(slot) == SGRQueuePillSleepTimer) return YES;
+        if ([self effectivePillKindForSlot:slot] == SGRQueuePillSleepTimer) return YES;
     }
     return NO;
 }
@@ -3014,7 +3035,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 - (void)refreshActivePillSlotsCache {
     NSMutableArray<NSNumber *> *slots = [NSMutableArray arrayWithCapacity:4];
     for (NSUInteger i = 0; i < 4; i++) {
-        if (SGRQueuePillKindForSlot(i) != SGRQueuePillNone) {
+        if ([self effectivePillKindForSlot:i] != SGRQueuePillNone) {
             [slots addObject:@(i)];
         }
     }
@@ -4317,6 +4338,16 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (void)updatePlaybackPillsWithState:(SPTPlayerState *)state {
+    BOOL podcastMode = SGRIsPodcastState(state, _currentItem, [SGRQueueSession shared].activeContextURI);
+    if (podcastMode != _isPodcastMode) {
+        _isPodcastMode = podcastMode;
+        [self refreshActivePillSlotsCache];
+        _lastPillRenderSize = CGSizeZero;
+        _lastSleepMenuKey = nil;
+        [self setNeedsLayout];
+        [self updatePillTimerForVisibility];
+    }
+
     BOOL shuffling = [SGRQueueSession shared].isShuffling;
     BOOL repeatTrack = NO;
     BOOL repeatContext = NO;
@@ -4331,7 +4362,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     __weak typeof(self) weakSelf = self;
     for (NSUInteger slot = 0; slot < 4; slot++) {
         UIButton *pill = _pillButtons[slot];
-        SGRQueuePillKind kind = SGRQueuePillKindForSlot(slot);
+        SGRQueuePillKind kind = [self effectivePillKindForSlot:slot];
         switch (kind) {
             case SGRQueuePillShuffle:
                 [self stylePill:pill active:shuffling symbol:@"shuffle" isTransitions:NO];
@@ -4369,7 +4400,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
                 NSString *sleepSummary = SGRPlayerSleepTimerSummary(&timerActive);
                 [self stylePill:pill active:timerActive symbol:(timerActive ? @"moon.zzz.fill" : @"moon.zzz") isTransitions:NO];
                 pill.showsMenuAsPrimaryAction = YES;
-                NSString *menuKey = [NSString stringWithFormat:@"%lu|%d|%@", (unsigned long)slot, timerActive ? 1 : 0, sleepSummary ?: @""];
+                NSString *menuKey = [NSString stringWithFormat:@"%lu|%d|%d|%@", (unsigned long)slot, podcastMode ? 1 : 0, timerActive ? 1 : 0, sleepSummary ?: @""];
                 if (!pill.menu || ![_lastSleepMenuKey isEqualToString:menuKey]) {
                     _lastSleepMenuKey = [menuKey copy];
                     UIMenu *timerMenu = SGRPlayerSleepTimerMenu(nil, ^{
@@ -4379,9 +4410,10 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
                         [strongSelf updatePlaybackPillsWithState:SGPlayerState()];
                         [strongSelf updatePillTimerForVisibility];
                     });
-                    UIMenu *customMenu = [self customizeMenuForPillSlot:slot];
                     NSMutableArray<UIMenuElement *> *menuElements = [NSMutableArray arrayWithArray:timerMenu.children];
-                    [menuElements addObject:customMenu];
+                    if (!podcastMode) {
+                        [menuElements addObject:[self customizeMenuForPillSlot:slot]];
+                    }
                     pill.menu = [UIMenu menuWithTitle:@"" children:menuElements];
                 }
                 pill.accessibilityLabel = @"Sleep Timer";
@@ -4422,7 +4454,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 - (void)handlePillTap:(UIButton *)pill {
     [self closeParkedSwipeRowsExcept:nil animated:YES];
     NSUInteger slot = (NSUInteger)pill.tag;
-    SGRQueuePillKind kind = SGRQueuePillKindForSlot(slot);
+    SGRQueuePillKind kind = [self effectivePillKindForSlot:slot];
     switch (kind) {
         case SGRQueuePillShuffle:
             [self handleShufflePillTap];
@@ -5815,7 +5847,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     for (NSUInteger i = 0; i < 4; i++) {
         if (interaction.view == _pillButtons[i]) {
-            if (_pillButtons[i].showsMenuAsPrimaryAction) return nil;
+            if (_isPodcastMode || _pillButtons[i].showsMenuAsPrimaryAction) return nil;
             NSUInteger slot = i;
             __weak typeof(self) weakSelf = self;
             return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu * _Nullable(__unused NSArray<UIMenuElement *> *suggested) {
