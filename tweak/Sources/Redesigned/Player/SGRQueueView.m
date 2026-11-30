@@ -13,6 +13,8 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "Player.h"
+#import "Redesigned/Navbar/Navbar.h"
+#import "Shared/Player/PlayerEvents.h"
 #import "Redesigned/Album/Album.h"
 #import <CoreText/CoreText.h>
 
@@ -673,9 +675,6 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
     BOOL _contextEntriesComplete;
     NSUInteger _metadataRevision;
     NSSet<NSString *> *_lastAutoplayFutureURIs;
-    BOOL _historyClearedByUser;
-    BOOL _historySeededFromContext;
-    NSString *_initialSeedTrackURI;
     BOOL _isShuffling;
     BOOL _hasOptimisticShuffle;
     BOOL _optimisticShuffleValue;
@@ -883,7 +882,6 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 }
 
 - (void)clearHistory {
-    _historyClearedByUser = YES;
     [_historyItems removeAllObjects];
     [self notifyObservers];
 }
@@ -1288,12 +1286,6 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
             [s harvestMetadataFromTracks:rev];
             [s harvestMetadataFromTracks:fut];
 
-            if (!s->_historyClearedByUser && !s->_historySeededFromContext && s->_historyItems.count <= 2 &&
-                rev.count > s->_historyItems.count && [s->_nowPlayingItem.uri isEqualToString:s->_initialSeedTrackURI]) {
-                [s->_historyItems removeAllObjects];
-                [s seedInitialHistoryFromState:full];
-            }
-
             [s rebuildContinuePlayingWithState:(SGPlayerState() ?: full) shuffleJustTurnedOn:NO];
             [s notifyObservers];
         } reverseCap:80 futureCap:80 on:dispatch_get_main_queue()];
@@ -1327,7 +1319,6 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
         [_customUserQueueOrderKeys removeAllObjects];
         [_optimisticUserQueuedItems removeAllObjects];
         _userQueueCleared = NO;
-        _historySeededFromContext = NO;
         [self resolveContextIfSupported:ctxURI triesLeft:3];
     }
 
@@ -1385,21 +1376,16 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
         }
     }
 
-    // Update independent chronological History ONLY on genuine track transitions or one-time initial seed.
-    // Toggling Shuffle NEVER mutates or re-slices _historyItems!
+    // Update independent chronological History ONLY on genuine played-track transitions.
+    // Never pre-seed unplayed context or reverse tracks, and toggling Shuffle never mutates _historyItems.
     if (!prevURI.length && newURI.length) {
         _nowPlayingItem = incomingNP;
-        _initialSeedTrackURI = [newURI copy];
-        if (!_historyClearedByUser && _historyItems.count == 0) {
-            [self seedInitialHistoryFromState:state];
-        }
     } else if (newURI.length && ![newURI isEqualToString:prevURI]) {
         if (_historyItems.count > 0 && [_historyItems.lastObject.uri isEqualToString:newURI]) {
             // User skipped backward into the most recent History item: pop it cleanly
             [_historyItems removeLastObject];
         } else if (_nowPlayingItem) {
-            // Track advanced forward: append finished track chronologically to History
-            _historyClearedByUser = NO;
+            // Track advanced: append previously playing track chronologically to History
             [_historyItems addObject:_nowPlayingItem];
             if (_historyItems.count > 100) {
                 [_historyItems removeObjectsInRange:NSMakeRange(0, _historyItems.count - 100)];
@@ -1424,42 +1410,6 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     [self rebuildContinuePlayingWithState:state shuffleJustTurnedOn:(shuffleChanged && _isShuffling)];
     [self requestUncappedStateForState:state];
     [self notifyObservers];
-}
-
-- (void)seedInitialHistoryFromState:(SPTPlayerState *)state {
-    if (_historyClearedByUser) return;
-    if (!_isShuffling && _contextEntries.count > 0 && _nowPlayingItem) {
-        NSInteger idx = [self indexOfItem:_nowPlayingItem inContextEntries:_contextEntries];
-        if (idx != NSNotFound && idx > 0 && (NSUInteger)idx <= _contextEntries.count) {
-            [_historyItems removeAllObjects];
-            for (NSInteger i = 0; i < idx; i++) {
-                SGRQueueItem *it = [self itemFromContextEntry:_contextEntries[(NSUInteger)i] index:(NSUInteger)i];
-                if (it) [_historyItems addObject:it];
-            }
-            _historySeededFromContext = YES;
-            return;
-        }
-    }
-    if (_historyItems.count > 0) return;
-    NSArray *rawReverse = ([state respondsToSelector:@selector(reverse)] && [state.reverse isKindOfClass:NSArray.class]) ? state.reverse : @[];
-    NSMutableArray<SGRQueueItem *> *recentFirst = [NSMutableArray array];
-    NSString *lastURI = _nowPlayingItem.uri ?: @"";
-    NSUInteger occ = 0;
-    for (id obj in rawReverse) {
-        if (![obj respondsToSelector:@selector(URI)]) continue;
-        SPTPlayerTrack *t = (SPTPlayerTrack *)obj;
-        NSString *u = SGURIString(t.URI);
-        if (!u.length || [u isEqualToString:lastURI]) continue;
-        lastURI = u;
-        SGRQueueItem *it = [SGRQueueItem itemFromPlayerTrack:t fallbackContextURI:_activeContextURI occurrence:occ++];
-        if (it) {
-            [self enrichQueueItem:it];
-            [recentFirst addObject:it];
-        }
-    }
-    for (SGRQueueItem *it in [recentFirst reverseObjectEnumerator]) {
-        [_historyItems addObject:it];
-    }
 }
 
 - (NSInteger)indexOfItem:(SGRQueueItem *)item inContextEntries:(NSArray<SGRContextTrackEntry *> *)entries {
@@ -1915,10 +1865,6 @@ static NSString *SGRNormalizedContextURIForResolve(NSString *contextURI) {
                         }
                         s->_contextEntriesComplete = (!nextPage.length && pageCount < 8 && collected.count < 500);
                         s->_contextEntries = [collected copy];
-                        if (!s->_historyClearedByUser && !s->_historySeededFromContext && !s->_isShuffling &&
-                            s->_nowPlayingItem && [s->_nowPlayingItem.uri isEqualToString:s->_initialSeedTrackURI]) {
-                            [s seedInitialHistoryFromState:(s->_uncappedState ?: SGPlayerState())];
-                        }
                         [s rebuildContinuePlayingWithState:SGPlayerState() shuffleJustTurnedOn:NO];
                         [s notifyObservers];
                         [s fetchMissingExtendedMetadataForEntries:collected contextURI:contextURI triesLeft:3];
@@ -4920,8 +4866,33 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     [self closeParkedSwipeRowsExcept:nil animated:YES];
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [gen impactOccurred];
+    if (SGRNavbarSelectSearchTab()) {
+        SGRPlayerMinimizeIfOpen();
+        return;
+    }
+    __block id token = nil;
+    __block BOOL opened = NO;
+    void (^openSearch)(void) = ^{
+        if (opened) return;
+        opened = YES;
+        if (token) {
+            [NSNotificationCenter.defaultCenter removeObserver:token];
+            token = nil;
+        }
+        SGOpenSpotifyURI([NSURL URLWithString:@"spotify:search"]);
+    };
+    token = [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification
+                                                          object:nil
+                                                           queue:nil
+                                                      usingBlock:^(__unused NSNotification *note) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!SGPlayerIsOpen()) openSearch();
+        });
+    }];
     SGRPlayerMinimizeIfOpen();
-    SGOpenSpotifyURI([NSURL URLWithString:@"spotify:search"]);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        openSearch();
+    });
 }
 
 - (void)handleClearHistoryTap {

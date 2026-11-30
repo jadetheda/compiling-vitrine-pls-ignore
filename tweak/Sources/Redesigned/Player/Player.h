@@ -105,6 +105,11 @@ BOOL SGRPlayerQueueOpen(void);
 // Toggles the inline queue on and off; transitions directly between lyrics and queue when lyrics are open.
 void SGRPlayerToggleQueue(void);
 
+// Whether the inline queue is open or pending immediate expansion on a rising player.
+BOOL SGRPlayerQueueOpening(void);
+// Expands the player if minimized and opens the inline Up Next queue directly.
+void SGRPlayerOpenQueue(void);
+
 // Notifies footer and visual components that queue state changed.
 void SGRPlayerQueueChanged(void);
 

@@ -618,14 +618,16 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
     return index < bar.sources.count ? bar.sources[index] : nil;
 }
 
+static BOOL isSearchSource(UIView *source) {
+    NSString *title = labelIn(source).text.lowercaseString;
+    NSString *icon = iconName(encoreIconOf(iconIn(source))).lowercaseString;
+    return [title isEqualToString:@"search"] || [icon hasPrefix:@"search"];
+}
+
 static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     if (sources.count < 2) return nil;
     for (UIView *source in [sources reverseObjectEnumerator]) {
-        NSString *title = labelIn(source).text.lowercaseString;
-        NSString *icon = iconName(encoreIconOf(iconIn(source))).lowercaseString;
-        if ([title isEqualToString:@"search"] || [icon hasPrefix:@"search"]) {
-            return source;
-        }
+        if (isSearchSource(source)) return source;
     }
     return sources.lastObject;
 }
@@ -816,6 +818,46 @@ static NSUInteger sg_request;
 static void applyMinimized(BOOL minimized, BOOL animated) {
     if (SGRLegacyTabBarOn()) SGRLegacyApplyTabBarMinimized(minimized, animated);
     else setMinimized(minimized, animated);
+}
+
+static UIView *findStockSearchSource(UIView *stockBar) {
+    if (!stockBar) return nil;
+    UIView *hiddenMatch = nil;
+    for (UIView *source in SGRowIn(stockBar).arrangedSubviews) {
+        if ([NSStringFromClass(source.class) isEqualToString:@"SGRTabItemView"] || !isSearchSource(source)) continue;
+        if (!source.hidden) return source;
+        if (!hiddenMatch) hiddenMatch = source;
+    }
+    return hiddenMatch;
+}
+
+BOOL SGRNavbarSelectSearchTab(void) {
+    if (SGRLegacyTabBarOn()) return SGRLegacySelectSearchTab();
+    UIView *stockBar = sg_stockBar;
+    UIView *searchSource = findStockSearchSource(stockBar);
+    if (!searchSource) return NO;
+    SGRNavbarForgetTab();
+    if (sg_minimized) SGRSetTabBarMinimized(NO, NO);
+    forwardTap(searchSource);
+    SGRSystemTabBar *bar = objc_getAssociatedObject(stockBar, &kBarKey);
+    SGRSystemTabBar *apartBar = objc_getAssociatedObject(stockBar, &kApartBarKey);
+    NSUInteger mainIdx = bar ? [bar.sources indexOfObject:searchSource] : NSNotFound;
+    NSUInteger apartIdx = apartBar ? [apartBar.sources indexOfObject:searchSource] : NSNotFound;
+    if (mainIdx != NSNotFound && mainIdx < bar.items.count) {
+        bar.selectedItem = bar.items[mainIdx];
+        bar.shown = bar.items[mainIdx];
+        apartBar.selectedItem = nil;
+        apartBar.shown = nil;
+    } else if (apartIdx != NSNotFound && apartIdx < apartBar.items.count) {
+        apartBar.selectedItem = apartBar.items[apartIdx];
+        apartBar.shown = apartBar.items[apartIdx];
+        bar.selectedItem = nil;
+        bar.shown = nil;
+    }
+    syncBar(stockBar);
+    [stockBar layoutIfNeeded];
+    [containerOf(stockBar).viewIfLoaded layoutIfNeeded];
+    return YES;
 }
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {

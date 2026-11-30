@@ -96,6 +96,9 @@ void SGRSetTabBarMinimized(BOOL minimized, BOOL animated);
 // Interactive pre-minimize scroll progress (0 at rest, 1 at the minimize threshold): scales the expanded
 // sandwich slightly down as the user gently scrolls down before crossing the split threshold.
 void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated);
+// Switches synchronously to Spotify's Search tab (and syncs the glass bar) before player dismissal; NO if unavailable.
+BOOL SGRNavbarSelectSearchTab(void);
+BOOL SGRLegacySelectSearchTab(void);
 // The room between the minimized bar's two tabs, `height` high and centered on them, in `host`'s
 // coordinates: where the now playing card goes. CGRectNull while the bar is not minimized or not on screen.
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height);

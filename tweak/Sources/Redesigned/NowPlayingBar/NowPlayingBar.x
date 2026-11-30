@@ -34,6 +34,8 @@
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Pages/Pages.h"
 #import "Redesigned/Player/Player.h"
+#import "Shared/Navigation/Links.h"
+#import "Shared/Navigation/TabItems.h"
 #import <objc/message.h>
 
 static inline BOOL SGRIsBarCompact(void) {
@@ -1328,6 +1330,52 @@ void SGRNowPlayingBarRestoreLegacyCard(void) {
         glass.layer.opacity = 1;
         SGRShowGlass(glass, YES);
     }];
+}
+
+static BOOL isIgnoredBarControl(UIView *view) {
+    if (!view) return NO;
+    if (view == sg_barPlayView || [view isKindOfClass:[SGRBarNextButton class]]) return YES;
+    NSString *ident = view.accessibilityIdentifier.lowercaseString;
+    if (ident.length && ([ident containsString:@"play"] || [ident containsString:@"connect"] || [ident containsString:@"next"])) {
+        return YES;
+    }
+    return [view isKindOfClass:UIControl.class] || SGClassNamed(view.class, @"PlayButton") || SGClassNamed(view.class, @"Connect") || SGClassNamed(view.class, @"AddTo");
+}
+
+BOOL SGRNowPlayingBarOpenPlayer(void) {
+    UIView *bar = sgr_nowPlayingRoot;
+    UIViewController *container = sg_container;
+    UIView *rootView = (bar && bar.window) ? bar : container.viewIfLoaded;
+    if (rootView.window && !rootView.hidden && rootView.alpha > 0.01) {
+        UIView *stop = (container.viewIfLoaded && [rootView isDescendantOfView:container.viewIfLoaded]) ? container.viewIfLoaded : rootView;
+        UIView *card = sg_card;
+        UIView *artwork = sg_cardArtwork;
+        CGPoint sample = CGPointZero;
+        if (artwork && [artwork isDescendantOfView:rootView] && artwork.bounds.size.width > 1 && artwork.bounds.size.height > 1) {
+            sample = [artwork convertPoint:CGPointMake(CGRectGetMidX(artwork.bounds), CGRectGetMidY(artwork.bounds)) toView:rootView];
+        } else if (card && [card isDescendantOfView:rootView] && card.bounds.size.width > 1 && card.bounds.size.height > 1) {
+            sample = [card convertPoint:CGPointMake(MIN(60.0, card.bounds.size.width * 0.25), CGRectGetMidY(card.bounds)) toView:rootView];
+        } else {
+            sample = CGPointMake(MIN(80.0, rootView.bounds.size.width * 0.25), CGRectGetMidY(rootView.bounds));
+        }
+        UIView *hit = [rootView hitTest:sample withEvent:nil];
+        for (UIView *v = hit ?: rootView; v; v = (v == stop ? nil : v.superview)) {
+            if (isIgnoredBarControl(v)) break;
+            if (fireTapRecognizers(v)) return YES;
+        }
+        __block BOOL opened = NO;
+        SGForEachView(stop, ^(UIView *v) {
+            if (opened || !v.window || v.hidden || v.alpha < 0.01) return;
+            if (inStrip(v, stop) || isIgnoredBarControl(v)) return;
+            if (fireTapRecognizers(v)) opened = YES;
+        });
+        if (opened) return YES;
+    }
+    NSURL *npURI = [NSURL URLWithString:@"spotify:now-playing"];
+    if (npURI && SGSpotifyURIRoute(npURI, NULL) == SGLinkRouteOpens) {
+        return SGOpenSpotifyURI(npURI);
+    }
+    return NO;
 }
 
 %hook _TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController
