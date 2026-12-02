@@ -59,7 +59,7 @@ CGFloat SGRTabBarGlassHeight(UITabBar *bar, UIView *stockBar) {
     if (bar && !SGRTabBarMinimized() && !SGRTabBarMinimizedTarget()) {
         CGFloat w = stockBar.bounds.size.width > 0 ? stockBar.bounds.size.width : 390.0;
         CGFloat height = [bar sizeThatFits:CGSizeMake(w, kStockRow)].height;
-        if (height > 0 && bar.window) sg_glassHeight = height;
+        if (height > 0 && bar.window && bar.items.count > 0) sg_glassHeight = height;
         else if (height > 0) return height;
     }
     return sg_glassHeight > 0 ? sg_glassHeight : 83.0;

@@ -92,28 +92,24 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
 }
 %end
 
+static void releaseSquishIfIdle(UIGestureRecognizer *recognizer) {
+    if (!sg_page || recognizer.view != sg_page || SGRLegacyTabBarOn()) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (sg_page && !sg_page.isTracking && !sg_page.isDecelerating && !SGRTabBarMinimizedTarget()) {
+            sg_track.turn = sg_page.contentOffset.y;
+            SGRSetTabBarScrollSquish(0, YES);
+        }
+    });
+}
+
 %hook UIPanGestureRecognizer
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     %orig;
-    if (self.view == sg_page && !SGRLegacyTabBarOn()) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!sg_page.isTracking && !sg_page.isDecelerating && !SGRTabBarMinimizedTarget()) {
-                sg_track.turn = sg_page.contentOffset.y;
-                SGRSetTabBarScrollSquish(0, YES);
-            }
-        });
-    }
+    releaseSquishIfIdle((UIGestureRecognizer *)self);
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     %orig;
-    if (self.view == sg_page && !SGRLegacyTabBarOn()) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!sg_page.isTracking && !sg_page.isDecelerating && !SGRTabBarMinimizedTarget()) {
-                sg_track.turn = sg_page.contentOffset.y;
-                SGRSetTabBarScrollSquish(0, YES);
-            }
-        });
-    }
+    releaseSquishIfIdle((UIGestureRecognizer *)self);
 }
 %end
 
