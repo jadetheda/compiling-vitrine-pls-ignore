@@ -437,9 +437,16 @@ static BOOL hasPlayableNextTrack(SPTPlayerState *state) {
     if (opts.repeatingContext || opts.repeatingTrack) return YES;
     SEL restSel = NSSelectorFromString(@"restrictions");
     id restrictions = [state respondsToSelector:restSel] ? ((id (*)(id, SEL))objc_msgSend)(state, restSel) : nil;
-    SEL disallowSel = NSSelectorFromString(@"disallowSkippingToNextTrack");
-    if (restrictions && [restrictions respondsToSelector:disallowSel]) {
-        if (((BOOL (*)(id, SEL))objc_msgSend)(restrictions, disallowSel)) return NO;
+    if (restrictions) {
+        SEL disallowReasonsSel = NSSelectorFromString(@"disallowSkippingToNextTrackReasons");
+        if ([restrictions respondsToSelector:disallowReasonsSel]) {
+            id reasons = ((id (*)(id, SEL))objc_msgSend)(restrictions, disallowReasonsSel);
+            if ([reasons respondsToSelector:@selector(count)] && [reasons count] > 0) return NO;
+        }
+        SEL disallowSel = NSSelectorFromString(@"disallowSkippingToNextTrack");
+        if ([restrictions respondsToSelector:disallowSel]) {
+            if (((BOOL (*)(id, SEL))objc_msgSend)(restrictions, disallowSel)) return NO;
+        }
     }
     id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
     if ([future isKindOfClass:NSArray.class]) {
