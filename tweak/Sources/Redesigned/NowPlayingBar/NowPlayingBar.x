@@ -576,6 +576,8 @@ static UIImageView *makeSkipArrow(void) {
     UIImageView *iv = [[UIImageView alloc] initWithImage:img];
     iv.tintColor = SGRPrimary();
     iv.contentMode = UIViewContentModeCenter;
+    iv.isAccessibilityElement = NO;
+    iv.accessibilityElementsHidden = YES;
     [iv sizeToFit];
     return iv;
 }
@@ -585,6 +587,7 @@ static UIImageView *makeSkipArrow(void) {
     btn.frame = CGRectMake(0, 0, 42, 44);
     btn->_glyphHost = [[UIView alloc] initWithFrame:btn.bounds];
     btn->_glyphHost.userInteractionEnabled = NO;
+    btn->_glyphHost.accessibilityElementsHidden = YES;
     btn->_glyphHost.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [btn addSubview:btn->_glyphHost];
     btn->_incomingArrow = makeSkipArrow();
@@ -595,8 +598,15 @@ static UIImageView *makeSkipArrow(void) {
     [btn->_glyphHost addSubview:btn->_leftArrow];
     [btn->_glyphHost addSubview:btn->_rightArrow];
     [btn resetArrows];
+    btn.isAccessibilityElement = YES;
     btn.accessibilityIdentifier = @"SPTNowPlayingNextTrackButton";
     btn.accessibilityLabel = @"Next";
+    btn.accessibilityHint = @"Skips to the next track";
+    btn.accessibilityTraits = UIAccessibilityTraitButton;
+    btn.showsLargeContentViewer = YES;
+    btn.largeContentTitle = @"Next";
+    btn.largeContentImage = [UIImage systemImageNamed:@"forward.fill"] ?: btn->_leftArrow.image;
+    [btn addInteraction:[UILargeContentViewerInteraction new]];
     [btn addTarget:btn action:@selector(sgr_skipNext) forControlEvents:UIControlEventTouchUpInside];
     return btn;
 }
@@ -604,6 +614,12 @@ static UIImageView *makeSkipArrow(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_incomingArrow.alpha < 0.01) [self resetArrows];
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    CGRect bounds = self.bounds;
+    CGFloat dx = MAX(0, (44.0 - bounds.size.width) / 2.0), dy = MAX(0, (44.0 - bounds.size.height) / 2.0);
+    return CGRectContainsPoint(CGRectInset(bounds, -dx, -dy), point);
 }
 
 - (void)resetArrows {
@@ -622,6 +638,7 @@ static UIImageView *makeSkipArrow(void) {
 }
 
 - (void)animateSkip {
+    if (SGRReduceMotion()) return;
     NSUInteger token = ++_animToken;
     CGPoint mid = CGPointMake(CGRectGetMidX(_glyphHost.bounds), CGRectGetMidY(_glyphHost.bounds));
     CGPoint leftPos = CGPointMake(mid.x - kSkipArrowOffset, mid.y);
@@ -646,6 +663,11 @@ static UIImageView *makeSkipArrow(void) {
             [s resetArrows];
         }];
     }];
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    self.accessibilityTraits = enabled ? UIAccessibilityTraitButton : UIAccessibilityTraitButton | UIAccessibilityTraitNotEnabled;
 }
 
 - (void)updateAvailability:(BOOL)animated {
