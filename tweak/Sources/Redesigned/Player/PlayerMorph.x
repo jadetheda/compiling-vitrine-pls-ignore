@@ -100,6 +100,7 @@ static CGFloat screenRadius(void) {
     CGColorRef _overlayColor;
     BOOL _coverHidden;
     BOOL _lyricsThumbHidden;
+    BOOL _barArtworkCircle;
     BOOL _tornDown;
     BOOL _follows;   // 9.1.90: Spotify animates the player's frame and alpha, which the morph then only reads
 }
@@ -193,6 +194,7 @@ static CGFloat screenRadius(void) {
     _card = card;
     _cardRadius = radius;
     _barArtwork = SGRNowPlayingArtworkFrameIn(container);
+    _barArtworkCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare) == SGRBarArtworkShapeCircle;
     _spotifyAlpha = overlay.alpha;
 
     // followFrom: runs AFTER init, so do not gate creation on _follows.
@@ -385,8 +387,7 @@ static CGFloat screenRadius(void) {
                 self->_cover.frame = self->_coverClip
                     ? CGRectOffset(flying, -sheet.origin.x, -sheet.origin.y) : flying;
                 // Interpolate from the bar artwork's shape to the active player target (8pt lyrics thumbnail vs 12pt scaled cover).
-                BOOL isCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare) == SGRBarArtworkShapeCircle;
-                CGFloat barRadius = isCircle ? (from.size.width / 2.0) : 6.5;
+                CGFloat barRadius = self->_barArtworkCircle ? (from.size.width / 2.0) : 6.5;
                 CGFloat targetRadius = lyricsOpen ? SGRRadiusCover : SGRRadiusArtwork * SGRPlayerCoverScale();
                 self->_cover.layer.cornerRadius = lerp(barRadius, targetRadius * scale, t);
                 // When lyrics are open, the 72pt thumbnail stays visible even over animated artwork unless controls auto-hid it.
