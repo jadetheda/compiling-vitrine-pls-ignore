@@ -889,7 +889,7 @@ void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated) {
     if (SGRLegacyTabBarOn()) return;
     progress = MIN(1.0, MAX(0.0, progress));
     if (sg_minimized) progress = 0;
-    if (fabs(progress - sg_scrollSquish) < 0.001 && !animated) return;
+    if (fabs(progress - sg_scrollSquish) < 0.001) return;
     sg_scrollSquish = progress;
     UIView *stockBar = sg_stockBar;
     UIView *host = stockBar ? objc_getAssociatedObject(stockBar, &kHostKey) : nil;

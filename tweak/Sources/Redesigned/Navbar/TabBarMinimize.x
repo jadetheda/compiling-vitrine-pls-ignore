@@ -64,12 +64,12 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
     CGFloat top = -inset.top, bottom = scrollView.contentSize.height + inset.bottom - scrollView.bounds.size.height;
     BOOL allowMinimize = SGEnabled(SGRKeyNavbarMinimize) && !sg_waitForTouch;
     BOOL expandsOnUp = !SGRLegacyTabBarOn() || SGHidden(SGRKeyNavbarExpandOnScrollUp);
-    CGFloat progress = allowMinimize && !SGRLegacyTabBarOn() ? SGRMinimizeProgress(&sg_track, offset, top, bottom) : 0;
+    CGFloat progress = (allowMinimize && !SGRLegacyTabBarOn() && scrollView.isTracking) ? SGRMinimizeProgress(&sg_track, offset, top, bottom) : 0;
     BOOL minimized = SGRMinimizeStepEx(&sg_track, offset, top, bottom, expandsOnUp);
     if (minimized == currentMinimized || (minimized && !allowMinimize)) {
         if (minimized && !allowMinimize) sg_track.minimized = currentMinimized;
         sg_answering = YES;
-        SGRSetTabBarScrollSquish(minimized ? 0 : progress, NO);
+        SGRSetTabBarScrollSquish(minimized ? 0 : progress, !scrollView.isTracking);
         sg_answering = NO;
         return;
     }
@@ -95,8 +95,8 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
 static void releaseSquishIfIdle(UIGestureRecognizer *recognizer) {
     if (!sg_page || recognizer.view != sg_page || SGRLegacyTabBarOn()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (sg_page && !sg_page.isTracking && !sg_page.isDecelerating && !SGRTabBarMinimizedTarget()) {
-            sg_track.turn = sg_page.contentOffset.y;
+        if (sg_page && !sg_page.isTracking && !SGRTabBarMinimizedTarget()) {
+            if (!sg_page.isDecelerating) sg_track.turn = sg_page.contentOffset.y;
             SGRSetTabBarScrollSquish(0, YES);
         }
     });
