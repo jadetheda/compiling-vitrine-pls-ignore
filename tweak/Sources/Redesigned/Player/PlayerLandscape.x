@@ -27,7 +27,7 @@ static UIWindow *sg_window;
 static BOOL sg_shut;
 
 static BOOL shouldShowLandscapeForCurrentState(void) {
-    if (SGRPlayerQueueOpen() && SGEnabled(SGRKeyQueueLandscape)) return YES;
+    if (SGRPlayerQueueOpen() && SGRPlayerQueueInlineEnabled() && SGEnabled(SGRKeyQueueLandscape)) return YES;
     if (SGRPlayerLyricsOpen() && SGEnabled(SGRKeyLyricsLandscape)) return YES;
     return NO;
 }

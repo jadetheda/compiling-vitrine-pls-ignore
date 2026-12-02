@@ -639,6 +639,7 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 - (void)deleteItemsWithKeys:(NSSet<NSString *> *)keys;
 - (void)moveItemsUpWithKeys:(NSSet<NSString *> *)keys;
 - (void)clearContinuePlaying;
+- (void)clearAllUpcoming;
 - (void)moveContinuePlayingItemFromIndex:(NSUInteger)fromIdx toIndex:(NSUInteger)toIdx;
 - (void)commitContinuePlayingReorder;
 - (void)invalidateUncappedStateAndRefetch;
@@ -651,6 +652,7 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 
 @implementation SGRQueueSession {
     NSMutableArray<SGRQueueItem *> *_historyItems;
+    NSMutableArray<SGRQueueItem *> *_previousContextItems;
     NSMutableArray<SGRQueueItem *> *_userQueuedItems;
     NSMutableArray<SGRQueueItem *> *_continuePlayingItems;
     NSMutableArray<SGRQueueItem *> *_unshuffledContinueItems;
@@ -697,6 +699,7 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _historyItems = [NSMutableArray array];
+    _previousContextItems = [NSMutableArray array];
     _userQueuedItems = [NSMutableArray array];
     _continuePlayingItems = [NSMutableArray array];
     _unshuffledContinueItems = [NSMutableArray array];
@@ -718,6 +721,9 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 }
 
 - (NSArray<SGRQueueItem *> *)historyItems {
+    if (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks) {
+        return [_previousContextItems copy];
+    }
     return [_historyItems copy];
 }
 
@@ -1105,6 +1111,18 @@ static void SGRApplyCustomKeyOrder(NSMutableArray<SGRQueueItem *> *items, NSArra
     [_unshuffledContinueItems removeAllObjects];
     [self syncMutationsToSpotifyQueue];
     [self notifyObservers];
+}
+
+- (void)clearAllUpcoming {
+    for (SGRQueueItem *it in _userQueuedItems) {
+        if (it.key.length) [_deletedKeys addObject:it.key];
+        SGRMarkItemDeleted(it, _deletedKeys);
+    }
+    _userQueueCleared = YES;
+    [_userQueuedItems removeAllObjects];
+    [_customUserQueueOrderKeys removeAllObjects];
+    [_optimisticUserQueuedItems removeAllObjects];
+    [self clearContinuePlaying];
 }
 
 - (void)moveContinuePlayingItemFromIndex:(NSUInteger)fromIdx toIndex:(NSUInteger)toIdx {
@@ -1744,6 +1762,49 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     SGRApplyCustomKeyOrder(finalList, _customOrderedKeys);
 
     [_continuePlayingItems setArray:finalList];
+
+    // Build Previous-in-context list from resolved context entries before current track, falling back to state.reverse
+    NSArray *stateReverse = ([state respondsToSelector:@selector(reverse)] && [state.reverse isKindOfClass:NSArray.class]) ? state.reverse : @[];
+    NSArray *uncappedReverse = (_uncappedState && _nowPlayingItem.uri.length &&
+                                [SGURIString(_uncappedState.track.URI) isEqualToString:_nowPlayingItem.uri] &&
+                                [_uncappedState respondsToSelector:@selector(reverse)] && [_uncappedState.reverse isKindOfClass:NSArray.class])
+                               ? _uncappedState.reverse : nil;
+    NSArray *rawReverse = (uncappedReverse.count > stateReverse.count) ? uncappedReverse : stateReverse;
+    NSMutableDictionary<NSString *, SPTPlayerTrack *> *revByUID = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, SPTPlayerTrack *> *revByURI = [NSMutableDictionary dictionary];
+    NSMutableArray<SGRQueueItem *> *revFallback = [NSMutableArray array];
+    NSUInteger revOcc = 0;
+    for (id obj in rawReverse) {
+        if (![obj respondsToSelector:@selector(URI)]) continue;
+        SPTPlayerTrack *t = (SPTPlayerTrack *)obj;
+        NSString *u = SGURIString(t.URI);
+        if (!u.length || [u hasPrefix:@"spotify:ad:"]) continue;
+        SGRQueueItem *it = [SGRQueueItem itemFromPlayerTrack:t fallbackContextURI:_activeContextURI occurrence:revOcc++];
+        if (!it) continue;
+        [self enrichQueueItem:it];
+        if (it.uid.length && !revByUID[it.uid]) revByUID[it.uid] = t;
+        if (!revByURI[it.uri]) revByURI[it.uri] = t;
+        [revFallback addObject:it];
+    }
+    NSMutableArray<SGRQueueItem *> *prevContext = [NSMutableArray array];
+    if (!SGRIsNonContextURI(_activeContextURI) && _contextEntries.count > 0 && _nowPlayingItem) {
+        NSInteger curIdx = [self indexOfItem:_nowPlayingItem inContextEntries:_contextEntries];
+        if (curIdx != NSNotFound && curIdx > 0) {
+            NSUInteger startIdx = (curIdx > 50) ? (NSUInteger)(curIdx - 50) : 0;
+            for (NSUInteger i = startIdx; i < (NSUInteger)curIdx; i++) {
+                SGRQueueItem *it = [self itemFromContextEntry:_contextEntries[i] index:i];
+                if (!it) continue;
+                if (it.uid.length && revByUID[it.uid]) it.playerTrack = revByUID[it.uid];
+                else if (revByURI[it.uri]) it.playerTrack = revByURI[it.uri];
+                [prevContext addObject:it];
+            }
+        }
+    }
+    if (prevContext.count == 0 && revFallback.count > 0) {
+        NSUInteger startIdx = (revFallback.count > 50) ? (revFallback.count - 50) : 0;
+        [prevContext addObjectsFromArray:[revFallback subarrayWithRange:NSMakeRange(startIdx, revFallback.count - startIdx)]];
+    }
+    [_previousContextItems setArray:prevContext];
 }
 
 - (void)appendShuffledPool:(NSArray<SGRQueueItem *> *)pool
@@ -3203,6 +3264,7 @@ static inline BOOL SGRIsDJSession(void) {
     [super didMoveToWindow];
     if (self.window) {
         SGRPlayerMenuWatchProxy(_npMoreButton);
+        [self syncFromSessionAnimatedReorder:NO forceRebuild:NO];
     }
     [self updatePillTimerForVisibility];
 }
@@ -4038,10 +4100,11 @@ static inline BOOL SGRIsDJSession(void) {
     NSArray<SGRQueueItem *> *uq   = session.userQueuedItems;
     NSArray<SGRQueueItem *> *next = session.continuePlayingItems;
 
-    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|",
+    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|",
                            np.uri ?: @"", np.title ?: @"", (unsigned long)session.metadataRevision,
                            (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
-                           session.isShuffling ? 1 : 0, SGFlag(SGRKeyQueueAutoplay, YES) ? 1 : 0];
+                           session.isShuffling ? 1 : 0, SGFlag(SGRKeyQueueAutoplay, YES) ? 1 : 0,
+                           (long)SGRPlayerQueueHistoryMode(), SGRPlayerQueueSeparateSections() ? 1 : 0];
     for (NSUInteger i = 0; i < MIN((NSUInteger)40, uq.count); i++) {
         [fp appendFormat:@"Q%@:%@,", uq[i].key, uq[i].title ?: @""];
     }
@@ -4072,8 +4135,12 @@ static inline BOOL SGRIsDJSession(void) {
 
     SGRQueueItem *np = session.nowPlayingItem;
     NSArray<SGRQueueItem *> *hist = session.historyItems;
-    NSArray<SGRQueueItem *> *uq   = session.userQueuedItems;
-    NSArray<SGRQueueItem *> *next = session.continuePlayingItems;
+    BOOL separateSections = SGRPlayerQueueSeparateSections();
+    NSArray<SGRQueueItem *> *uq   = separateSections ? session.userQueuedItems : @[];
+    NSArray<SGRQueueItem *> *next = separateSections
+        ? session.continuePlayingItems
+        : [session.userQueuedItems arrayByAddingObjectsFromArray:session.continuePlayingItems];
+    _historyTitleLabel.text = (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks) ? @"Previous" : @"History";
 
     NSString *fp = [self fingerprintForSession:session];
     if (!forceRebuild && [_lastStateFingerprint isEqualToString:fp]) {
@@ -4152,7 +4219,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _continueTitleLabel.attributedText = nil;
     _continueTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
     _continueTitleLabel.textColor = UIColor.whiteColor;
-    _continueTitleLabel.text = @"Continue Playing";
+    _continueTitleLabel.text = SGRPlayerQueueSeparateSections() ? @"Continue Playing" : @"Queue";
 
     if (isAutoplaySection) {
         _continueSubtitleLabel.text = @"AutoPlaying similar music";
@@ -4599,6 +4666,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
     // Section 0 Header subviews: "History" + "Clear" matching "Queue" + "Clear" (x = 32 .. w - 32)
     _historyTitleLabel.frame = CGRectMake(kSideMargin, 3.0, 140.0, 22.0);
+    _historyClearButton.hidden = (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks || _historyItems.count == 0);
     _historyClearButton.frame = CGRectMake(w - kSideMargin - 56.0, -8.33, 56.0, 44.0);
 
     [self layoutRowViews:_historyRowViews pitch:kHistoryRowPitch width:w skipDragging:NO];
@@ -5527,7 +5595,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (void)handleClearHistoryTap {
-    if (_historyItems.count == 0) return;
+    if (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks || _historyItems.count == 0) return;
     [self presentClearPromptForHistory:YES];
 }
 
@@ -5898,7 +5966,11 @@ static UIColor *SGRQueueClearCoralColor(void) {
             if (self->_userQueueItems.count > 0) {
                 [[SGRQueueSession shared] clearUserQueue];
             } else if (self->_futureItems.count > 0) {
-                [[SGRQueueSession shared] clearContinuePlaying];
+                if (!SGRPlayerQueueSeparateSections()) {
+                    [[SGRQueueSession shared] clearAllUpcoming];
+                } else {
+                    [[SGRQueueSession shared] clearContinuePlaying];
+                }
             }
             if (self->_isEditMode) {
                 [self setEditMode:NO animated:NO];
@@ -6065,7 +6137,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     [itemsList removeObjectAtIndex:idx];
     [rowViews removeObjectAtIndex:idx];
 
-    if (isUQ) {
+    if (isUQ || removedItem.isUserQueued) {
         [[SGRQueueSession shared] deleteUserQueuedItemWithKey:removedItem.key];
     } else {
         [[SGRQueueSession shared] deleteContinuePlayingItemWithKey:removedItem.key];
@@ -6178,12 +6250,22 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 
             NSInteger hoverIndex = (NSInteger)floor(targetCenterY / kQueueRowPitch);
             hoverIndex = MAX(0, MIN((NSInteger)rowViews.count - 1, hoverIndex));
+            NSUInteger unifiedUQCount = (!isUQ && !SGRPlayerQueueSeparateSections()) ? [self unifiedUserQueuePrefixCount] : 0;
+            if (!isUQ && !SGRPlayerQueueSeparateSections() && (NSUInteger)_dragCurrentIndex < itemsList.count) {
+                if (itemsList[(NSUInteger)_dragCurrentIndex].isUserQueued && unifiedUQCount > 0) {
+                    hoverIndex = MIN(hoverIndex, (NSInteger)unifiedUQCount - 1);
+                } else if (unifiedUQCount < itemsList.count) {
+                    hoverIndex = MAX(hoverIndex, (NSInteger)unifiedUQCount);
+                }
+            }
 
             if (hoverIndex != _dragCurrentIndex && (NSUInteger)_dragCurrentIndex < itemsList.count && (NSUInteger)hoverIndex < itemsList.count) {
                 if (isUQ) {
                     [[SGRQueueSession shared] moveUserQueuedItemFromIndex:(NSUInteger)_dragCurrentIndex toIndex:(NSUInteger)hoverIndex];
+                } else if (!SGRPlayerQueueSeparateSections() && itemsList[(NSUInteger)_dragCurrentIndex].isUserQueued) {
+                    [[SGRQueueSession shared] moveUserQueuedItemFromIndex:(NSUInteger)_dragCurrentIndex toIndex:(NSUInteger)hoverIndex];
                 } else {
-                    [[SGRQueueSession shared] moveContinuePlayingItemFromIndex:(NSUInteger)_dragCurrentIndex toIndex:(NSUInteger)hoverIndex];
+                    [[SGRQueueSession shared] moveContinuePlayingItemFromIndex:(NSUInteger)(_dragCurrentIndex - (NSInteger)unifiedUQCount) toIndex:(NSUInteger)(hoverIndex - (NSInteger)unifiedUQCount)];
                 }
                 SGRQueueItem *movedItem = itemsList[(NSUInteger)_dragCurrentIndex];
                 [itemsList removeObjectAtIndex:(NSUInteger)_dragCurrentIndex];
@@ -6269,24 +6351,47 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     }
 }
 
+- (NSUInteger)unifiedUserQueuePrefixCount {
+    NSUInteger count = 0;
+    for (SGRQueueItem *it in _futureItems) {
+        if (!it.isUserQueued) break;
+        count++;
+    }
+    return count;
+}
+
 - (void)moveRowToTop:(SGRQueueRowView *)row {
     if (!row || row.isHistory) return;
     BOOL isUQ = row.isUserQueue;
     NSMutableArray<SGRQueueRowView *> *rowViews = isUQ ? _userQueueRowViews : _queueRowViews;
     NSMutableArray<SGRQueueItem *> *itemsList = isUQ ? _userQueueItems : _futureItems;
     NSUInteger idx = [rowViews indexOfObject:row];
-    if (idx == NSNotFound || idx == 0 || idx >= itemsList.count) return;
+    if (idx == NSNotFound || idx >= itemsList.count) return;
+    NSUInteger targetIdx = 0;
 
     if (isUQ) {
+        if (idx == 0) return;
         [[SGRQueueSession shared] moveUserQueuedItemFromIndex:idx toIndex:0];
+    } else if (!SGRPlayerQueueSeparateSections()) {
+        NSUInteger uqCount = [self unifiedUserQueuePrefixCount];
+        if (itemsList[idx].isUserQueued) {
+            if (idx == 0) return;
+            [[SGRQueueSession shared] moveUserQueuedItemFromIndex:idx toIndex:0];
+            targetIdx = 0;
+        } else {
+            if (idx <= uqCount) return;
+            [[SGRQueueSession shared] moveContinuePlayingItemFromIndex:(idx - uqCount) toIndex:0];
+            targetIdx = uqCount;
+        }
     } else {
+        if (idx == 0) return;
         [[SGRQueueSession shared] moveContinuePlayingItemFromIndex:idx toIndex:0];
     }
     SGRQueueItem *t = itemsList[idx];
     [itemsList removeObjectAtIndex:idx];
-    [itemsList insertObject:t atIndex:0];
+    [itemsList insertObject:t atIndex:targetIdx];
     [rowViews removeObjectAtIndex:idx];
-    [rowViews insertObject:row atIndex:0];
+    [rowViews insertObject:row atIndex:targetIdx];
     _lastStateFingerprint = [self fingerprintForSession:[SGRQueueSession shared]];
     [[SGRQueueSession shared] commitContinuePlayingReorder];
     [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
@@ -6358,7 +6463,11 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     }];
     [mainActions addObject:addToQueueAct];
 
-    if (row && !row.isHistory && row.rowIndex > 0) {
+    BOOL canMoveTop = (row && !row.isHistory && row.rowIndex > 0);
+    if (canMoveTop && !row.isUserQueue && !SGRPlayerQueueSeparateSections() && !item.isUserQueued) {
+        canMoveTop = (row.rowIndex > (NSInteger)[self unifiedUserQueuePrefixCount]);
+    }
+    if (canMoveTop) {
         UIAction *moveTopAct = [UIAction actionWithTitle:@"Move to the Top"
                                                    image:[UIImage systemImageNamed:@"arrow.up.to.line"]
                                               identifier:nil

@@ -1484,7 +1484,7 @@ static void replace(void) {
         __weak UIView *weakHost = host;
         dispatch_async(dispatch_get_main_queue(), ^{
             UIView *strongHost = weakHost;
-            if (!strongHost || sg_inlineMode == SGRPlayerInlineModeQueue) return;
+            if (!SGRPlayerQueueInlineEnabled() || !strongHost || sg_inlineMode == SGRPlayerInlineModeQueue) return;
             SGRPlayerLyricsOverlay *warm = ensureOverlayObject(strongHost);
             SGRQueueView *q = warm.queue;
             if (sg_inlineMode != SGRPlayerInlineModeQueue) {
@@ -1844,7 +1844,7 @@ static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    [SGRQueueView startSessionIfNeeded];
+    if (SGRPlayerQueueInlineEnabled()) [SGRQueueView startSessionIfNeeded];
     %init;
     if (objc_getClass("_TtC14Queue_ViewImpl19QueueViewController")) { %init(SGRLegacyQueueVCHooks); }
     Class djInformation = SGRDJClass(@"DJMInformationUnitViewController");
