@@ -99,6 +99,7 @@ static CGFloat screenRadius(void) {
     CGFloat _cardRadius, _spotifyAlpha;
     CGColorRef _overlayColor;
     BOOL _coverHidden;
+    BOOL _lyricsThumbHidden;
     BOOL _tornDown;
     BOOL _follows;   // 9.1.90: Spotify animates the player's frame and alpha, which the morph then only reads
 }
@@ -308,11 +309,13 @@ static CGFloat screenRadius(void) {
     [UIView performWithoutAnimation:^{
         overlay.layer.sublayerTransform = CATransform3DIdentity;
         if (!self->_follows) overlay.frame = (CGRect){origin, self->_spotifyFrame.size};
-        CGRect coverInPlayer = SGRPlayerCoverFrameIn(overlay);
+        BOOL lyricsOpen = SGRPlayerLyricsOpen();
+        CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : SGRPlayerCoverFrameIn(overlay);
         if (CGRectIsNull(coverInPlayer) && self->_cover) {
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
-            coverInPlayer = SGRPlayerCoverFrameIn(overlay);
+            lyricsOpen = SGRPlayerLyricsOpen();
+            coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : SGRPlayerCoverFrameIn(overlay);
         }
 
         overlay.layer.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(shift.x, shift.y, 0), scale, scale, 1);
@@ -362,11 +365,13 @@ static CGFloat screenRadius(void) {
             // Worked out relative to the sheet, so the cover stays on it the whole way rather than
             // heading for where the player's cover is while that is still below the screen.
             CGRect from = CGRectOffset(self->_barArtwork, -self->_card.origin.x, -self->_card.origin.y);
-            // The player's cover is held hidden from the first frame, laid out or not: the first open lays it out
-            // between two frames of the morph, and it is hidden in that layout pass (PlayerArtwork.x).
-            if (!self->_coverHidden) {
-                SGRPlayerSetCoverHidden(YES);
-                self->_coverHidden = YES;
+            // Hold whichever cover target is visible hidden while the stand-in flies.
+            if (lyricsOpen) {
+                if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
+                if (!self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(YES); self->_lyricsThumbHidden = YES; }
+            } else {
+                if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
+                if (!self->_coverHidden) { SGRPlayerSetCoverHidden(YES); self->_coverHidden = YES; }
             }
             if (CGRectIsNull(coverInPlayer)) {
                 self->_cover.hidden = YES;
@@ -379,15 +384,14 @@ static CGFloat screenRadius(void) {
                 CGRect flying = CGRectOffset(lerpRect(from, to, t), sheet.origin.x, sheet.origin.y);
                 self->_cover.frame = self->_coverClip
                     ? CGRectOffset(flying, -sheet.origin.x, -sheet.origin.y) : flying;
-                // The cover's corners are drawn under its paused shrink too.
+                // Interpolate from the bar artwork's shape to the active player target (8pt lyrics thumbnail vs 12pt scaled cover).
                 BOOL isCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare) == SGRBarArtworkShapeCircle;
                 CGFloat barRadius = isCircle ? (from.size.width / 2.0) : 6.5;
-                self->_cover.layer.cornerRadius = lerp(barRadius, SGRRadiusArtwork * SGRPlayerCoverScale() * scale, t);
-                // Over an animated artwork the player's cover is hidden: the flown one fades out on the
-                // way there instead of landing on an empty slot.
-                // The moving artwork already lives inside the growing sheet;
-                // never hide it alongside the old miniReveal gate.
-                self->_cover.alpha = SGRPlayerMotionShowing() ? 1 - ramp(0.6, 1, t) : 1;
+                CGFloat targetRadius = lyricsOpen ? SGRRadiusCover : SGRRadiusArtwork * SGRPlayerCoverScale();
+                self->_cover.layer.cornerRadius = lerp(barRadius, targetRadius * scale, t);
+                // When lyrics are open, the 72pt thumbnail stays visible even over animated artwork unless controls auto-hid it.
+                BOOL hidesAtTop = lyricsOpen ? !SGRPlayerLyricsThumbShown() : SGRPlayerMotionShowing();
+                self->_cover.alpha = hidesAtTop ? 1 - ramp(0.6, 1, t) : 1;
             }
         }
     }];
@@ -419,7 +423,9 @@ static CGFloat screenRadius(void) {
     [_cover removeFromSuperview];
     [CATransaction commit];
     if (_coverHidden) SGRPlayerSetCoverHidden(NO);
+    if (_lyricsThumbHidden) SGRPlayerSetLyricsThumbHidden(NO);
     _coverHidden = NO;
+    _lyricsThumbHidden = NO;
     _cover = nil;
 }
 

@@ -67,6 +67,7 @@ static BOOL sg_touching;                    // a finger is on the player, which 
 static NSTimer *sg_rest;
 static __weak UIGestureRecognizer *sg_wake; // on the player, on while alone: the tap that brings the controls back
 static CGRect sg_lastValidCoverFrame;       // fallback while the player's cover list is hidden or laying out
+static BOOL sg_thumbKeptHidden;             // hidden by PlayerMorph while a stand-in cover flies to/from it
 
 SGRLyricsHide SGRLyricsHideMode(void) {
     NSInteger stored = SGInt(SGRKeyLyricsAutoHide, -1);
@@ -305,6 +306,31 @@ BOOL SGRPlayerLyricsOpen(void) {
     return sg_open;
 }
 
+CGRect SGRPlayerLyricsThumbFrameIn(UIView *host) {
+    if (!sg_open || !host) return CGRectNull;
+    UIView *playerHost = sg_host;
+    if (!playerHost) return CGRectNull;
+    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(playerHost, &kOverlayKey);
+    if (overlay.superview == playerHost && overlay.thumb.bounds.size.width > 0) {
+        return [host convertRect:overlay.thumb.bounds fromView:overlay.thumb];
+    }
+    SGRLyricsLayout l = layoutIn(playerHost);
+    if (!l.ok || CGRectIsNull(l.thumb)) return CGRectNull;
+    return [host convertRect:l.thumb fromView:playerHost];
+}
+
+BOOL SGRPlayerLyricsThumbShown(void) {
+    return sg_open && (!sg_alone || keepsTitle());
+}
+
+void SGRPlayerSetLyricsThumbHidden(BOOL hidden) {
+    sg_thumbKeptHidden = hidden;
+    UIView *host = sg_host;
+    SGRPlayerLyricsOverlay *overlay = host ? objc_getAssociatedObject(host, &kOverlayKey) : nil;
+    if (!overlay) return;
+    overlay.thumb.alpha = (hidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
+}
+
 // Puts the overlay's own views where the measurements say, without animating. The thumbnail is laid out
 // at the size and place Spotify draws its cover at and moved by its transform alone, so a pass that
 // runs while it is up leaves it exactly where the eye has it: the two are worked out from one
@@ -418,7 +444,11 @@ static void fadeControls(BOOL faded) {
             [sg_faded addObject:view];
         }
     } else {
-        for (UIView *view in sg_faded) view.alpha = 1;
+        SGRPlayerLyricsOverlay *overlay = sg_host ? objc_getAssociatedObject(sg_host, &kOverlayKey) : nil;
+        for (UIView *view in sg_faded) {
+            if (sg_thumbKeptHidden && view == overlay.thumb) continue;
+            view.alpha = 1;
+        }
         [sg_faded removeAllObjects];
     }
 }
@@ -675,7 +705,7 @@ static void setOpen(BOOL open, BOOL animated) {
         placeTitleRow(l);
     };
     void (^fade)(void) = ^{
-        overlay.thumb.alpha = !open && fades ? 0 : 1;
+        overlay.thumb.alpha = (!open && fades) || sg_thumbKeptHidden ? 0 : 1;
         sg_floating.viewIfLoaded.alpha = open ? 0 : 1;
     };
     void (^show)(void) = ^{
@@ -753,7 +783,7 @@ static void replace(void) {
     overlay.stage.alpha = 1.0;
     overlay.stage.transform = CGAffineTransformIdentity;
     overlay.thumb.hidden = NO;
-    overlay.thumb.alpha = (sg_alone && !keepsTitle()) ? 0.0 : 1.0;
+    overlay.thumb.alpha = (sg_thumbKeptHidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
     overlay.lyrics.hidden = NO;
     overlay.lyrics.alpha = 1.0;
     if (!overlay.lyrics.browsingBegan) {
