@@ -14,6 +14,8 @@
 #define SGRKeyBarInlineConnect @"spotifyglass.redesign.nowPlayingBar.inlineConnect"
 // 48 pt card height with 32 pt rounded-square artwork, matching the compact proportions of the Music app.
 #define SGRKeyBarCompact @"spotifyglass.redesign.bar.compact"
+// Progress line along the bottom edge of the 48 pt compact mini player. Off until switched on.
+#define SGRKeyBarCompactProgress @"spotifyglass.redesign.bar.compactProgress"
 // Whether the next track button on the mini player is enabled (on by default when compact is enabled).
 #define SGRKeyBarNextButton @"spotifyglass.redesign.nowPlayingBar.nextButton"
 BOOL SGRIsBarNextButtonEnabled(void);

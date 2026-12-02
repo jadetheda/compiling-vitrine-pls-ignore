@@ -295,17 +295,46 @@ static void restyleCardContent(UIView *card) {
     __block UIView *progress = sg_progress;
     if (![progress isDescendantOfView:card]) {
         progress = nil;
+        CGFloat minWidth = MAX(80.0, card.bounds.size.width * 0.5);
         SGForEachView(card, ^(UIView *v) {
+            if (progress || inStrip(v, card) || insideInformationContainer(v, card) || insideControlOrStack(v, card)) return;
             CGRect f = v.frame;
-            if (!progress && !inStrip(v, card) && f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            if (f.size.height > 0.5 && f.size.height <= 3.0 && f.size.width >= minWidth && v.superview.bounds.size.height >= 40.0) {
+                CGRect inCard = SGFrameIn(v, card);
+                if (CGRectGetMinY(inCard) >= card.bounds.size.height * 0.65) progress = v;
+            }
         });
         sg_progress = progress;
     }
     if (progress) {
-        // Apple Music's compact mini player has no bottom progress line; the non-compact 56pt bar keeps
-        // upstream's native full-width bottom progress bar untouched across both expanded and sandwiched states.
-        progress.hidden = compact;
-        progress.alpha = compact ? 0.0 : 1.0;
+        BOOL showProgress = !compact || (SGRIsBarCompact() ? SGHidden(SGRKeyBarCompactProgress) : YES);
+        progress.hidden = !showProgress;
+        progress.alpha = showProgress ? 1.0 : 0.0;
+        if (!showProgress || !compact) {
+            if (!CGAffineTransformIsIdentity(progress.transform)) {
+                progress.transform = CGAffineTransformIdentity;
+            }
+        } else if (progress.superview) {
+            CGRect cardBounds = card.bounds;
+            CGRect rawInSuper = CGRectMake(progress.center.x - progress.bounds.size.width / 2.0,
+                                           progress.center.y - progress.bounds.size.height / 2.0,
+                                           progress.bounds.size.width,
+                                           progress.bounds.size.height);
+            CGRect pFrame = [card convertRect:rawInSuper fromView:progress.superview];
+            CGFloat diff = cardBounds.size.height > 50.0 ? (cardBounds.size.height - 48.0) : 0.0;
+            CGFloat pillBottom = round(diff / 2.0) + 48.0;
+            CGFloat targetBottom = MIN(cardBounds.size.height, pillBottom) - 2.0;
+            CGFloat ty = targetBottom - CGRectGetMaxY(pFrame);
+            CGFloat targetMaxWidth = MAX(40.0, cardBounds.size.width - 36.0);
+            CGFloat sx = pFrame.size.width > targetMaxWidth ? (targetMaxWidth / pFrame.size.width) : 1.0;
+            CGAffineTransform target = CGAffineTransformMakeTranslation(0.0, ty);
+            if (sx < 0.999) {
+                target = CGAffineTransformConcat(CGAffineTransformMakeScale(sx, 1.0), target);
+            }
+            if (!CGAffineTransformEqualToTransform(progress.transform, target)) {
+                progress.transform = target;
+            }
+        }
     }
 }
 

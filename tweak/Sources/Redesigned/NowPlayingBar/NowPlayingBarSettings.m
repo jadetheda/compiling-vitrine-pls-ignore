@@ -24,6 +24,11 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
         SGRNowPlayingBarFollowTabBar();
         SGRRefreshTabBar();
     };
+    SGModRow *compactProgress = SGOptionRow(@"Progress bar", @"Playback progress line along the compact pill", SGRKeyBarCompactProgress);
+    compactProgress.waitsOn = SGRKeyBarCompact;
+    compactProgress.changed = ^(BOOL on) {
+        SGRNowPlayingBarFollowTabBar();
+    };
     SGModRow *artworkShape = SGChoiceRow(@"Artwork shape", @"Cover art shape on the mini player",
                                          SGRKeyBarArtworkShape,
                                          @[@"Rounded square", @"Circle"],
@@ -51,6 +56,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     if (expandOnUp) [rows addObject:expandOnUp];
     [rows addObjectsFromArray:@[
         compactBar,
+        compactProgress,
         nextButton,
         artworkShape,
         inlineConnect,
