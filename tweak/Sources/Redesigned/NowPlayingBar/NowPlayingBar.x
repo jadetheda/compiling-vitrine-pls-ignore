@@ -787,6 +787,21 @@ static SGRBarNextButton *ensureNextButton(UIView *bar) {
 // Player page's Device button asks for it (SGRKeyBarInlineConnect). Only what this hid is shown again.
 static NSHashTable<UIView *> *sg_tucked;
 
+static UIView *barExtraStackItem(UIView *v, UIView *bar, BOOL includeAddTo, BOOL *isConnectOut) {
+    if (insideInformationContainer(v, bar)) return nil;
+    NSString *name = v.accessibilityIdentifier;
+    Class cls = v.class;
+    BOOL connect = [name isEqualToString:@"Components.ConnectButtonOutputSwitcher"] ||
+                   SGClassNamed(cls, @"ConnectButtonView") || SGClassNamed(cls, @"ConnectStateView");
+    if (!connect && !(includeAddTo && [name isEqualToString:@"Components.UI.AddToButton"])) return nil;
+    UIView *item = v;
+    while (item.superview && item.superview != bar && ![item.superview isKindOfClass:UIStackView.class]) item = item.superview;
+    if (![item.superview isKindOfClass:UIStackView.class] || insideInformationContainer(item, bar)) return nil;
+    if (item.bounds.size.width > 64) return nil;
+    if (isConnectOut) *isConnectOut = connect;
+    return item;
+}
+
 static void tuckExtras(UIView *bar, BOOL tuck) {
     if (!bar) return;
     if (!sg_tucked) sg_tucked = [NSHashTable weakObjectsHashTable];
@@ -823,16 +838,8 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
                 }
             }
             SGForEachView(bar, ^(UIView *v) {
-                if (insideInformationContainer(v, bar)) return;
-                NSString *name = v.accessibilityIdentifier;
-                Class cls = v.class;
-                BOOL connect = [name isEqualToString:@"Components.ConnectButtonOutputSwitcher"] ||
-                               SGClassNamed(cls, @"ConnectButtonView") || SGClassNamed(cls, @"ConnectStateView");
-                if (!connect) return;
-                UIView *item = v;
-                while (item.superview && item.superview != bar && ![item.superview isKindOfClass:UIStackView.class]) item = item.superview;
-                if (![item.superview isKindOfClass:UIStackView.class] || insideInformationContainer(item, bar)) return;
-                if (item.bounds.size.width > 64) return;
+                UIView *item = barExtraStackItem(v, bar, NO, NULL);
+                if (!item) return;
                 if (hideFullConnect) {
                     item.hidden = YES;
                     item.alpha = 0;
@@ -867,19 +874,12 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
             }
         }
 
+        // Never touch ConnectStateView inside InformationContainer (the "playing on..." subtitle row):
+        // walking up from it reaches InformationContainer itself and collapses the entire text column.
         SGForEachView(bar, ^(UIView *v) {
-            // Never touch ConnectStateView inside InformationContainer (the "playing on..." subtitle row):
-            // walking up from it reaches InformationContainer itself and collapses the entire text column.
-            if (insideInformationContainer(v, bar)) return;
-            NSString *name = v.accessibilityIdentifier;
-            Class cls = v.class;
-            BOOL connect = [name isEqualToString:@"Components.ConnectButtonOutputSwitcher"] ||
-                           SGClassNamed(cls, @"ConnectButtonView") || SGClassNamed(cls, @"ConnectStateView");
-            if (!connect && ![name isEqualToString:@"Components.UI.AddToButton"]) return;
-            UIView *item = v;
-            while (item.superview && item.superview != bar && ![item.superview isKindOfClass:UIStackView.class]) item = item.superview;
-            if (![item.superview isKindOfClass:UIStackView.class] || insideInformationContainer(item, bar)) return;
-            if (item.bounds.size.width > 64) return;
+            BOOL connect = NO;
+            UIView *item = barExtraStackItem(v, bar, YES, &connect);
+            if (!item) return;
             if (connect && keepInlineConnect && !compact) {
                 if (item.hidden) {
                     item.hidden = NO;
@@ -900,7 +900,6 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
 // so the text is read from them and drawn over them page by page. The page reads its own VoiceOver label.
 @interface SGRBarText : UIView
 @property (nonatomic, readonly) SGMarqueeLabel *title, *artists;
-@property (nonatomic) BOOL inRow;
 @end
 
 @implementation SGRBarText
@@ -1037,7 +1036,6 @@ static void placeText(UIView *page) {
     CGFloat height = page.bounds.size.height > 8.0 ? page.bounds.size.height : (SGRIsEffectiveCompact() ? 48.0 : 56.0);
     CGFloat unitY = SGFrameIn(unit, page).origin.y;
     CGRect frame = CGRectMake(0, -unitY, width, height);
-    BOOL inRow = sg_inline != nil;
     void (^place)(void) = ^{
         if (text.superview != unit) [unit addSubview:text];
         else if (unit.subviews.lastObject != text) [unit bringSubviewToFront:text];
@@ -1045,7 +1043,6 @@ static void placeText(UIView *page) {
         text.title.text = title;
         text.artists.text = artists ?: @"";
         // Every pass: the artists can come in after the title.
-        text.inRow = inRow;
         [text setNeedsLayout];
         [text layoutIfNeeded];
     };
