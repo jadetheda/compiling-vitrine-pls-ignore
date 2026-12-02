@@ -899,25 +899,19 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
             break;
         }
         case SGRNavbarSectionCompact: {
-            if (path.row == 0) {
-                SGFillCell(cell, @"Compact tab bar", @"48 pt circles and scaled glyphs when minimized", nil, nil);
-                UISwitch *toggle = [UISwitch new];
-                toggle.onTintColor = SGGreen();
-                toggle.on = SGEnabled(SGRKeyNavbarCompact);
-                toggle.accessibilityLabel = @"Compact tab bar";
-                toggle.accessibilityHint = @"48 pt circles and scaled glyphs when minimized";
-                [toggle addTarget:self action:@selector(compactToggled:) forControlEvents:UIControlEventValueChanged];
-                cell.accessoryView = toggle;
-            } else {
-                SGFillCell(cell, @"Split Search when minimized", @"Set Search apart on the right to sandwich the mini player", nil, nil);
-                UISwitch *toggle = [UISwitch new];
-                toggle.onTintColor = SGGreen();
-                toggle.on = SGEnabled(SGRKeyNavbarAutoSplit);
-                toggle.accessibilityLabel = @"Split Search when minimized";
-                toggle.accessibilityHint = @"Set Search apart on the right to sandwich the mini player";
-                [toggle addTarget:self action:@selector(autoSplitToggled:) forControlEvents:UIControlEventValueChanged];
-                cell.accessoryView = toggle;
-            }
+            BOOL isCompactRow = path.row == 0;
+            NSString *title = isCompactRow ? @"Compact tab bar" : @"Split Search when minimized";
+            NSString *subtitle = isCompactRow
+                ? @"48 pt circles and scaled glyphs when minimized"
+                : @"Set Search apart on the right to sandwich the mini player";
+            SGFillCell(cell, title, subtitle, nil, nil);
+            UISwitch *toggle = [UISwitch new];
+            toggle.onTintColor = SGGreen();
+            toggle.on = SGEnabled(isCompactRow ? SGRKeyNavbarCompact : SGRKeyNavbarAutoSplit);
+            toggle.accessibilityLabel = title;
+            toggle.accessibilityHint = subtitle;
+            [toggle addTarget:self action:(isCompactRow ? @selector(compactToggled:) : @selector(autoSplitToggled:)) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
             break;
         }
         case SGRNavbarSectionLinks:
@@ -1049,13 +1043,6 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGSetEnabled(SGRKeyNavbarCompact, toggle.on);
     SGRRefreshTabBar();
     SGRNowPlayingBarFollowTabBar();
-    [UIView performWithoutAnimation:^{
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionTabs] withRowAnimation:UITableViewRowAnimationNone];
-    }];
-    SGRAnimate(SGRMotionBar, ^{
-        [self showChoices];
-        [_preview layoutIfNeeded];
-    }, nil);
 }
 
 - (void)autoSplitToggled:(UISwitch *)toggle {

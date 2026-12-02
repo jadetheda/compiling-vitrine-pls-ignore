@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 
 NSString *const SGTabIconSetSymbols = @"symbols";
+
 static char kSymbolNameKey;
 
 static NSBundle *privateGlyphsBundle(void) {
@@ -43,11 +44,13 @@ UIImage *SGSymbolImageWithConfig(NSString *name, UIImageSymbolConfiguration *con
         ? [UIImage systemImageNamed:name withConfiguration:config]
         : [UIImage systemImageNamed:name];
     if (image) return image;
+
     SEL privateSel = NSSelectorFromString(@"_systemImageNamed:withConfiguration:allowPrivate:");
     if ([UIImage respondsToSelector:privateSel]) {
         image = ((UIImage *(*)(id, SEL, NSString *, id, BOOL))objc_msgSend)(UIImage.class, privateSel, name, config, YES);
         if (image) return image;
     }
+
     id assetMgr = privateAssetManager();
     if (assetMgr && [assetMgr respondsToSelector:@selector(imageNamed:)]) {
         @synchronized (assetMgr) {

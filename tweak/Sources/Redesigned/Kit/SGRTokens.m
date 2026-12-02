@@ -134,7 +134,7 @@ void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(B
             // UIView's own curves are too soft for this; a property animator takes any curve, and like the
             // others it starts from what is on screen, so it can take over a fade halfway out.
             UICubicTimingParameters *curve = [[UICubicTimingParameters alloc] initWithControlPoint1:CGPointMake(0.23, 1)
-                                                                                      controlPoint2:CGPointMake(0.32, 1)];
+                                                                                     controlPoint2:CGPointMake(0.32, 1)];
             UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc] initWithDuration:kRespondDuration timingParameters:curve];
             [animator addAnimations:animations];
             if (completion) [animator addCompletion:^(UIViewAnimatingPosition position) { completion(position == UIViewAnimatingPositionEnd); }];
