@@ -296,13 +296,12 @@ static UIView *platterIn(UIView *bar) {
     self.layingOut = YES;
     [super layoutSubviews];
     SGRShrinkTabTitles(self);
-    BOOL needsNames = NO;
-    for (UIView *sub in self.subviews) {
-        if (isTabButton(sub) && !objc_getAssociatedObject(sub, &kTabNameKey)) {
+    __block BOOL needsNames = NO;
+    SGForEachView(self, ^(UIView *v) {
+        if (!needsNames && isTabButton(v) && !objc_getAssociatedObject(v, &kTabNameKey)) {
             needsNames = YES;
-            break;
         }
-    }
+    });
     if (needsNames) {
         NSMutableArray<UIView *> *buttons = [NSMutableArray array];
         NSMutableArray<UIView *> *litButtons = [NSMutableArray array];
