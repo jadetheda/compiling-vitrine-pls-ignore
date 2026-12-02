@@ -724,6 +724,12 @@ static UIView *autoSplitTrailingSource(NSArray<UIView *> *items) {
         if ([title isEqualToString:@"search"]) return item;
         NSString *acc = item.accessibilityLabel.lowercaseString;
         if ([acc isEqualToString:@"search"]) return item;
+        UIView *live = iconIn(item);
+        Ivar ivar = live ? class_getInstanceVariable(live.class, "icon") : NULL;
+        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        id icon = (type && type[0] == '@') ? object_getIvar(live, ivar) : nil;
+        id name = [icon respondsToSelector:@selector(name)] ? [icon name] : nil;
+        if ([name isKindOfClass:NSString.class] && [((NSString *)name).lowercaseString hasPrefix:@"search"]) return item;
     }
     return items.lastObject;
 }
