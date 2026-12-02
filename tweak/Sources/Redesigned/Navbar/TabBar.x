@@ -267,15 +267,20 @@ static BOOL isTabButton(UIView *view) {
 // UIKit draws every tab twice, the second time in the accent under the selection's bubble only.
 static BOOL isLitCopy(UIView *view, UIView *host) {
     for (UIView *up = view.superview; up && up != host; up = up.superview) {
-        if ([NSStringFromClass(up.class) containsString:@"SelectedContent"]) return YES;
+        const char *name = class_getName(up.class);
+        if (strstr(name, "SelectedContent")) return YES;
     }
     return NO;
 }
 
 static UIView *platterIn(UIView *bar) {
+    if (!bar) return nil;
     __block UIView *platter = nil;
     SGForEachView(bar, ^(UIView *v) {
-        if (!platter && !v.hidden && v.alpha >= 0.01 && [NSStringFromClass(v.class) hasSuffix:@"PlatterView"]) platter = v;
+        if (!platter && !v.hidden && v.alpha >= 0.01) {
+            const char *name = class_getName(v.class);
+            if (strstr(name, "PlatterView")) platter = v;
+        }
     });
     return platter;
 }
@@ -291,27 +296,36 @@ static UIView *platterIn(UIView *bar) {
     self.layingOut = YES;
     [super layoutSubviews];
     SGRShrinkTabTitles(self);
-    NSMutableArray<UIView *> *buttons = [NSMutableArray array];
-    NSMutableArray<UIView *> *litButtons = [NSMutableArray array];
-    SGForEachView(self, ^(UIView *v) {
-        if (!isTabButton(v)) return;
-        if (isLitCopy(v, self)) [litButtons addObject:v];
-        else [buttons addObject:v];
-    });
-    NSComparisonResult (^byX)(UIView *, UIView *) = ^NSComparisonResult(UIView *a, UIView *b) {
-        CGFloat ax = [self convertPoint:a.bounds.origin fromView:a].x;
-        CGFloat bx = [self convertPoint:b.bounds.origin fromView:b].x;
-        return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
-    };
-    [buttons sortUsingComparator:byX];
-    [litButtons sortUsingComparator:byX];
-    for (NSUInteger i = 0; i < buttons.count && i < self.items.count; i++) {
-        NSString *name = self.items[i].accessibilityLabel ?: self.items[i].title;
-        if (name) objc_setAssociatedObject(buttons[i], &kTabNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    BOOL needsNames = NO;
+    for (UIView *sub in self.subviews) {
+        if (isTabButton(sub) && !objc_getAssociatedObject(sub, &kTabNameKey)) {
+            needsNames = YES;
+            break;
+        }
     }
-    for (NSUInteger i = 0; i < litButtons.count && i < self.items.count; i++) {
-        NSString *name = self.items[i].accessibilityLabel ?: self.items[i].title;
-        if (name) objc_setAssociatedObject(litButtons[i], &kTabNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (needsNames) {
+        NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+        NSMutableArray<UIView *> *litButtons = [NSMutableArray array];
+        SGForEachView(self, ^(UIView *v) {
+            if (!isTabButton(v)) return;
+            if (isLitCopy(v, self)) [litButtons addObject:v];
+            else [buttons addObject:v];
+        });
+        NSComparisonResult (^byX)(UIView *, UIView *) = ^NSComparisonResult(UIView *a, UIView *b) {
+            CGFloat ax = [self convertPoint:a.bounds.origin fromView:a].x;
+            CGFloat bx = [self convertPoint:b.bounds.origin fromView:b].x;
+            return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+        };
+        [buttons sortUsingComparator:byX];
+        [litButtons sortUsingComparator:byX];
+        for (NSUInteger i = 0; i < buttons.count && i < self.items.count; i++) {
+            NSString *name = self.items[i].accessibilityLabel ?: self.items[i].title;
+            if (name) objc_setAssociatedObject(buttons[i], &kTabNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        }
+        for (NSUInteger i = 0; i < litButtons.count && i < self.items.count; i++) {
+            NSString *name = self.items[i].accessibilityLabel ?: self.items[i].title;
+            if (name) objc_setAssociatedObject(litButtons[i], &kTabNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        }
     }
     UIView *platter = platterIn(self);
     if (platter) {
@@ -347,12 +361,12 @@ static UIView *platterIn(UIView *bar) {
                 }
             }
             CGPoint centerInSelf = CGPointMake(CGRectGetMidX(circleInSelf), CGRectGetMidY(circleInSelf));
-            for (UIView *b in buttons) {
-                b.center = b.superview ? [self convertPoint:centerInSelf toView:b.superview] : centerInSelf;
-            }
-            for (UIView *b in litButtons) {
-                b.center = b.superview ? [self convertPoint:centerInSelf toView:b.superview] : centerInSelf;
-            }
+            SGForEachView(self, ^(UIView *v) {
+                if (isTabButton(v)) {
+                    CGPoint c = v.superview ? [self convertPoint:centerInSelf toView:v.superview] : centerInSelf;
+                    if (!CGPointEqualToPoint(v.center, c)) v.center = c;
+                }
+            });
         } else {
             CGFloat r = platter.bounds.size.height / 2.0;
             SGShapeGlass(platter, r, YES);
@@ -1114,6 +1128,7 @@ static void moveFrom(UIView *host, SGRBarState before, UIView *bar, NSString *ap
 @property (nonatomic, weak) UIView *host, *bar, *apartBar;
 @property (nonatomic, copy) NSString *apartName;
 @property (nonatomic, strong) CADisplayLink *link;
+@property (nonatomic, weak) UIView *barPlatter, *apartPlatter, *targetButton;
 - (void)start;
 - (void)stop;
 @end
@@ -1121,9 +1136,13 @@ static void moveFrom(UIView *host, SGRBarState before, UIView *bar, NSString *ap
 static SGRPlatterHandoff *sg_handoff;
 
 static UIView *anyPlatterIn(UIView *bar) {
+    if (!bar) return nil;
     __block UIView *platter = nil;
     SGForEachView(bar, ^(UIView *v) {
-        if (!platter && [NSStringFromClass(v.class) hasSuffix:@"PlatterView"]) platter = v;
+        if (!platter) {
+            const char *name = class_getName(v.class);
+            if (strstr(name, "PlatterView")) platter = v;
+        }
     });
     return platter;
 }
@@ -1132,6 +1151,20 @@ static UIView *anyPlatterIn(UIView *bar) {
 
 - (void)start {
     [self.link invalidate];
+    UIView *bar = self.bar, *apartBar = self.apartBar;
+    self.barPlatter = bar ? anyPlatterIn(bar) : nil;
+    self.apartPlatter = apartBar ? anyPlatterIn(apartBar) : nil;
+    if (bar && self.apartName.length) {
+        NSString *target = self.apartName;
+        UIView *host = self.host;
+        __block UIView *found = nil;
+        SGForEachView(bar, ^(UIView *v) {
+            if (!found && isTabButton(v) && [buttonKey(v, host) isEqualToString:target]) {
+                found = v;
+            }
+        });
+        self.targetButton = found;
+    }
     [self tick];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
     if (@available(iOS 15.0, *)) {
@@ -1141,35 +1174,30 @@ static UIView *anyPlatterIn(UIView *bar) {
 }
 
 - (void)tick {
-    UIView *host = self.host, *bar = self.bar, *apartBar = self.apartBar;
-    if (!host || !host.window || !bar || !apartBar || sg_minimized) {
+    UIView *host = self.host, *apartBar = self.apartBar;
+    UIView *barPlatter = self.barPlatter, *apartPlatter = self.apartPlatter;
+    if (!host || !host.window || !barPlatter || !apartPlatter || sg_minimized) {
         [self stop];
         return;
     }
-    UIView *barPlatter = anyPlatterIn(bar), *apartPlatter = anyPlatterIn(apartBar);
-    if (!barPlatter || !apartPlatter) return;
-    CGRect mainRect = shownIn(barPlatter, host), apartRect = shownIn(apartPlatter, host);
+    CALayer *hostLayer = host.layer;
+    CALayer *mainLayer = barPlatter.layer.presentationLayer ?: barPlatter.layer;
+    CALayer *apartLayer = apartPlatter.layer.presentationLayer ?: apartPlatter.layer;
+    CGRect mainRect = [mainLayer convertRect:mainLayer.bounds toLayer:hostLayer];
+    CGRect apartRect = [apartLayer convertRect:apartLayer.bounds toLayer:hostLayer];
     BOOL merged = CGRectGetMaxX(mainRect) >= CGRectGetMinX(apartRect) - 4.0;
     if (!merged) {
         if (apartBar.hidden) apartBar.hidden = NO;
-        if (self.apartName.length) {
-            NSString *target = self.apartName;
-            SGForEachView(bar, ^(UIView *v) {
-                if (isTabButton(v) && [buttonKey(v, host) isEqualToString:target]) v.alpha = 0.0;
-            });
-        }
+        UIView *target = self.targetButton;
+        if (target && target.alpha > 0.0) target.alpha = 0.0;
         return;
     }
     // As the platters meet, hide apartBar and let bar's spring run its course without stripping animations.
     apartBar.hidden = YES;
-    if (self.apartName.length) {
-        NSString *target = self.apartName;
-        SGForEachView(bar, ^(UIView *v) {
-            if (isTabButton(v) && [buttonKey(v, host) isEqualToString:target]) {
-                v.alpha = 1.0;
-                for (UIView *sub in v.subviews) sub.alpha = 1.0;
-            }
-        });
+    UIView *target = self.targetButton;
+    if (target) {
+        target.alpha = 1.0;
+        for (UIView *sub in target.subviews) sub.alpha = 1.0;
     }
     [self stop];
 }
