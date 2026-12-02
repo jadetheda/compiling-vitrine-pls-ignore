@@ -1225,6 +1225,7 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     sg_keepApart = !minimized && wasShowingApart;
     SGLog(@"tab bar: %@", minimized ? @"minimized" : @"expanded");
     void (^settle)(BOOL) = ^(BOOL finished) {
+        sg_transitioning = NO;
         if (sg_minimized != minimized) return;
         [sg_handoff stop];
         sg_handoff = nil;
@@ -1271,7 +1272,6 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         }
     }];
     if (!animated) {
-        sg_transitioning = NO;
         settle(YES);
         return;
     }
@@ -1298,7 +1298,6 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         sg_handoff.apartName = apartName;
         [sg_handoff start];
     }
-    sg_transitioning = NO;
 }
 
 // The glass the expanded bar draws runs kPlatterInset in from either side of Spotify's bar, the split tabs' bar
