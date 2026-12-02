@@ -37,6 +37,7 @@
 #import <objc/runtime.h>
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Player.h"
+#import "Shared/Navigation/Links.h"
 
 static const CGFloat kThumbSide = 72;          // the cover once the lyrics are up
 static const CGFloat kThumbGap = 16;           // between the thumbnail and the title beside it
@@ -1347,6 +1348,10 @@ static void consumePendingOpenQueue(void) {
 }
 
 void SGRPlayerOpenQueue(void) {
+    if (!SGRPlayerQueueInlineEnabled()) {
+        SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
+        return;
+    }
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{ SGRPlayerOpenQueue(); });
         return;
@@ -1373,6 +1378,10 @@ void SGRPlayerOpenQueue(void) {
 }
 
 void SGRPlayerToggleQueue(void) {
+    if (!SGRPlayerQueueInlineEnabled()) {
+        SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
+        return;
+    }
     if (sg_inlineMode == SGRPlayerInlineModeQueue) {
         setMode(SGRPlayerInlineModeNone, YES);
     } else {
@@ -1697,6 +1706,7 @@ BOOL SGRPlayerLyricsNone(void) {
 static char kLegacyQueueRedirectKey;
 
 static BOOL isLegacyQueueURI(NSURL *uri) {
+    if (!SGRPlayerQueueInlineEnabled()) return NO;
     NSString *raw = uri.absoluteString.lowercaseString;
     if (!raw.length) return NO;
     if ([raw hasPrefix:@"spotify://"]) {
@@ -1720,6 +1730,7 @@ static BOOL isLegacyQueueClass(Class cls) {
 }
 
 static BOOL containsLegacyQueueController(UIViewController *vc, int depth) {
+    if (!SGRPlayerQueueInlineEnabled()) return NO;
     if (!vc || depth > 6) return NO;
     if (isLegacyQueueClass(vc.class)) return YES;
     if ([vc isKindOfClass:UINavigationController.class]) {
@@ -1808,6 +1819,7 @@ static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
 %hook _TtC14Queue_ViewImpl19QueueViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    if (!SGRPlayerQueueInlineEnabled()) return;
     UIViewController *vc = (UIViewController *)self;
     UIViewController *root = legacyQueueModalRoot(vc);
     if (root.presentingViewController) {
@@ -1824,6 +1836,7 @@ static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    if (!SGRPlayerQueueInlineEnabled()) return;
     redirectPresentedLegacyQueueVC((UIViewController *)self);
 }
 %end
