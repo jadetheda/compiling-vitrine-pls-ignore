@@ -377,12 +377,23 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                        @"Volume puts a slider under the controls for this iPhone, or the speaker's while Spotify plays on another device. "
                        @"Follow the cover paints the like, shuffle, repeat, device and queue buttons, and the mini player's device and like, in the color of the song playing. "
                        @"Spotify's icons keeps Spotify's own glyphs in the row under the controls instead of the Music app's."),
-        SGNotedSection(@"Queue", @[SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape),
-                                   queuePillRow(@"Button 1", 0),
-                                   queuePillRow(@"Button 2", 1),
-                                   queuePillRow(@"Button 3", 2),
-                                   queuePillRow(@"Button 4", 3)],
-                       @"Choose what each button at the top of Continue Playing does, or set any slot to None to remove it. You can also press and hold a button in the queue to change it."),
+        SGModRow *historyModeRow = SGChoiceRow(@"Top section", @"Choose what appears above Now Playing",
+                                              SGRKeyQueueHistoryMode, @[@"History", @"Previous in context"], SGRQueueHistoryModeListeningHistory);
+        historyModeRow.choiceNotes = @[@"Songs played during this listening session",
+                                       @"Earlier songs from the current album or playlist that play when pressing Previous"];
+
+        NSMutableArray<SGModRow *> *queueRows = [NSMutableArray arrayWithObjects:
+            SGSwitchRow(@"Inline queue", @"Show the queue inside Now Playing instead of Spotify's native sheet", SGRKeyQueueInline),
+            SGSwitchRow(@"Separate Continue Playing", @"Divide into user queue and Continue Playing", SGRKeyQueueSeparateSections),
+            historyModeRow,
+            SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape),
+            queuePillRow(@"Button 1", 0),
+            queuePillRow(@"Button 2", 1),
+            queuePillRow(@"Button 3", 2),
+            queuePillRow(@"Button 4", 3), nil];
+
+        SGNotedSection(@"Queue", queueRows,
+                       @"Inline queue presents the Apple Music style queue right inside Now Playing. Top section chooses between session listening history and earlier tracks in the current album or playlist. Separate Continue Playing divides the queue into user-added and auto-continued tracks. Choose what each button at the top does, or press and hold any pill in the queue to configure it."),
         SGNotedSection(@"Mini player", SGRNowPlayingBarRows(),
                        @"Minimize on scroll moves the mini player between the tabs as you scroll down. For the complete Apple Music look, turn on both Compact mini player here and Compact tab bar in Mod Settings > Tab bar."), nil];
     [sections addObjectsFromArray:more];
