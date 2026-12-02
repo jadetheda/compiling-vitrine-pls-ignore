@@ -838,8 +838,12 @@ static void applyScrollSquish(UIView *host, CGFloat progress);
 static NSUInteger sg_request;
 
 static void applyMinimized(BOOL minimized, BOOL animated) {
-    if (SGRLegacyTabBarOn()) SGRLegacyApplyTabBarMinimized(minimized, animated);
-    else setMinimized(minimized, animated);
+    if (SGRLegacyTabBarOn()) {
+        SGRLegacyApplyTabBarMinimized(minimized, animated);
+        sg_minimizedTarget = SGRLegacyTabBarMinimized();
+    } else {
+        setMinimized(minimized, animated);
+    }
 }
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
@@ -1221,8 +1225,9 @@ static UIView *anyPlatterIn(UIView *bar) {
 static void setMinimized(BOOL minimized, BOOL animated) {
     UIView *stockBar = sg_stockBar;
     if (minimized == sg_minimized) return;
-    // Spotify's regular width bar is not the glass one's row of tabs; it stays as it is.
-    if (minimized && (!stockBar.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)) {
+    // Spotify's regular width bar is not the glass one's row of tabs; it stays as it is. One tab has nothing to
+    // shrink to.
+    if (minimized && (!stockBar.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact || tabItems(stockBar).count < 2)) {
         sg_minimizedTarget = sg_minimized;
         return;
     }
