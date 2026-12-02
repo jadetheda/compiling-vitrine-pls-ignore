@@ -9,16 +9,21 @@ on:
         type: string
       upload_method:
         description: "Where to put the result"
-        default: artifacts
+        default: both
         type: choice
         options: [artifacts, filebin, both]
+      runner:
+        description: "GitHub Actions runner image"
+        default: macos-latest
+        type: choice
+        options: [macos-latest, macos-14, macos-15, macos-13]
 
 env:
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
 

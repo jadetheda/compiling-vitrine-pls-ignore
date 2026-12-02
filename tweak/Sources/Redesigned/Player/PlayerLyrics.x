@@ -1039,9 +1039,8 @@ BOOL SGRPlayerLyricsNone(void) {
             // The lyrics button asked again on the way back and twice after, as the lines can land in the meantime;
             // it stayed dimmed after an instrumental heard in the background.
             SGRPlayerLyricsChanged();
-            for (NSNumber *wait in @[@1, @3]) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
-            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
         });
     }];
     // VoiceOver keeps the controls up: turned on, it brings them back.

@@ -2084,11 +2084,15 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         if (!CGAffineTransformEqualToTransform(navTint.transform, rest)) navTint.transform = rest;
         if (compact && navGlass.maskView) {
             CGRect dot = CGRectOffset(quietCircle, -platter.origin.x - slide, -platter.origin.y);
-            for (UIView *mask in @[navGlass.maskView, navTint.maskView ?: navGlass.maskView]) {
-                if (!CGRectEqualToRect(mask.frame, dot)) {
-                    mask.frame = dot;
-                    mask.layer.cornerRadius = dot.size.height / 2;
-                }
+            UIView *mask1 = navGlass.maskView;
+            if (!CGRectEqualToRect(mask1.frame, dot)) {
+                mask1.frame = dot;
+                mask1.layer.cornerRadius = dot.size.height / 2;
+            }
+            UIView *mask2 = navTint.maskView;
+            if (mask2 && mask2 != mask1 && !CGRectEqualToRect(mask2.frame, dot)) {
+                mask2.frame = dot;
+                mask2.layer.cornerRadius = dot.size.height / 2;
             }
         }
     }

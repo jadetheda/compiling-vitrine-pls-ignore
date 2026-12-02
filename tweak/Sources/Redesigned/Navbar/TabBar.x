@@ -178,8 +178,9 @@ static UIImage *drawGlyph(UIView *live, id icon, BOOL active, BOOL minimized) {
         if (image && hasInk(image)) {
             [cache setObject:image forKey:key];
             // Pre-warm the companion compact scale at the same time so the first scroll minimize never misses cache.
-            for (NSNumber *other in @[@(1.0), @(kGlyphScale), @(kMinimizedGlyphScale)]) {
-                CGFloat s = other.doubleValue;
+            const CGFloat scales[] = {1.0, kGlyphScale, kMinimizedGlyphScale};
+            for (size_t i = 0; i < 3; ++i) {
+                CGFloat s = scales[i];
                 if (fabs(s - scale) < 0.005) continue;
                 NSString *otherKey = [NSString stringWithFormat:@"%@ %d %@ %.2f", iconIdent, active, sizeStr, s];
                 if (![cache objectForKey:otherKey]) {

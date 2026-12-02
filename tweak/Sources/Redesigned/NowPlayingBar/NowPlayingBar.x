@@ -442,13 +442,15 @@ static BOOL hasPlayableNextTrack(SPTPlayerState *state) {
         if (((BOOL (*)(id, SEL))objc_msgSend)(restrictions, disallowSel)) return NO;
     }
     id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
-    Class trackClass = objc_getClass("SPTPlayerTrack");
-    for (id item in [future isKindOfClass:NSArray.class] ? future : @[]) {
-        if (trackClass && ![item isKindOfClass:trackClass]) continue;
-        SPTPlayerTrack *t = (SPTPlayerTrack *)item;
-        NSString *uri = SGURIString([t respondsToSelector:@selector(URI)] ? t.URI : nil);
-        NSString *title = [t respondsToSelector:@selector(trackTitle)] ? t.trackTitle : nil;
-        if (title.length > 0 && uri.length > 0 && ![uri containsString:@"delimiter"]) return YES;
+    if ([future isKindOfClass:NSArray.class]) {
+        Class trackClass = objc_getClass("SPTPlayerTrack");
+        for (id item in (NSArray *)future) {
+            if (trackClass && ![item isKindOfClass:trackClass]) continue;
+            SPTPlayerTrack *t = (SPTPlayerTrack *)item;
+            NSString *uri = SGURIString([t respondsToSelector:@selector(URI)] ? t.URI : nil);
+            NSString *title = [t respondsToSelector:@selector(trackTitle)] ? t.trackTitle : nil;
+            if (title.length > 0 && uri.length > 0 && ![uri containsString:@"delimiter"]) return YES;
+        }
     }
     return NO;
 }

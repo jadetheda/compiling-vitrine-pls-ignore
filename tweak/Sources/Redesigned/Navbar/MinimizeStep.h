@@ -6,7 +6,14 @@
 // finger resting on the glass, not a scroll. Reaching the top always expands it. Pulling past either end is
 // not counted, so the page springing back from its foot does not read as a scroll up, and a page with less
 // than kSGRMinimizeRange to scroll leaves the bar as it is.
+#if defined(__APPLE__)
 #include <CoreGraphics/CGBase.h>
+#else
+#ifndef CGFLOAT_DEFINED
+typedef double CGFloat;
+#define CGFLOAT_DEFINED 1
+#endif
+#endif
 #include <math.h>
 #include <stdbool.h>
 
