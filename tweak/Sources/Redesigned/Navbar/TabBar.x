@@ -1257,8 +1257,8 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         syncBar(stockBar);
         [host layoutIfNeeded];
         if (!minimized) {
-            ((SGRSystemTabBar *)objc_getAssociatedObject(stockBar, &kBarKey)).sources = nil;
-            if (hasPermanentSplit) ((SGRSystemTabBar *)objc_getAssociatedObject(stockBar, &kApartBarKey)).sources = nil;
+            ((SGRSystemTabBar *)bar).sources = nil;
+            if (hasPermanentSplit && apartBar) ((SGRSystemTabBar *)apartBar).sources = nil;
             syncBar(stockBar);
             [host layoutIfNeeded];
         }

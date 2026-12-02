@@ -213,8 +213,8 @@ static CGRect contentBounds(UIView *bar, UIView *target) {
 }
 
 static void roundView(UIView *view, CGFloat radius) {
-    view.layer.cornerRadius = radius;
-    view.layer.cornerCurve = kCACornerCurveContinuous;
+    if (view.layer.cornerRadius != radius) view.layer.cornerRadius = radius;
+    if (view.layer.cornerCurve != kCACornerCurveContinuous) view.layer.cornerCurve = kCACornerCurveContinuous;
 }
 
 static BOOL insideControlOrStack(UIView *view, UIView *root) {

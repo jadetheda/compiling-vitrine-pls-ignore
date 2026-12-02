@@ -687,10 +687,12 @@ static void setOpen(BOOL open, BOOL animated) {
         overlay.stage.transform = entering;
         // Once a drag, as it starts: the lines resize then and not again under the finger. Scrolling on hides,
         // not under VoiceOver, which keeps the controls up, nor under a sheet; scrolling back brings them back.
-        overlay.lyrics.browsingBegan = ^(BOOL onward) {
-            if (!onward) setAlone(NO, YES);
-            else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
-        };
+        if (!overlay.lyrics.browsingBegan) {
+            overlay.lyrics.browsingBegan = ^(BOOL onward) {
+                if (!onward) setAlone(NO, YES);
+                else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
+            };
+        }
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -1019,17 +1021,20 @@ BOOL SGRPlayerLyricsNone(void) {
     if (djHeader) { %init(SGRDJHeaderFadeHooks, SGRDJHeaderFadeUnit = djHeader); }
     sg_watcher = [SGRPlayerLyricsWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
+    void (^onMain)(dispatch_block_t) = ^(dispatch_block_t work) {
+        if (NSThread.isMainThread) work();
+        else dispatch_async(dispatch_get_main_queue(), work);
+    };
     // In the background the controls stay up; back in front the clock starts again.
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        void (^work)(void) = ^{
+        onMain(^{
             setAlone(NO, NO);
             [sg_rest invalidate];
             sg_rest = nil;
-        };
-        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
+        });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        void (^work)(void) = ^{
+        onMain(^{
             restartRest();
             // The lyrics button asked again on the way back and twice after, as the lines can land in the meantime;
             // it stayed dimmed after an instrumental heard in the background.
@@ -1037,24 +1042,21 @@ BOOL SGRPlayerLyricsNone(void) {
             for (NSNumber *wait in @[@1, @3]) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
             }
-        };
-        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
+        });
     }];
     // VoiceOver keeps the controls up: turned on, it brings them back.
     [NSNotificationCenter.defaultCenter addObserverForName:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        void (^work)(void) = ^{
+        onMain(^{
             setAlone(NO, YES);
             restartRest();
-        };
-        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
+        });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        void (^work)(void) = ^{
+        onMain(^{
             if (!sg_open) return;
             SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
             overlay.cover.image = SGRNowPlayingArtwork(NULL, NULL);
-        };
-        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
+        });
     }];
     SGRequireClasses(@[
         @"_TtC19NowPlaying_ViewImpl24NowPlayingViewController",
