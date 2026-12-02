@@ -231,7 +231,7 @@ static void resetArtworkTransform(UIView *card) {
     }
 }
 
-static void restyleCardContent(UIView *card) {
+static void restyleCardContent(UIView *card, CGRect pillRect) {
     if (!card) return;
     BOOL compact = SGRIsEffectiveCompact();
     BOOL isCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare) == SGRBarArtworkShapeCircle;
@@ -315,18 +315,15 @@ static void restyleCardContent(UIView *card) {
                 progress.transform = CGAffineTransformIdentity;
             }
         } else if (progress.superview) {
-            CGRect cardBounds = card.bounds;
             CGRect rawInSuper = CGRectMake(progress.center.x - progress.bounds.size.width / 2.0,
                                            progress.center.y - progress.bounds.size.height / 2.0,
                                            progress.bounds.size.width,
                                            progress.bounds.size.height);
             CGRect pFrame = [card convertRect:rawInSuper fromView:progress.superview];
-            CGFloat diff = cardBounds.size.height > 50.0 ? (cardBounds.size.height - 48.0) : 0.0;
-            CGFloat pillBottom = round(diff / 2.0) + 48.0;
-            CGFloat targetBottom = MIN(cardBounds.size.height, pillBottom) - 2.0;
-            CGFloat tx = (cardBounds.size.width / 2.0) - CGRectGetMidX(pFrame);
+            CGFloat targetBottom = CGRectGetMaxY(pillRect) - 2.0;
+            CGFloat tx = CGRectGetMidX(pillRect) - CGRectGetMidX(pFrame);
             CGFloat ty = targetBottom - CGRectGetMaxY(pFrame);
-            CGFloat targetMaxWidth = MAX(40.0, cardBounds.size.width - 36.0);
+            CGFloat targetMaxWidth = MAX(40.0, pillRect.size.width - 36.0);
             CGFloat sx = pFrame.size.width > targetMaxWidth ? (targetMaxWidth / pFrame.size.width) : 1.0;
             CGAffineTransform target = CGAffineTransformMakeTranslation(tx, ty);
             if (sx < 0.999) {
@@ -1075,7 +1072,8 @@ static BOOL edgesTo(UIView *bar, CGRect r, CGPoint origin) {
 // pulls slightly down toward the tab bar with physical rubber-band resistance alongside the tab bar.
 static CGAffineTransform uninlineTransform(UIView *bar) {
     BOOL compact = SGRIsEffectiveCompact();
-    CGFloat dy = (compact && bar && bar.bounds.size.height > 48.0) ? round((bar.bounds.size.height - 48.0) / 2.0) : 0;
+    CGFloat trackH = bar ? MAX(0, bar.bounds.size.height - SGRNowPlayingStripHeight()) : 0;
+    CGFloat dy = (compact && trackH > 48.0 && trackH <= 80.0) ? round((trackH - 48.0) / 2.0) : 0;
     CGFloat r = (!sg_inline && sg_scrollSquish > 0) ? (sg_scrollSquish / (1.0 + 0.45 * sg_scrollSquish)) : 0;
     CGFloat scale = 1.0 - 0.036 * r;
     CGFloat totalDy = dy + 4.0 * r;
@@ -1340,7 +1338,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     CGFloat radius = MIN(kCardRadius, frame.size.height / 2);
     if (card) {
         roundView(card, radius);
-        restyleCardContent(card);
+        CGRect pillInCard = [card convertRect:frame fromView:container.view];
+        restyleCardContent(card, pillInCard);
     }
     if (sg_barPlayView) {
         styleBarPlayButton(sg_barPlayView);
