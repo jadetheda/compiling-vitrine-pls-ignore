@@ -33,6 +33,7 @@
 #import "Shared/Sing/Sing.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LocalFiles/LocalFiles.h"
+#import "Shared/Fonts/Fonts.h"
 #import "Player.h"
 
 static const CGFloat kThumbSide = 72;          // the cover once the lyrics are up
@@ -55,7 +56,7 @@ static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4;
 
-static char kOverlayKey, kPlateKey, kTitleKey, kStackKey;
+static char kOverlayKey, kPlateKey, kTitleKey, kSubtitleKey, kTitleViewKey, kStackKey;
 static BOOL sg_open;
 static BOOL sg_moving;                      // the transition is in flight, so no layout pass may re-place it
 static __weak UIView *sg_host;              // SPTNowPlayingView
@@ -66,6 +67,7 @@ static BOOL sg_alone;                       // the lines have the player to them
 static BOOL sg_touching;                    // a finger is on the player, which holds the clock (SGRPlayerTouchWatcher)
 static NSTimer *sg_rest;
 static __weak UIGestureRecognizer *sg_wake; // on the player, on while alone: the tap that brings the controls back
+static NSHashTable<UIView *> *sg_hiddenTitleViews;
 
 SGRLyricsHide SGRLyricsHideMode(void) {
     NSInteger stored = SGInt(SGRKeyLyricsAutoHide, -1);
@@ -213,6 +215,159 @@ static SGRLyricsLayout layoutIn(UIView *host) {
 
 #pragma mark - the title row
 
+// Compact title and artist matching the queue header's Apple Music text sizes (17pt Semibold / 15pt Regular),
+// drawn over Spotify's labels while lyrics are up so Spotify's hit targets stay intact underneath.
+@interface SGRLyricsTitleView : UIView
+@property (nonatomic, readonly) SGMarqueeLabel *title, *artist;
+@end
+
+static UIFont *headerFont(CGFloat size, UIFontWeight weight) {
+    NSInteger chosen = SGInt(SGKeyAppFont, SGAppFontSpotify);
+    if (chosen <= SGAppFontSpotify || chosen > SGAppFontFamily) {
+        UIFontDescriptor *descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
+            UIFontDescriptorFamilyAttribute: @"Spotify Mix UI",
+            UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
+        }];
+        UIFont *font = descriptor ? [UIFont fontWithDescriptor:descriptor size:size] : nil;
+        if (font && ([font.familyName containsString:@"Spotify"] || [font.fontName containsString:@"Spotify"])) return font;
+    }
+    return [UIFont systemFontOfSize:size weight:weight];
+}
+
+@implementation SGRLyricsTitleView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.userInteractionEnabled = NO;
+    self.accessibilityElementsHidden = YES;
+    _title = [SGMarqueeLabel new];
+    _title.font = headerFont(17, UIFontWeightSemibold);
+    _title.textColor = UIColor.whiteColor;
+    [self addSubview:_title];
+    _artist = [SGMarqueeLabel new];
+    _artist.font = headerFont(15, UIFontWeightRegular);
+    _artist.textColor = [UIColor colorWithWhite:1 alpha:0.62];
+    _artist.layer.compositingFilter = @"plusL";
+    [self addSubview:_artist];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGSize size = self.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    CGFloat titleHeight = ceil(_title.font.lineHeight);
+    CGFloat artistHeight = ceil(_artist.font.lineHeight);
+    BOOL two = _artist.text.length > 0;
+    CGFloat block = titleHeight + (two ? artistHeight : 0);
+    CGFloat top = round((size.height - block) / 2);
+    _title.frame = CGRectMake(0, top, size.width, titleHeight);
+    _artist.frame = CGRectMake(0, top + titleHeight, size.width, artistHeight);
+    _artist.alpha = two ? 1 : 0;
+}
+
+@end
+
+static SGRLyricsTitleView *existingTitleViewIn(UIView *element) {
+    return element ? objc_getAssociatedObject(element, &kTitleViewKey) : nil;
+}
+
+static SGRLyricsTitleView *titleViewIn(UIView *element) {
+    if (!element) return nil;
+    SGRLyricsTitleView *header = objc_getAssociatedObject(element, &kTitleViewKey);
+    if (!header) {
+        header = [[SGRLyricsTitleView alloc] initWithFrame:element.bounds];
+        header.alpha = 0;
+        header.hidden = YES;
+        objc_setAssociatedObject(element, &kTitleViewKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (header.superview != element) [element addSubview:header];
+    else if (element.subviews.lastObject != header) [element bringSubviewToFront:header];
+    return header;
+}
+
+static NSString *labelTextIn(UIView *root) {
+    if (!root) return nil;
+    __block NSString *found = nil;
+    SGForEachView(root, ^(UIView *v) {
+        if (found || ![v isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)v;
+        NSString *raw = label.text.length ? label.text : label.attributedText.string;
+        if (!raw.length) return;
+        if ([raw containsString:@"\uFFFC"]) {
+            raw = [[raw stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""]
+                   stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        }
+        if (raw.length) found = raw;
+    });
+    return found;
+}
+
+static void walkTitleLeaves(UIView *view, UIView *element, SGRLyricsTitleView *header) {
+    if (view == header) return;
+    if (view != element && ([view isKindOfClass:UILabel.class] || [view isKindOfClass:UIImageView.class]
+                            || SGClassNamed(view.class, @"Icon") || SGClassNamed(view.class, @"Badge"))) {
+        if (!view.hidden && view.alpha > 0.01) {
+            view.alpha = 0;
+            [sg_hiddenTitleViews addObject:view];
+        }
+        return;
+    }
+    for (UIView *sub in view.subviews) walkTitleLeaves(sub, element, header);
+}
+
+// Hides only the drawn leaves (labels, icons, badges) inside Spotify's title element so the container views
+// keep alpha 1 and still accept taps while lyrics are up.
+static void hideSpotifyTitleIn(UIView *element, SGRLyricsTitleView *header, BOOL hidden) {
+    if (!sg_hiddenTitleViews) sg_hiddenTitleViews = [NSHashTable weakObjectsHashTable];
+    if (!hidden) {
+        for (UIView *view in sg_hiddenTitleViews) view.alpha = 1;
+        return;
+    }
+    if (element) walkTitleLeaves(element, element, header);
+}
+
+static void syncTitleText(UIView *element) {
+    if (!element) return;
+    UIView *info = sg_info.viewIfLoaded;
+    UIView *titleLabel = info ? SGRFindByIdentifier(info, @"now-playing-title-label", &kTitleKey) : nil;
+    UIView *subtitleLabel = info ? SGRFindByIdentifier(info, @"now-playing-subtitle-label", &kSubtitleKey) : nil;
+    SPTPlayerTrack *track = SGPlayerState().track;
+    NSString *titleText = labelTextIn(titleLabel) ?: track.trackTitle ?: @"";
+    NSString *artistText = (subtitleLabel && !subtitleLabel.hidden ? labelTextIn(subtitleLabel) : nil) ?: track.artistName ?: @"";
+    SGRLyricsTitleView *header = titleViewIn(element);
+    header.title.text = titleText;
+    header.artist.text = artistText;
+    [header setNeedsLayout];
+}
+
+static void prepareTitleHeader(UIView *element, CGFloat room) {
+    SGRLyricsTitleView *header = titleViewIn(element);
+    CGRect frame = CGRectMake(0, 0, MIN(element.bounds.size.width, MAX(0, room)), element.bounds.size.height);
+    if (!CGRectEqualToRect(header.frame, frame)) header.frame = frame;
+    header.hidden = NO;
+    syncTitleText(element);
+    [header layoutIfNeeded];
+}
+
+static void resetTitleHeader(UIView *element) {
+    SGRLyricsTitleView *header = existingTitleViewIn(element);
+    if (header) {
+        header.alpha = 0;
+        header.hidden = YES;
+        header.title.text = nil;
+        header.artist.text = nil;
+    }
+    hideSpotifyTitleIn(element, header, NO);
+    [sg_hiddenTitleViews removeAllObjects];
+}
+
+static void syncTitleIfOpen(void) {
+    if (!sg_open || !sg_titleElement) return;
+    syncTitleText(sg_titleElement);
+    if (!sg_moving) hideSpotifyTitleIn(sg_titleElement, existingTitleViewIn(sg_titleElement), YES);
+}
+
 // Where the row's trailing controls start, in the unit's coordinates: the nearest arranged view on the
 // trailing side of the title that is still there to be seen. The title may not reach it.
 static CGFloat trailingEdgeIn(UIView *info) {
@@ -257,6 +412,10 @@ static void clipTitle(UIView *element, CGFloat width) {
     [CATransaction commit];
 }
 
+static CGFloat roomForTitle(UIView *info, UIView *title, CGFloat shift) {
+    return info && title ? trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift) : CGFLOAT_MAX;
+}
+
 // The unit's row lays its arranged views out after the unit's own pass, so the transforms go on after it.
 static void placeTitleRow(SGRLyricsLayout l) {
     UIView *info = sg_info.viewIfLoaded;
@@ -270,9 +429,19 @@ static void placeTitleRow(SGRLyricsLayout l) {
     CGAffineTransform slide = CGAffineTransformMakeTranslation(round(shift), 0);
     if (!CGAffineTransformEqualToTransform(title.transform, slide)) title.transform = slide;
     // Closed it reaches as far as Spotify meant it to; moved, only as far as the controls it moved toward.
-    CGFloat room = CGFLOAT_MAX;
-    if (sg_open) room = trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift);
-    clipTitle(title, room);
+    CGFloat room = sg_open ? roomForTitle(info, title, shift) : CGFLOAT_MAX;
+    if (sg_open) {
+        prepareTitleHeader(title, room);
+        if (!sg_moving) {
+            SGRLyricsTitleView *header = titleViewIn(title);
+            header.alpha = 1;
+            hideSpotifyTitleIn(title, header, YES);
+        }
+        clipTitle(title, sg_moving ? room : CGFLOAT_MAX);
+    } else {
+        if (!sg_moving) resetTitleHeader(title);
+        clipTitle(title, CGFLOAT_MAX);
+    }
 }
 
 #pragma mark - opening and closing
@@ -642,6 +811,11 @@ static void setOpen(BOOL open, BOOL animated) {
             if (!onward) setAlone(NO, YES);
             else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
         };
+        // Prepare the compact title view at its target width before the transition so it crossfades smoothly.
+        if (sg_titleElement) {
+            titleViewIn(sg_titleElement).alpha = 0;
+            prepareTitleHeader(sg_titleElement, roomForTitle(sg_info.viewIfLoaded, sg_titleElement, l.shift));
+        }
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -658,6 +832,11 @@ static void setOpen(BOOL open, BOOL animated) {
     void (^fade)(void) = ^{
         overlay.thumb.alpha = !open && fades ? 0 : 1;
         sg_floating.viewIfLoaded.alpha = open ? 0 : 1;
+        if (sg_titleElement) {
+            SGRLyricsTitleView *header = open ? titleViewIn(sg_titleElement) : existingTitleViewIn(sg_titleElement);
+            header.alpha = open ? 1 : 0;
+            hideSpotifyTitleIn(sg_titleElement, header, open);
+        }
     };
     void (^show)(void) = ^{
         overlay.stage.alpha = open ? 1 : 0;
@@ -665,7 +844,11 @@ static void setOpen(BOOL open, BOOL animated) {
     };
     void (^settled)(BOOL) = ^(BOOL finished) {
         sg_moving = NO;
-        if (sg_open) return;   // opened again while it was going away
+        if (sg_open) {
+            if (sg_titleElement) clipTitle(sg_titleElement, CGFLOAT_MAX);
+            return;   // opened again while it was going away
+        }
+        if (sg_titleElement) resetTitleHeader(sg_titleElement);
         SGRPlayerCoverList().alpha = 1;
         [overlay removeFromSuperview];
     };
@@ -772,6 +955,10 @@ static void informationUnitLaidOut(UIViewController *unit) {
         if ([v.superview isKindOfClass:UIStackView.class]) { element = v; break; }
     }
     if (element && sg_titleElement != element) {
+        if (sg_titleElement) {
+            resetTitleHeader(sg_titleElement);
+            clipTitle(sg_titleElement, CGFLOAT_MAX);
+        }
         sg_titleElement = element;
         static dispatch_once_t once;
         dispatch_once(&once, ^{ SGLog(@"redesign player: the title rides on %@ %@", NSStringFromClass(element.class), NSStringFromCGRect(element.frame)); });
@@ -849,6 +1036,15 @@ static void durationUnitLaidOut(UIViewController *unit) {
 }
 %end
 
+%group SGRTitleMarqueeHooks
+%hook _TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel
+- (void)layoutSubviews {
+    %orig;
+    if (sg_open && sg_titleElement && [(UIView *)self isDescendantOfView:sg_titleElement]) syncTitleIfOpen();
+}
+%end
+%end
+
 #pragma mark - the track changing under them
 
 @interface SGRPlayerLyricsWatcher : NSObject <SGPlayerStateObserver>
@@ -872,6 +1068,7 @@ static void durationUnitLaidOut(UIViewController *unit) {
 - (void)editsChanged:(NSNotification *)note {
     if (![note.object isKindOfClass:NSString.class] || ![note.object isEqualToString:_track]) return;
     SGRPlayerLyricsChanged();
+    syncTitleIfOpen();
 }
 
 // Lines kept for the track playing, or the look for them over with none. The glyph is told only when they
@@ -908,6 +1105,7 @@ static void durationUnitLaidOut(UIViewController *unit) {
     _track = track;
     _graceOver = NO;
     SGRPlayerLyricsChanged();
+    syncTitleIfOpen();
     // The lines already up wait out a grace for the new track's before they go, a track after it its own.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLyricsGrace * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (![self->_track isEqualToString:track]) return;
@@ -934,6 +1132,7 @@ BOOL SGRPlayerLyricsNone(void) {
     if (djDuration) { %init(SGRDJDurationHooks, SGRDJDurationUnit = djDuration); }
     Class djHeader = SGRDJClass(@"DJMHeaderElementsUnitViewController");
     if (djHeader) { %init(SGRDJHeaderFadeHooks, SGRDJHeaderFadeUnit = djHeader); }
+    if (objc_getClass("_TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel")) { %init(SGRTitleMarqueeHooks); }
     sg_watcher = [SGRPlayerLyricsWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
     // In the background the controls stay up; back in front the clock starts again.
