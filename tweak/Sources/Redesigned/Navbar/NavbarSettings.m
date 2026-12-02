@@ -381,19 +381,6 @@ static UITabBar *previewBar(void) {
 // and the main bar runs under the split bar's leading inset to leave 12 pt between the two platters.
 static const CGFloat kPlatterInset = 21, kApartItemWidth = 62, kPlatterGap = 12;
 
-static NSDictionary *autoSplitEntryIn(NSArray<NSDictionary *> *entries) {
-    if (entries.count < 2) return nil;
-    for (NSDictionary *entry in [entries reverseObjectEnumerator]) {
-        NSString *ident = [entry[SGRNavbarID] isKindOfClass:NSString.class] ? [entry[SGRNavbarID] lowercaseString] : @"";
-        NSString *title = [entry[SGRNavbarTitle] isKindOfClass:NSString.class] ? [entry[SGRNavbarTitle] lowercaseString] : @"";
-        NSString *icon = [entry[SGRNavbarIcon] isKindOfClass:NSString.class] ? [entry[SGRNavbarIcon] lowercaseString] : @"";
-        if ([ident isEqualToString:@"search"] || [title isEqualToString:@"search"] || [icon hasPrefix:@"search"]) {
-            return entry;
-        }
-    }
-    return entries.lastObject;
-}
-
 // The glass bar as it will look, drawn by the same system UITabBar TabBar.x puts over Spotify's bar, from the
 // list as it stands on the page: the shown tabs in order, the first selected, the split tabs on a bar of
 // their own, names under the glyphs unless Icons only is picked. It takes no touches.
@@ -471,7 +458,7 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 
 // What Navbar.x composes from the same list: with nothing left shown, Spotify's own tabs come back.
 - (void)showEntries:(NSArray<NSDictionary *> *)entries {
-    BOOL custom = SGEnabled(SGRKeyNavbar), names = !SGHidden(SGRKeyNavbarHideLabels), autoSplit = SGEnabled(SGRKeyNavbarAutoSplit);
+    BOOL custom = SGEnabled(SGRKeyNavbar), names = !SGHidden(SGRKeyNavbarHideLabels);
     NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
     if (custom) for (NSDictionary *entry in entries) if (![entry[SGRNavbarHidden] boolValue]) [shown addObject:entry];
     if (!shown.count) [shown addObjectsFromArray:stockEntries()];
@@ -479,13 +466,6 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     NSMutableArray<NSDictionary *> *main = [NSMutableArray array], *apart = [NSMutableArray array];
     for (NSDictionary *entry in shown) if (![splitStock containsObject:entry[SGRNavbarID]]) [main addObject:entry];
     if (custom) [apart addObjectsFromArray:SGRNavbarSplit()];
-    if (!apart.count && autoSplit && main.count >= 2) {
-        NSDictionary *trailing = autoSplitEntryIn(main);
-        if (trailing) {
-            [main removeObjectIdenticalTo:trailing];
-            [apart addObject:trailing];
-        }
-    }
     // The fallback bar folds the split tab into the capsule when the bar is this short (TabBarLegacy.x).
     // The split tab stands where the tab list puts it, as on the bar.
     if (SGRLegacyTabBarOn() && main.count && apart.count && main.count + apart.count <= SGRLegacyFoldLimit) {
@@ -1081,13 +1061,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 - (void)autoSplitToggled:(UISwitch *)toggle {
     SGSetEnabled(SGRKeyNavbarAutoSplit, toggle.on);
     SGRRefreshTabBar();
-    [UIView performWithoutAnimation:^{
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionTabs] withRowAnimation:UITableViewRowAnimationNone];
-    }];
-    SGRAnimate(SGRMotionBar, ^{
-        [self showChoices];
-        [_preview layoutIfNeeded];
-    }, nil);
+    SGRNowPlayingBarFollowTabBar();
 }
 
 - (void)accentToggled:(UISwitch *)toggle {

@@ -300,7 +300,7 @@ static UIView *platterIn(UIView *bar) {
     NSComparisonResult (^byX)(UIView *, UIView *) = ^NSComparisonResult(UIView *a, UIView *b) {
         CGFloat ax = [self convertPoint:a.bounds.origin fromView:a].x;
         CGFloat bx = [self convertPoint:b.bounds.origin fromView:b].x;
-        return [@(ax) compare:@(bx)];
+        return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
     };
     [buttons sortUsingComparator:byX];
     [litButtons sortUsingComparator:byX];
@@ -326,18 +326,23 @@ static UIView *platterIn(UIView *bar) {
             CGFloat xInSelf = kPlatterInset + top;
             CGRect circleInSelf = CGRectMake(xInSelf, top, circleSize, circleSize);
             CGRect circleFrame = platter.superview ? [self convertRect:circleInSelf toView:platter.superview] : circleInSelf;
-            if (!CGRectEqualToRect(platter.frame, circleFrame)) {
+            BOOL platterMoved = !CGRectEqualToRect(platter.frame, circleFrame);
+            if (platterMoved) {
                 platter.frame = circleFrame;
             }
             SGShapeGlass(platter, circleSize / 2.0, YES);
-            [platter setNeedsLayout];
-            [platter layoutIfNeeded];
+            if (platterMoved) {
+                [platter setNeedsLayout];
+                [platter layoutIfNeeded];
+            }
             for (UIView *sub in platter.subviews) {
                 if ((sub.bounds.size.width >= circleSize && fabs(sub.bounds.size.width - sub.bounds.size.height) < 2.0)
                     || objc_getAssociatedObject(sub, &kPlatterSubKey)) {
-                    sub.frame = platter.bounds;
+                    if (!CGRectEqualToRect(sub.frame, platter.bounds)) sub.frame = platter.bounds;
                     SGShapeGlass(sub, circleSize / 2.0, YES);
-                    objc_setAssociatedObject(sub, &kPlatterSubKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    if (!objc_getAssociatedObject(sub, &kPlatterSubKey)) {
+                        objc_setAssociatedObject(sub, &kPlatterSubKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    }
                 }
             }
             CGPoint centerInSelf = CGPointMake(CGRectGetMidX(circleInSelf), CGRectGetMidY(circleInSelf));
@@ -350,11 +355,9 @@ static UIView *platterIn(UIView *bar) {
         } else {
             CGFloat r = platter.bounds.size.height / 2.0;
             SGShapeGlass(platter, r, YES);
-            [platter setNeedsLayout];
-            [platter layoutIfNeeded];
             for (UIView *sub in platter.subviews) {
                 if (objc_getAssociatedObject(sub, &kPlatterSubKey)) {
-                    sub.frame = platter.bounds;
+                    if (!CGRectEqualToRect(sub.frame, platter.bounds)) sub.frame = platter.bounds;
                     SGShapeGlass(sub, r, YES);
                 }
             }
@@ -574,7 +577,8 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
         UIView *live = iconIn(sources[i]);
         id icon = live ? encoreIconOf(live) : nil;
         NSString *name = iconName(icon);
-        NSString *modeTag = [NSString stringWithFormat:@"%d-%d", minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact(), minimized];
+        BOOL compactMode = minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact();
+        NSString *modeTag = compactMode ? (minimized ? @"1-1" : @"1-0") : (minimized ? @"0-1" : @"0-0");
         NSArray *drawnTags = objc_getAssociatedObject(item, &kGlyphNamesKey);
         BOOL activeMinimized = minimized && sources[i] == active;
         if (activeMinimized) {
@@ -1137,7 +1141,7 @@ static UIView *anyPlatterIn(UIView *bar) {
 
 - (void)tick {
     UIView *host = self.host, *bar = self.bar, *apartBar = self.apartBar;
-    if (!host || !bar || !apartBar || sg_minimized) {
+    if (!host || !host.window || !bar || !apartBar || sg_minimized) {
         [self stop];
         return;
     }

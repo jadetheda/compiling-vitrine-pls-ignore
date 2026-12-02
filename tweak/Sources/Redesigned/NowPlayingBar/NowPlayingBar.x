@@ -298,8 +298,8 @@ static void restyleCardContent(UIView *card) {
         CGFloat minWidth = MAX(80.0, card.bounds.size.width * 0.5);
         SGForEachView(card, ^(UIView *v) {
             if (progress || inStrip(v, card) || insideInformationContainer(v, card) || insideControlOrStack(v, card)) return;
-            CGRect f = v.frame;
-            if (f.size.height > 0.5 && f.size.height <= 3.0 && f.size.width >= minWidth && v.superview.bounds.size.height >= 40.0) {
+            CGSize sz = v.bounds.size;
+            if (sz.height > 0.5 && sz.height <= 3.0 && sz.width >= minWidth && v.superview.bounds.size.height >= 40.0) {
                 CGRect inCard = SGFrameIn(v, card);
                 if (CGRectGetMinY(inCard) >= card.bounds.size.height * 0.65) progress = v;
             }
@@ -324,10 +324,11 @@ static void restyleCardContent(UIView *card) {
             CGFloat diff = cardBounds.size.height > 50.0 ? (cardBounds.size.height - 48.0) : 0.0;
             CGFloat pillBottom = round(diff / 2.0) + 48.0;
             CGFloat targetBottom = MIN(cardBounds.size.height, pillBottom) - 2.0;
+            CGFloat tx = (cardBounds.size.width / 2.0) - CGRectGetMidX(pFrame);
             CGFloat ty = targetBottom - CGRectGetMaxY(pFrame);
             CGFloat targetMaxWidth = MAX(40.0, cardBounds.size.width - 36.0);
             CGFloat sx = pFrame.size.width > targetMaxWidth ? (targetMaxWidth / pFrame.size.width) : 1.0;
-            CGAffineTransform target = CGAffineTransformMakeTranslation(0.0, ty);
+            CGAffineTransform target = CGAffineTransformMakeTranslation(tx, ty);
             if (sx < 0.999) {
                 target = CGAffineTransformConcat(CGAffineTransformMakeScale(sx, 1.0), target);
             }
@@ -622,17 +623,21 @@ static UIImageView *makeSkipArrow(void) {
     [UIView performWithoutAnimation:^{
         [self resetArrows];
     }];
+    __weak typeof(self) weakSelf = self;
     [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-        _incomingArrow.transform = CGAffineTransformIdentity;
-        _incomingArrow.center = leftPos;
-        _incomingArrow.alpha = 1.0;
-        _leftArrow.center = rightPos;
-        _rightArrow.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.35, 0.35), CGAffineTransformMakeTranslation(4.0, 0));
-        _rightArrow.alpha = 0.0;
+        SGRBarNextButton *s = weakSelf;
+        if (!s) return;
+        s->_incomingArrow.transform = CGAffineTransformIdentity;
+        s->_incomingArrow.center = leftPos;
+        s->_incomingArrow.alpha = 1.0;
+        s->_leftArrow.center = rightPos;
+        s->_rightArrow.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.35, 0.35), CGAffineTransformMakeTranslation(4.0, 0));
+        s->_rightArrow.alpha = 0.0;
     } completion:^(BOOL finished) {
-        if (_animToken != token) return;
+        SGRBarNextButton *s = weakSelf;
+        if (!s || s->_animToken != token) return;
         [UIView performWithoutAnimation:^{
-            [self resetArrows];
+            [s resetArrows];
         }];
     }];
 }
@@ -888,29 +893,41 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    static UIFont *compactTitleFont, *compactArtistsFont;
+    static UIColor *artistGray;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        compactTitleFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+        compactArtistsFont = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
+        artistGray = [UIColor colorWithWhite:0xB3 / 255.0 alpha:1.0];
+    });
     [UIView performWithoutAnimation:^{
         CGSize size = self.bounds.size;
         BOOL compact = SGRIsEffectiveCompact();
-        _title.textColor = SGRPrimary();
-        _artists.textColor = SGRIncreaseContrast() ? SGRSecondary() : [UIColor colorWithWhite:0xB3 / 255.0 alpha:1.0];
-        if (compact) {
-            _title.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
-            _artists.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
-        } else {
-            _title.font = SGRFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
-            _artists.font = SGRFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryLarge);
-        }
+        UIColor *primary = SGRPrimary();
+        if (![_title.textColor isEqual:primary]) _title.textColor = primary;
+        UIColor *artistColor = SGRIncreaseContrast() ? SGRSecondary() : artistGray;
+        if (![_artists.textColor isEqual:artistColor]) _artists.textColor = artistColor;
+        UIFont *titleFont = compact ? compactTitleFont : SGRFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
+        UIFont *artistsFont = compact ? compactArtistsFont : SGRFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryLarge);
+        if (_title.font != titleFont && ![_title.font isEqual:titleFont]) _title.font = titleFont;
+        if (_artists.font != artistsFont && ![_artists.font isEqual:artistsFont]) _artists.font = artistsFont;
         CGFloat titleHeight = ceil(_title.font.lineHeight), artistsHeight = ceil(_artists.font.lineHeight);
         BOOL two = _artists.text.length > 0;
         // The lines share 1.5pt of their leading in compact (~14.5pt baseline-to-baseline), 2pt normally.
         CGFloat shared = compact ? 1.5 : 2.0;
         CGFloat totalH = titleHeight + (two ? artistsHeight - shared : 0);
         CGFloat top = round((size.height - totalH) / 2.0);
-        _title.frame = CGRectMake(0, top, size.width, titleHeight);
-        _artists.frame = CGRectMake(0, top + titleHeight - shared, size.width, artistsHeight);
-        _artists.alpha = two ? 1.0 : 0.0;
-        [_title layoutIfNeeded];
-        [_artists layoutIfNeeded];
+        CGRect titleFrame = CGRectMake(0, top, size.width, titleHeight);
+        CGRect artistsFrame = CGRectMake(0, top + titleHeight - shared, size.width, artistsHeight);
+        BOOL titleMoved = !CGRectEqualToRect(_title.frame, titleFrame);
+        BOOL artistsMoved = !CGRectEqualToRect(_artists.frame, artistsFrame);
+        if (titleMoved) _title.frame = titleFrame;
+        if (artistsMoved) _artists.frame = artistsFrame;
+        CGFloat artistsAlpha = two ? 1.0 : 0.0;
+        if (_artists.alpha != artistsAlpha) _artists.alpha = artistsAlpha;
+        if (titleMoved) [_title layoutIfNeeded];
+        if (artistsMoved) [_artists layoutIfNeeded];
     }];
 }
 @end
@@ -1048,7 +1065,7 @@ static BOOL edgesTo(UIView *bar, CGRect r, CGPoint origin) {
 // Under a slow downward scroll before crossing the minimize threshold, the mini player card compresses and
 // pulls slightly down toward the tab bar with physical rubber-band resistance alongside the tab bar.
 static CGAffineTransform uninlineTransform(UIView *bar) {
-    BOOL compact = SGRIsBarCompact();
+    BOOL compact = SGRIsEffectiveCompact();
     CGFloat dy = (compact && bar && bar.bounds.size.height > 48.0) ? round((bar.bounds.size.height - 48.0) / 2.0) : 0;
     CGFloat r = (!sg_inline && sg_scrollSquish > 0) ? (sg_scrollSquish / (1.0 + 0.45 * sg_scrollSquish)) : 0;
     CGFloat scale = 1.0 - 0.036 * r;
@@ -1456,8 +1473,10 @@ static void restyleAfterPlayer(void) {
     SGAddPlayerStateObserver(sg_barPlayWatcher);
     // Below iOS 26 only: the redesign's iOS 26 bar stays as it is on main.
     if (SGBelowiOS26()) {
-        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
-                                                    usingBlock:^(NSNotification *note) { restyleAfterPlayer(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (NSThread.isMainThread) restyleAfterPlayer();
+            else dispatch_async(dispatch_get_main_queue(), ^{ restyleAfterPlayer(); });
+        }];
     }
     SGRequireClasses(@[
         @"_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController",

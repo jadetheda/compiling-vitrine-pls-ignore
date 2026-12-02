@@ -717,6 +717,17 @@ static UIView *trailingSource(NSArray<UIView *> *items) {
     return apartCount >= items.count ? nil : trail;
 }
 
+static UIView *autoSplitTrailingSource(NSArray<UIView *> *items) {
+    if (items.count < 2) return nil;
+    for (UIView *item in [items reverseObjectEnumerator]) {
+        NSString *title = labelIn(item).text.lowercaseString;
+        if ([title isEqualToString:@"search"]) return item;
+        NSString *acc = item.accessibilityLabel.lowercaseString;
+        if ([acc isEqualToString:@"search"]) return item;
+    }
+    return items.lastObject;
+}
+
 // Create pushes no screen, it only pops a menu open, so it is never the bar's real selected tab. The row's items are
 // ElementContentView wrappers with CreateMenuTabBarItemView two levels down, so the subtree is searched.
 static BOOL isCreateSource(UIView *source) {
@@ -2247,8 +2258,10 @@ static void syncBar(UIView *stockBar) {
         syncBarCore(stockBar, NO);
         return;
     }
-    NSString *sig = [NSString stringWithFormat:@"%lu|%p|%d|%d|%d", (unsigned long)all.count, trailingSource(all),
-                     SGHidden(SGRKeyNavbarHideLabels) ? 1 : 0, sg_minimized ? 1 : 0, SGRIsSandwichCompact() ? 1 : 0];
+    BOOL autoSplit = SGEnabled(SGRKeyNavbarAutoSplit);
+    UIView *trailSig = trailingSource(all) ?: (autoSplit ? autoSplitTrailingSource(all) : nil);
+    NSString *sig = [NSString stringWithFormat:@"%lu|%p|%d|%d|%d|%d", (unsigned long)all.count, trailSig,
+                     SGHidden(SGRKeyNavbarHideLabels) ? 1 : 0, sg_minimized ? 1 : 0, SGRIsSandwichCompact() ? 1 : 0, autoSplit ? 1 : 0];
     NSString *prev = objc_getAssociatedObject(stockBar, &kLayoutSigKey);
     if (![sig isEqualToString:prev]) objc_setAssociatedObject(stockBar, &kLayoutSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
     BOOL moves = prev && ![sig isEqualToString:prev] && host.window && !SGRReduceMotion()
@@ -2315,9 +2328,11 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     if (!allSources.count) return;
     // The apart tab is on a button of its own, so the capsule holds the others.
     UIView *apartSource = trailingSource(allSources);
-    // With few tabs the apart one is not set apart while the bar is expanded: it is the capsule's last tab, and
-    // only the minimized bar gives it its round button (placeCompact).
-    BOOL fold = apartSource && allSources.count <= SGRLegacyFoldLimit;
+    BOOL autoSplitFold = !apartSource && SGEnabled(SGRKeyNavbarAutoSplit) && allSources.count >= 2;
+    if (autoSplitFold) apartSource = autoSplitTrailingSource(allSources);
+    // With few tabs (or when auto-split is active only while minimized) the apart one stays inside the capsule
+    // while expanded, and only the minimized bar gives it its round trailing button (placeCompact).
+    BOOL fold = apartSource && (autoSplitFold || allSources.count <= SGRLegacyFoldLimit);
     NSMutableArray<UIView *> *capsuleSources = [allSources mutableCopy];
     if (apartSource && !fold) [capsuleSources removeObject:apartSource];
     NSArray<UIView *> *sources = capsuleSources;

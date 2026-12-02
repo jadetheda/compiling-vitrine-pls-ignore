@@ -974,7 +974,7 @@ static void durationUnitLaidOut(UIViewController *unit) {
 - (void)closeIfNone {
     if (!_graceOver || !sg_open || SGRPlayerLyricsAvailable() || SGKaraokeLooking(SGKaraokePlayingTrack())) return;
     SGLog(@"redesign player: no lyrics for the track that came on, the cover is back");
-    setOpen(NO, YES);
+    setOpen(NO, sg_host.window != nil);
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
@@ -1021,28 +1021,40 @@ BOOL SGRPlayerLyricsNone(void) {
     SGAddPlayerStateObserver(sg_watcher);
     // In the background the controls stay up; back in front the clock starts again.
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        setAlone(NO, NO);
-        [sg_rest invalidate];
-        sg_rest = nil;
+        void (^work)(void) = ^{
+            setAlone(NO, NO);
+            [sg_rest invalidate];
+            sg_rest = nil;
+        };
+        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        restartRest();
-        // The lyrics button asked again on the way back and twice after, as the lines can land in the meantime;
-        // it stayed dimmed after an instrumental heard in the background.
-        SGRPlayerLyricsChanged();
-        for (NSNumber *wait in @[@1, @3]) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
-        }
+        void (^work)(void) = ^{
+            restartRest();
+            // The lyrics button asked again on the way back and twice after, as the lines can land in the meantime;
+            // it stayed dimmed after an instrumental heard in the background.
+            SGRPlayerLyricsChanged();
+            for (NSNumber *wait in @[@1, @3]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
+            }
+        };
+        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
     }];
     // VoiceOver keeps the controls up: turned on, it brings them back.
     [NSNotificationCenter.defaultCenter addObserverForName:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        setAlone(NO, YES);
-        restartRest();
+        void (^work)(void) = ^{
+            setAlone(NO, YES);
+            restartRest();
+        };
+        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        if (!sg_open) return;
-        SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
-        overlay.cover.image = SGRNowPlayingArtwork(NULL, NULL);
+        void (^work)(void) = ^{
+            if (!sg_open) return;
+            SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
+            overlay.cover.image = SGRNowPlayingArtwork(NULL, NULL);
+        };
+        if (NSThread.isMainThread) work(); else dispatch_async(dispatch_get_main_queue(), work);
     }];
     SGRequireClasses(@[
         @"_TtC19NowPlaying_ViewImpl24NowPlayingViewController",
