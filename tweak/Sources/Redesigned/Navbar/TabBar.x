@@ -1132,7 +1132,7 @@ static void moveFrom(UIView *host, SGRBarState before, UIView *bar, NSString *ap
 @property (nonatomic, weak) UIView *host, *bar, *apartBar;
 @property (nonatomic, copy) NSString *apartName;
 @property (nonatomic, strong) CADisplayLink *link;
-@property (nonatomic, weak) UIView *barPlatter, *apartPlatter, *targetButton;
+@property (nonatomic, weak) UIView *barPlatter, *apartPlatter, *targetButton, *targetLitButton;
 - (void)start;
 - (void)stop;
 @end
@@ -1158,16 +1158,23 @@ static UIView *anyPlatterIn(UIView *bar) {
     UIView *bar = self.bar, *apartBar = self.apartBar;
     self.barPlatter = bar ? anyPlatterIn(bar) : nil;
     self.apartPlatter = apartBar ? anyPlatterIn(apartBar) : nil;
+    self.targetButton = nil;
+    self.targetLitButton = nil;
     if (bar && self.apartName.length) {
         NSString *target = self.apartName;
         UIView *host = self.host;
-        __block UIView *found = nil;
+        __block UIView *found = nil, *foundLit = nil;
         SGForEachView(bar, ^(UIView *v) {
-            if (!found && isTabButton(v) && [buttonKey(v, host) isEqualToString:target]) {
-                found = v;
+            if ((!found || !foundLit) && isTabButton(v) && [buttonKey(v, host) isEqualToString:target]) {
+                if (isLitCopy(v, host)) {
+                    if (!foundLit) foundLit = v;
+                } else {
+                    if (!found) found = v;
+                }
             }
         });
         self.targetButton = found;
+        self.targetLitButton = foundLit;
     }
     [self tick];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
@@ -1184,24 +1191,28 @@ static UIView *anyPlatterIn(UIView *bar) {
         [self stop];
         return;
     }
-    CALayer *hostLayer = host.layer;
+    CALayer *hostLayer = host.layer.presentationLayer ?: host.layer;
     CALayer *mainLayer = barPlatter.layer.presentationLayer ?: barPlatter.layer;
     CALayer *apartLayer = apartPlatter.layer.presentationLayer ?: apartPlatter.layer;
     CGRect mainRect = [mainLayer convertRect:mainLayer.bounds toLayer:hostLayer];
     CGRect apartRect = [apartLayer convertRect:apartLayer.bounds toLayer:hostLayer];
     BOOL merged = CGRectGetMaxX(mainRect) >= CGRectGetMinX(apartRect) - 4.0;
+    UIView *target = self.targetButton, *targetLit = self.targetLitButton;
     if (!merged) {
         if (apartBar.hidden) apartBar.hidden = NO;
-        UIView *target = self.targetButton;
         if (target && target.alpha > 0.0) target.alpha = 0.0;
+        if (targetLit && targetLit.alpha > 0.0) targetLit.alpha = 0.0;
         return;
     }
     // As the platters meet, hide apartBar and let bar's spring run its course without stripping animations.
     apartBar.hidden = YES;
-    UIView *target = self.targetButton;
     if (target) {
         target.alpha = 1.0;
         for (UIView *sub in target.subviews) sub.alpha = 1.0;
+    }
+    if (targetLit) {
+        targetLit.alpha = 1.0;
+        for (UIView *sub in targetLit.subviews) sub.alpha = 1.0;
     }
     [self stop];
 }
