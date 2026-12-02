@@ -879,6 +879,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     if (path.section == SGRNavbarSectionLabels) return [self labelsCell:table];
     if (path.section == SGRNavbarSectionTabs) return [self tabCell:table at:path];
     UITableViewCell *cell = SGDequeueCell(table, @"navbar");
+    cell.accessibilityTraits = UIAccessibilityTraitNone;
     switch (path.section) {
         case SGRNavbarSectionSwitch: {
             if (path.row == 1) {
