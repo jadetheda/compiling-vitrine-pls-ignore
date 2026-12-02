@@ -40,6 +40,15 @@ static inline BOOL SGRIsBarCompact(void) {
     return SGEnabled(SGRKeyBarCompact);
 }
 
+static inline BOOL SGRIsSandwichCompact(void) {
+    return SGRIsBarCompact() || SGEnabled(SGRKeyNavbarCompact);
+}
+
+// Compact 48pt card styling applies whenever Compact mini player is on, or when minimized into a compact sandwich.
+static inline BOOL SGRIsEffectiveCompact(void) {
+    return SGRIsBarCompact() || (SGRTabBarMinimized() && SGRIsSandwichCompact());
+}
+
 BOOL SGRIsBarNextButtonEnabled(void) {
     return SGFlag(SGRKeyBarNextButton, SGRIsBarCompact());
 }
@@ -224,7 +233,7 @@ static void resetArtworkTransform(UIView *card) {
 
 static void restyleCardContent(UIView *card) {
     if (!card) return;
-    BOOL compact = SGRIsBarCompact();
+    BOOL compact = SGRIsEffectiveCompact();
     BOOL isCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare) == SGRBarArtworkShapeCircle;
 
     resetArtworkTransform(card);
@@ -719,7 +728,7 @@ static NSHashTable<UIView *> *sg_tucked;
 static void tuckExtras(UIView *bar, BOOL tuck) {
     if (!bar) return;
     if (!sg_tucked) sg_tucked = [NSHashTable weakObjectsHashTable];
-    BOOL compact = SGRIsBarCompact();
+    BOOL compact = SGRIsEffectiveCompact();
     BOOL keepInlineConnect = SGHidden(SGRKeyBarInlineConnect);
     BOOL hideFullConnect = SGHidden(SGRHideBarConnect);
     BOOL showNext = SGRIsBarNextButtonEnabled();
@@ -852,7 +861,7 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
     [super layoutSubviews];
     [UIView performWithoutAnimation:^{
         CGSize size = self.bounds.size;
-        BOOL compact = SGRIsBarCompact();
+        BOOL compact = SGRIsEffectiveCompact();
         _title.textColor = SGRPrimary();
         _artists.textColor = SGRIncreaseContrast() ? SGRSecondary() : [UIColor colorWithWhite:0xB3 / 255.0 alpha:1.0];
         if (compact) {
@@ -951,7 +960,7 @@ static void placeText(UIView *page) {
     }
     // Inside Spotify's unit, spanning the page's height so the two lines center vertically from launch.
     CGFloat width = unit.bounds.size.width > 8.0 ? unit.bounds.size.width : page.bounds.size.width;
-    CGFloat height = page.bounds.size.height > 8.0 ? page.bounds.size.height : (SGRIsBarCompact() ? 48.0 : 56.0);
+    CGFloat height = page.bounds.size.height > 8.0 ? page.bounds.size.height : (SGRIsEffectiveCompact() ? 48.0 : 56.0);
     CGFloat unitY = SGFrameIn(unit, page).origin.y;
     CGRect frame = CGRectMake(0, -unitY, width, height);
     BOOL inRow = sg_inline != nil;
@@ -1176,7 +1185,7 @@ static CGRect trackFrame(UIView *bar, UIView *card, UIView *strip, CGRect stripF
         frame.size.height -= cut;
         if (*stripAbove) frame.origin.y += cut;
     }
-    if (SGRIsBarCompact() && frame.size.height > 50) {
+    if (SGRIsEffectiveCompact() && frame.size.height > 50) {
         CGFloat diff = frame.size.height - 48;
         frame.origin.y += round(diff / 2.0);
         frame.size.height = 48;

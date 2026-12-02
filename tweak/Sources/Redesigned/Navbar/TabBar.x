@@ -21,8 +21,12 @@
 #import "Shared/Navigation/TabIcons.h"
 #import <objc/message.h>
 
-static inline BOOL SGRIsBarCompact(void) {
+static inline BOOL SGRIsNavbarCompact(void) {
     return SGEnabled(SGRKeyNavbarCompact);
+}
+
+static inline BOOL SGRIsSandwichCompact(void) {
+    return SGRIsNavbarCompact() || SGEnabled(SGRKeyBarCompact);
 }
 
 static inline BOOL SGRIsBarAutoSplit(void) {
@@ -149,7 +153,7 @@ static UIImage *drawGlyph(UIView *live, id icon, BOOL active, BOOL minimized) {
     CGSize size = live.bounds.size;
     if (size.width < 2 || size.height < 2) size = CGSizeMake(kGlyphCanvas, kGlyphCanvas);
     CGFloat scale = 1;
-    if (SGRIsBarCompact() && size.width >= 20 && size.width <= 26) {
+    if ((minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact()) && size.width >= 20 && size.width <= 26) {
         size = CGSizeMake(kGlyphCanvas, kGlyphCanvas);
         scale = minimized ? kMinimizedGlyphScale : kGlyphScale;
     }
@@ -316,7 +320,7 @@ static UIView *platterIn(UIView *bar) {
             // In compact mode, centering the 48 pt circle inside that 62 x 62 platter slot places it at (28, 7, 48, 48)
             // in self; in non-compact mode, pinning the 62 pt circle at (21, 0, 62, 62) prevents UITabBarItemPositioningFill
             // from stretching a single-item platter wider than 62 pt into the mini player slot.
-            BOOL compact = SGRIsBarCompact();
+            BOOL compact = SGRIsSandwichCompact();
             CGFloat circleSize = compact ? kCompactCircleSize : kApartItemWidth;
             CGFloat top = round((kApartItemWidth - circleSize) / 2.0);
             CGFloat xInSelf = kPlatterInset + top;
@@ -570,7 +574,7 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
         UIView *live = iconIn(sources[i]);
         id icon = live ? encoreIconOf(live) : nil;
         NSString *name = iconName(icon);
-        NSString *modeTag = [NSString stringWithFormat:@"%d-%d", SGRIsBarCompact(), minimized];
+        NSString *modeTag = [NSString stringWithFormat:@"%d-%d", minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact(), minimized];
         NSArray *drawnTags = objc_getAssociatedObject(item, &kGlyphNamesKey);
         BOOL activeMinimized = minimized && sources[i] == active;
         if (activeMinimized) {
@@ -761,7 +765,8 @@ static void syncBar(UIView *stockBar) {
     // The now playing card takes its edges from the glass row (SGRTabBarGlassRow) or the minimized slot (SGRTabBarInlineSlot);
     // it is told, after this pass, when the row or slot comes, goes or its sides move.
     CGRect row = SGRTabBarGlassRow(bar.window);
-    CGRect slot = minimized ? SGRTabBarInlineSlot(bar.window, 48.0) : CGRectNull;
+    CGFloat slotHeight = SGRIsSandwichCompact() ? kCompactCircleSize : kApartItemWidth;
+    CGRect slot = minimized ? SGRTabBarInlineSlot(bar.window, slotHeight) : CGRectNull;
     BOOL rowMoved = CGRectIsNull(row) != CGRectIsNull(sg_glassRow)
         || (!CGRectIsNull(row) && (fabs(CGRectGetMinX(row) - CGRectGetMinX(sg_glassRow)) >= 0.5
                                    || fabs(CGRectGetMaxX(row) - CGRectGetMaxX(sg_glassRow)) >= 0.5));
@@ -1308,14 +1313,14 @@ CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height) {
     BOOL hasApart = apartBar && (!apartBar.hidden || ((SGRSystemTabBar *)apartBar).sources.count > 0);
     CGRect lead = [bar.superview convertRect:bar.frame toView:host];
     CGRect trail = hasApart ? [apartBar.superview convertRect:apartBar.frame toView:host] : CGRectZero;
-    BOOL compact = SGRIsBarCompact();
+    BOOL compact = SGRIsSandwichCompact();
     CGFloat apartItemW = compact ? kCompactCircleSize : kApartItemWidth;
     CGFloat inset = compact ? (kPlatterInset + round((kApartItemWidth - kCompactCircleSize) / 2.0)) : kPlatterInset;
-    CGFloat gap = compact ? 12.0 : SGRGrid;
+    CGFloat gap = compact ? kPlatterGap : SGRGrid;
     CGFloat left = CGRectGetMinX(lead) + inset + apartItemW + gap;
     CGFloat right = hasApart
         ? CGRectGetMaxX(trail) - inset - apartItemW - gap
-        : CGRectGetMaxX(platterEdges(stockBar, host));
+        : CGRectGetMaxX([stockBar convertRect:stockBar.bounds toView:host]) - inset;
     CGFloat middle = CGRectGetMinY(lead) + kApartItemWidth / 2.0;
     CGRect slot = CGRectMake(left, middle - height / 2.0, MAX(0, right - left), height);
     // A bar Spotify has slid away for a page takes the slot off the screen with it.

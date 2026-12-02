@@ -3,6 +3,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Navbar.h"
 #import "TabBarGeometry.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Redesigned/Kit/SGRTokens.h"
@@ -1067,6 +1068,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 - (void)compactToggled:(UISwitch *)toggle {
     SGSetEnabled(SGRKeyNavbarCompact, toggle.on);
     SGRRefreshTabBar();
+    SGRNowPlayingBarFollowTabBar();
     [UIView performWithoutAnimation:^{
         [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionTabs] withRowAnimation:UITableViewRowAnimationNone];
     }];

@@ -48,6 +48,10 @@ static const CGFloat kNavIconOnlyImageShift = 4; // adaptive (>4 tabs) fallback 
 static const CGFloat kNavItemSpacing = 0;  // another 2pt closer, without resizing the icons
 static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle outside compact mode
 static const CGFloat kNavCompactCircleSide = 62; // native compact platter: 54pt rest / 70pt pressed
+
+static inline BOOL SGRIsSandwichCompact(void) {
+    return SGEnabled(SGRKeyNavbarCompact) || SGEnabled(SGRKeyBarCompact);
+}
 static const CGFloat kNavItemWidth = 90;    // fixed, so the capsule hugs its items instead of stretching them
 static const CGFloat kSelPillInset = 4;     // a slightly taller bubble with more tab title headroom
 static const CGFloat kLensOverhang = 4;     // the held bubble stands a little taller above and below the capsule
@@ -1942,17 +1946,22 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     }
 
     // As tall as the now playing card beside them, round, and centered on the capsule's row.
+    // When compact mode is active on either the tab bar or mini player, match iOS 26's 48pt visible circle
+    // (56pt hit target with 4pt quiet glass inset) at symmetric 28pt visual outer margins.
+    BOOL compactSizing = SGRIsSandwichCompact();
+    CGFloat targetCompactSide = compactSizing ? 56 : kNavCompactCircleSide;
+    CGFloat compactEdge = compactSizing ? kNavGlassMargin + 8 : kNavGlassMargin + 5;
     CGRect card = SGRNowPlayingCardFrameIn(host, NULL);
-    CGFloat side = compact ? MIN(kNavCompactCircleSide, platter.size.height)
+    CGFloat side = compact ? MIN(targetCompactSide, platter.size.height)
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
     CGFloat circleY = platter.origin.y + (platter.size.height - side) / 2;
-    CGFloat compactMargin = compact ? kNavGlassMargin + 5 : kNavGlassMargin;
+    CGFloat compactMargin = compact ? compactEdge : kNavGlassMargin;
     sg_leadFrame = CGRectMake(compactMargin, circleY, side, side);
     // The disappearing control is still the compact control, not the
     // expanded split-tab geometry. In particular its center must not jump
     // toward the screen edge before the capsule starts opening.
-    CGFloat leadSide = MIN(kNavCompactCircleSide, platter.size.height);
-    CGRect compactLead = CGRectMake(kNavGlassMargin + 5,
+    CGFloat leadSide = MIN(targetCompactSide, platter.size.height);
+    CGRect compactLead = CGRectMake(compactEdge,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
     CGRect quietCircle = CGRectInset(compactLead, 4, 4);
     if (!trailSource) sg_trailFrame = CGRectZero;
@@ -2062,6 +2071,15 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     if (!roll) {
         if (!CGAffineTransformEqualToTransform(navGlass.transform, rest)) navGlass.transform = rest;
         if (!CGAffineTransformEqualToTransform(navTint.transform, rest)) navTint.transform = rest;
+        if (compact && navGlass.maskView) {
+            CGRect dot = CGRectOffset(quietCircle, -platter.origin.x - slide, -platter.origin.y);
+            for (UIView *mask in @[navGlass.maskView, navTint.maskView ?: navGlass.maskView]) {
+                if (!CGRectEqualToRect(mask.frame, dot)) {
+                    mask.frame = dot;
+                    mask.layer.cornerRadius = dot.size.height / 2;
+                }
+            }
+        }
     }
     UIViewAnimationOptions options = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut;
     void (^tabsFade)(void) = ^{ bar.alpha = compact ? 0 : 1; };
@@ -2200,6 +2218,7 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
     UIView *bar = stockBar ? objc_getAssociatedObject(stockBar, &kBarKey) : nil;
     if (!sg_minimized || !host || !barHost || !bar.window || stockBar.hidden || stockBar.alpha < 0.01 || CGRectIsEmpty(sg_leadFrame)) return CGRectNull;
     // The circles' places, not what is on screen mid-spring.
+    BOOL compactSizing = SGRIsSandwichCompact();
     CGRect lead = [barHost convertRect:sg_leadFrame toView:host];
     CGFloat left = CGRectGetMaxX(lead) + SGRGrid;
     CGFloat right;
@@ -2207,7 +2226,7 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
         right = CGRectGetMinX([barHost convertRect:sg_trailFrame toView:host]) - SGRGrid;
     } else {
         CGRect whole = [stockBar convertRect:stockBar.bounds toView:host];
-        right = CGRectGetMaxX(whole) - kNavGlassMargin;
+        right = CGRectGetMaxX(whole) - (compactSizing ? kNavGlassMargin + 12 : kNavGlassMargin);
     }
     CGRect slot = CGRectMake(left, CGRectGetMidY(lead) - height / 2, right - left, height);
     // A bar Spotify has slid away for a page takes the slot off the screen with it.
@@ -2228,8 +2247,8 @@ static void syncBar(UIView *stockBar) {
         syncBarCore(stockBar, NO);
         return;
     }
-    NSString *sig = [NSString stringWithFormat:@"%lu|%p|%d|%d", (unsigned long)all.count, trailingSource(all),
-                     SGHidden(SGRKeyNavbarHideLabels) ? 1 : 0, sg_minimized ? 1 : 0];
+    NSString *sig = [NSString stringWithFormat:@"%lu|%p|%d|%d|%d", (unsigned long)all.count, trailingSource(all),
+                     SGHidden(SGRKeyNavbarHideLabels) ? 1 : 0, sg_minimized ? 1 : 0, SGRIsSandwichCompact() ? 1 : 0];
     NSString *prev = objc_getAssociatedObject(stockBar, &kLayoutSigKey);
     if (![sig isEqualToString:prev]) objc_setAssociatedObject(stockBar, &kLayoutSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
     BOOL moves = prev && ![sig isEqualToString:prev] && host.window && !SGRReduceMotion()
