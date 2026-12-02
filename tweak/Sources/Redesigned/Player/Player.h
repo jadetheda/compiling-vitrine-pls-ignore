@@ -149,6 +149,28 @@ typedef NS_ENUM(NSInteger, SGRQueuePillKind) {
 NSArray<NSString *> *SGRQueuePillNames(void);
 SGRQueuePillKind SGRQueuePillKindForSlot(NSUInteger slot);
 void SGRSetQueuePillKindForSlot(NSUInteger slot, SGRQueuePillKind kind);
+
+// Option to enable or opt out of the inline Apple Music style queue inside Now Playing (on by default).
+#define SGRKeyQueueInline @"spotifyglass.redesign.queue.inline"
+static inline BOOL SGRPlayerQueueInlineEnabled(void) {
+    return SGFlag(SGRKeyQueueInline, YES);
+}
+
+// Setting to divide queue into 'Queue' and 'Continue Playing' (on by default) or unify all into 'Queue'.
+#define SGRKeyQueueSeparateSections @"spotifyglass.redesign.queue.separateSections"
+static inline BOOL SGRPlayerQueueSeparateSections(void) {
+    return SGFlag(SGRKeyQueueSeparateSections, YES);
+}
+
+// Choice for upper section in queue: Listening history or previous context tracks.
+#define SGRKeyQueueHistoryMode @"spotifyglass.redesign.queue.historyMode"
+typedef NS_ENUM(NSInteger, SGRQueueHistoryMode) {
+    SGRQueueHistoryModeListeningHistory = 0,
+    SGRQueueHistoryModePreviousTracks = 1,
+};
+static inline SGRQueueHistoryMode SGRPlayerQueueHistoryMode(void) {
+    return (SGRQueueHistoryMode)SGInt(SGRKeyQueueHistoryMode, SGRQueueHistoryModeListeningHistory);
+}
 // An Endless_DJMusicImpl class of the AI DJ's player by its Swift name, under the mangled spelling or the
 // dotted one the trees print; nil when the app has neither.
 static inline Class SGRDJClass(NSString *name) {
