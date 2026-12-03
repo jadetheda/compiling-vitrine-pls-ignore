@@ -387,23 +387,26 @@ static UIView *platterIn(UIView *bar) {
 - (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
     NSUInteger index = [self.items indexOfObject:item];
     if (index == NSNotFound || index >= self.sources.count) return;
+    UIView *source = self.sources[index];
     BOOL again = item == self.shown;
     self.shown = item;
-    // On the minimized bar the leading circle brings the whole bar back, as the Music app's does; passed on,
-    // the tap would take Spotify's stack back to its root. Minimizing builds the circle's item anew, so it
-    // is told by the bar it is on, not by being the item shown before.
+    // On the minimized bar the leading circle brings the whole bar back, as the Music app's does; tapping the
+    // trailing Search circle while already on Search does the same, and tapping it from another tab switches to
+    // Search and unsandwiches. Passed on when already active, the tap would take Spotify's stack to its root.
     BOOL leading = self.stockBar && objc_getAssociatedObject(self.stockBar, &kBarKey) == self;
-    if (sg_minimized && (again || leading)) {
+    UIView *lit = SGRNavbarLitTab();
+    BOOL active = (lit && source == lit) || (!lit && isActive(source));
+    if (sg_minimized && (again || leading || active)) {
         SGRSetTabBarMinimized(NO, YES);
         return;
     }
     // One of Spotify's own takes the light back from a tab of the mod's own.
-    UIView *source = self.sources[index];
     if (![NSStringFromClass(source.class) isEqualToString:@"SGRTabItemView"]) SGRNavbarForgetTab();
     // Home tapped while on Home pops Spotify's stack, which would take Mod Settings straight off it.
     if (!self.holding) forwardTap(source);
     self.partner.selectedItem = nil;
     self.partner.shown = nil;
+    if (sg_minimized && !self.holding) SGRSetTabBarMinimized(NO, YES);
     // Spotify repaints its labels a moment later; a tap it did not take snaps the selection back.
     UIView *stockBar = self.stockBar;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

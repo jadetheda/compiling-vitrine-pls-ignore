@@ -2058,9 +2058,32 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         if (!trail.holdsCreate) [trail setCreateOpen:NO];
         trail.accessibilityLabel = trailSource ? labelIn(trailSource).text : nil;
         if (!trail.onTap) {
+            __weak SGRLegacyCircle *weakTrail = trail;
             trail.onTap = ^{
                 UIView *stock = weakStock;
                 SGRLegacyTabBar *legacy = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
+                SGRLegacyCircle *circle = weakTrail;
+                if (sg_minimized && legacy && !circle.holdsCreate) {
+                    NSUInteger apartIndex = (legacy.folded && legacy.apartItem) ? [legacy.items indexOfObject:legacy.apartItem] : NSNotFound;
+                    UIView *apartSource = legacy.folded
+                        ? (apartIndex < legacy.sources.count ? legacy.sources[apartIndex] : nil)
+                        : legacy.apartSource;
+                    UIView *lit = SGRNavbarLitTab();
+                    BOOL alreadyActive = legacy.folded
+                        ? (legacy.apartItem && legacy.selectedItem == legacy.apartItem)
+                        : legacy.apartSelected;
+                    if (!alreadyActive && apartSource) {
+                        alreadyActive = (lit && apartSource == lit) || (!lit && isActive(apartSource));
+                    }
+                    if (alreadyActive) {
+                        SGRSetTabBarMinimized(NO, YES);
+                        return;
+                    }
+                    if (legacy.folded) tapItem(stock, legacy.apartItem);
+                    else [legacy tapApart];
+                    SGRSetTabBarMinimized(NO, YES);
+                    return;
+                }
                 // Folded, the tab is one of the capsule's: tapped as the capsule's own would be.
                 if (legacy.folded) tapItem(stock, legacy.apartItem);
                 else [legacy tapApart];
