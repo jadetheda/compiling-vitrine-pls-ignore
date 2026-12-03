@@ -766,8 +766,9 @@ static UIImageView *makeSkipArrow(void) {
     id player = SGPlayer();
     if ([player respondsToSelector:@selector(skipToNextTrackWithOptions:)]) {
         [(id<SPTPlayer>)player skipToNextTrackWithOptions:nil];
-    } else if ([player respondsToSelector:@selector(skipToNextTrack)]) {
-        [(id<SPTPlayer>)player skipToNextTrack];
+    } else {
+        SEL legacySkip = NSSelectorFromString(@"skipToNextTrack");
+        if ([player respondsToSelector:legacySkip]) ((void (*)(id, SEL))objc_msgSend)(player, legacySkip);
     }
 }
 

@@ -17,6 +17,7 @@
 #import "Shared/Player/PlayerEvents.h"
 #import "Redesigned/Album/Album.h"
 #import <CoreText/CoreText.h>
+#import <objc/message.h>
 
 @interface SPTPlayerTrack (SGRQueueConstruct)
 - (instancetype)initWithURI:(NSURL *)uri albumURI:(NSURL *)album artistURI:(NSURL *)artist andUID:(NSString *)uid;
@@ -5989,8 +5990,9 @@ static UIColor *SGRQueueClearCoralColor(void) {
 static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     if ([player respondsToSelector:@selector(skipToNextTrackWithOptions:)]) {
         [player skipToNextTrackWithOptions:nil];
-    } else if ([player respondsToSelector:@selector(skipToNextTrack)]) {
-        [player skipToNextTrack];
+    } else {
+        SEL legacySkip = NSSelectorFromString(@"skipToNextTrack");
+        if ([player respondsToSelector:legacySkip]) ((void (*)(id, SEL))objc_msgSend)(player, legacySkip);
     }
 }
 

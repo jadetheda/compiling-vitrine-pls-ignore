@@ -371,6 +371,19 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
         (void)on;
         SGRPlayerRefreshConnect();
     };
+    SGModRow *historyModeRow = SGChoiceRow(@"Top section", @"Choose what appears above Now Playing",
+                                           SGRKeyQueueHistoryMode, @[@"History", @"Previous in context"], SGRQueueHistoryModeListeningHistory);
+    historyModeRow.choiceNotes = @[@"Songs played during this listening session",
+                                   @"Earlier songs from the current album or playlist that play when pressing Previous"];
+    NSMutableArray<SGModRow *> *queueRows = [NSMutableArray arrayWithObjects:
+        SGSwitchRow(@"Inline queue", @"Show the queue inside Now Playing instead of Spotify's native sheet", SGRKeyQueueInline),
+        SGSwitchRow(@"Separate Continue Playing", @"Divide into user queue and Continue Playing", SGRKeyQueueSeparateSections),
+        historyModeRow,
+        SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape),
+        queuePillRow(@"Button 1", 0),
+        queuePillRow(@"Button 2", 1),
+        queuePillRow(@"Button 3", 2),
+        queuePillRow(@"Button 4", 3), nil];
     NSMutableArray<SGModSection *> *sections = [NSMutableArray arrayWithObjects:
         SGSection(nil, @[sources, lowData]),
         SGNotedSection(nil, fluid, @"Brightness above 100% can make white text harder to read. A paused song holds the "
@@ -384,21 +397,6 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                        @"Follow the cover paints the like, shuffle, repeat, device and queue buttons, and the mini player's device and like, in the color of the song playing. "
                        @"Color the device button lights it in the accent instead of keeping it with the rest of the row, as Spotify does. "
                        @"Spotify's icons keeps Spotify's own glyphs in the row under the controls instead of the Music app's."),
-        SGModRow *historyModeRow = SGChoiceRow(@"Top section", @"Choose what appears above Now Playing",
-                                              SGRKeyQueueHistoryMode, @[@"History", @"Previous in context"], SGRQueueHistoryModeListeningHistory);
-        historyModeRow.choiceNotes = @[@"Songs played during this listening session",
-                                       @"Earlier songs from the current album or playlist that play when pressing Previous"];
-
-        NSMutableArray<SGModRow *> *queueRows = [NSMutableArray arrayWithObjects:
-            SGSwitchRow(@"Inline queue", @"Show the queue inside Now Playing instead of Spotify's native sheet", SGRKeyQueueInline),
-            SGSwitchRow(@"Separate Continue Playing", @"Divide into user queue and Continue Playing", SGRKeyQueueSeparateSections),
-            historyModeRow,
-            SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape),
-            queuePillRow(@"Button 1", 0),
-            queuePillRow(@"Button 2", 1),
-            queuePillRow(@"Button 3", 2),
-            queuePillRow(@"Button 4", 3), nil];
-
         SGNotedSection(@"Queue", queueRows,
                        @"Inline queue presents the Apple Music style queue right inside Now Playing. Top section chooses between session listening history and earlier tracks in the current album or playlist. Separate Continue Playing divides the queue into user-added and auto-continued tracks. Choose what each button at the top does, or press and hold any pill in the queue to configure it."),
         SGNotedSection(@"Mini player", SGRNowPlayingBarRows(),

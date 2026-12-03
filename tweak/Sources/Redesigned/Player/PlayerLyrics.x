@@ -688,12 +688,30 @@ static CGFloat roomForTitle(UIView *info, UIView *title, CGFloat shift) {
     return info && title ? trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift) : CGFLOAT_MAX;
 }
 
+static void prepareTitleHeader(UIView *element, CGFloat shift) {
+    if (!element) return;
+    [UIView performWithoutAnimation:^{
+        SGRLyricsTitleView *header = titleViewIn(element);
+        header.alpha = 0;
+        header.hidden = NO;
+        CGFloat room = roomForTitle(sg_info.viewIfLoaded, element, shift);
+        CGRect frame = CGRectMake(0, 0, MIN(element.bounds.size.width, MAX(0, room)), element.bounds.size.height);
+        if (!CGRectEqualToRect(header.frame, frame)) header.frame = frame;
+        [header syncWithTrack:SGPlayerState().track info:sg_info.viewIfLoaded];
+        [header layoutIfNeeded];
+    }];
+}
+
 // The unit's row lays its arranged views out after the unit's own pass, so the transforms go on after it.
 static void placeTitleRow(SGRLyricsLayout l) {
     UIView *info = sg_info.viewIfLoaded;
     if (!info) return;
     if (!sg_moving) {
-        info.alpha = (sg_inlineMode == SGRPlayerInlineModeQueue) ? 0.0 : 1.0;
+        if (sg_inlineMode == SGRPlayerInlineModeQueue) {
+            info.alpha = 0.0;
+        } else if (sg_inlineMode != SGRPlayerInlineModeLyrics || !sg_alone || keepsTitle()) {
+            info.alpha = 1.0;
+        }
     }
     [SGRowIn(info) layoutIfNeeded];
     CGFloat lift = isStageOpen() ? l.lift : 0, shift = isStageOpen() ? l.shift : 0;
@@ -1249,7 +1267,11 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             [sg_rest invalidate];
             sg_rest = nil;
         } else {
-            SGRPlayerCoverList().alpha = 0.0;
+            UIView *coverList = SGRPlayerCoverList();
+            if (coverList) {
+                sg_coverList = coverList;
+                coverList.alpha = 0.0;
+            }
             SGRPlayerSetCoverHidden(NO);
             SGRQueueView *q = overlay.existingQueue;
             if (q) [q setTransitionArtworkHidden:YES];
@@ -1258,18 +1280,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.lyrics.hidden = NO;
             overlay.lyrics.frame = overlay.stage.bounds;
             setHeaderShownForQueue(YES, NO);
-            if (sg_titleElement) {
-                [UIView performWithoutAnimation:^{
-                    SGRLyricsTitleView *header = titleViewIn(sg_titleElement);
-                    header.alpha = 0.0;
-                    header.hidden = NO;
-                    CGFloat room = roomForTitle(sg_info.viewIfLoaded, sg_titleElement, newL.shift);
-                    CGRect frame = CGRectMake(0, 0, MIN(sg_titleElement.bounds.size.width, MAX(0, room)), sg_titleElement.bounds.size.height);
-                    if (!CGRectEqualToRect(header.frame, frame)) header.frame = frame;
-                    [header syncWithTrack:SGPlayerState().track info:sg_info.viewIfLoaded];
-                    [header layoutIfNeeded];
-                }];
-            }
+            prepareTitleHeader(sg_titleElement, newL.shift);
             void (^swap)(void) = ^{
                 SGRPlayerQueueChanged();
                 overlay.stage.alpha = 1.0;
@@ -1522,18 +1533,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             };
         }
         // Prepare the compact title view at its target width before the transition so it crossfades smoothly.
-        if (sg_titleElement) {
-            [UIView performWithoutAnimation:^{
-                SGRLyricsTitleView *header = titleViewIn(sg_titleElement);
-                header.alpha = 0;
-                header.hidden = NO;
-                CGFloat room = roomForTitle(sg_info.viewIfLoaded, sg_titleElement, l.shift);
-                CGRect frame = CGRectMake(0, 0, MIN(sg_titleElement.bounds.size.width, MAX(0, room)), sg_titleElement.bounds.size.height);
-                if (!CGRectEqualToRect(header.frame, frame)) header.frame = frame;
-                [header syncWithTrack:SGPlayerState().track info:sg_info.viewIfLoaded];
-                [header layoutIfNeeded];
-            }];
-        }
+        prepareTitleHeader(sg_titleElement, l.shift);
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -1719,10 +1719,8 @@ static void replace(void) {
     place(overlay, host, l);
     overlay.thumb.transform = thumbTransform(l);
     overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, YES, sg_inlineMode);
-    if (!overlay.cover.image) {
-        UIImage *picture = liveCoverImageIn(host);
-        if (picture) overlay.cover.image = picture;
-    }
+    UIImage *picture = liveCoverImageIn(host);
+    if (picture && overlay.cover.image != picture) overlay.cover.image = picture;
     if (sg_inlineMode == SGRPlayerInlineModeLyrics) {
         overlay.stage.hidden = NO;
         overlay.stage.alpha = 1.0;
@@ -1742,8 +1740,10 @@ static void replace(void) {
             overlay.existingQueue.hidden = YES;
             overlay.existingQueue.alpha = 0.0;
         }
-        setHeaderShownForQueue(YES, NO);
-        if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+        if (!sg_alone || keepsTitle()) {
+            setHeaderShownForQueue(YES, NO);
+            if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+        }
     } else if (sg_inlineMode == SGRPlayerInlineModeQueue) {
         SGRPlayerSetCoverHidden(YES);
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0;
