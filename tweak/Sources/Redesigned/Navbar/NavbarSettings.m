@@ -3,6 +3,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Navbar.h"
 #import "TabBarGeometry.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Redesigned/Kit/SGRTokens.h"
@@ -153,8 +154,8 @@ typedef NS_ENUM(NSInteger, SGRSplitSection) {
     _intro = SGNote(SGRLegacyTabBarOn()
                     ? @"The tab here sits apart from the others at the right end of the bar, the way the Music "
                        "app sets Search apart. Only one can: adding another replaces it. It is not on the bar's own list."
-                    : @"Tabs here sit apart from the others at the right end of the bar, the way the Music "
-                       "app sets Search apart. They are not on the bar's own list.");
+                    : @"Tabs here sit apart from the others at the right end of the bar, as on iPadOS. "
+                       "On iPhone, leaving tabs together in the main list gives Apple Music's unified floating bar.");
     self.tableView.tableHeaderView = _intro;
     [self load];
 }
@@ -356,6 +357,7 @@ static UITabBar *previewBar(void) {
     bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     bar.userInteractionEnabled = NO;
     bar.tintColor = SGRAccent();
+    bar.itemPositioning = UITabBarItemPositioningFill;
     if (SGRLegacyTabBarOn()) {
         UITabBarAppearance *clear = [UITabBarAppearance new];
         [clear configureWithTransparentBackground];
@@ -649,6 +651,7 @@ static const CGFloat kPictureHeight = 76;
 typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGRNavbarSectionSwitch,
     SGRNavbarSectionLabels,
+    SGRNavbarSectionCompact,
     SGRNavbarSectionTabs,
     SGRNavbarSectionLinks,   // Add a tab, Use Spotify's tabs
     SGRNavbarSectionSplit,
@@ -772,6 +775,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    if (section == SGRNavbarSectionCompact) return 2;
     if (section == SGRNavbarSectionTabs) return (NSInteger)_entries.count;
     // Tabs in the accent, under the switch, for the capsule bar below iOS 26 only: iOS 26's bar is the system's.
     if (section == SGRNavbarSectionSwitch) return SGRLegacyTabBarOn() ? 2 : 1;
@@ -779,12 +783,15 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 }
 
 - (NSString *)headerFor:(NSInteger)section {
+    if (section == SGRNavbarSectionCompact) return @"Minimize";
     return section == SGRNavbarSectionTabs ? @"Tabs" : nil;
 }
 
 - (NSString *)footerFor:(NSInteger)section {
     if (section == SGRNavbarSectionSwitch && !SGEnabled(SGRKeyNavbar))
         return @"Off, the bar shows Spotify's own tabs in Spotify's order. Your list is kept for when it is on again.";
+    if (section == SGRNavbarSectionCompact)
+        return @"Sizes the minimized tab bar to Apple Music's 48 pt Liquid Glass circles and optionally sets Search apart on the right to sandwich the mini player. Pair with Minimize on scroll and Compact mini player in Mod Settings > Player.";
     if (section == SGRNavbarSectionTabs)
         return @"Drag a tab to move it. Tap one you added to rename it or change its icon, or one of Spotify's to hide it.";
     return nil;
@@ -872,6 +879,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     if (path.section == SGRNavbarSectionLabels) return [self labelsCell:table];
     if (path.section == SGRNavbarSectionTabs) return [self tabCell:table at:path];
     UITableViewCell *cell = SGDequeueCell(table, @"navbar");
+    cell.accessibilityTraits = UIAccessibilityTraitNone;
     switch (path.section) {
         case SGRNavbarSectionSwitch: {
             if (path.row == 1) {
@@ -888,6 +896,22 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
             toggle.onTintColor = SGGreen();
             toggle.on = SGEnabled(SGRKeyNavbar);
             [toggle addTarget:self action:@selector(customToggled:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            break;
+        }
+        case SGRNavbarSectionCompact: {
+            BOOL isCompactRow = path.row == 0;
+            NSString *title = isCompactRow ? @"Compact tab bar" : @"Split Search when minimized";
+            NSString *subtitle = isCompactRow
+                ? @"48 pt circles and scaled glyphs when minimized"
+                : @"Set Search apart on the right to sandwich the mini player";
+            SGFillCell(cell, title, subtitle, nil, nil);
+            UISwitch *toggle = [UISwitch new];
+            toggle.onTintColor = SGGreen();
+            toggle.on = SGHidden(isCompactRow ? SGRKeyNavbarCompact : SGRKeyNavbarAutoSplit);
+            toggle.accessibilityLabel = title;
+            toggle.accessibilityHint = subtitle;
+            [toggle addTarget:self action:(isCompactRow ? @selector(compactToggled:) : @selector(autoSplitToggled:)) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = toggle;
             break;
         }
@@ -1010,7 +1034,22 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGSetEnabled(SGRKeyNavbarHideLabels, !card.names);
     [[UISelectionFeedbackGenerator new] selectionChanged];
     SGRRefreshTabBar();
-    [self showChoices];
+    SGRAnimate(SGRMotionBar, ^{
+        [self showChoices];
+        [_preview layoutIfNeeded];
+    }, nil);
+}
+
+- (void)compactToggled:(UISwitch *)toggle {
+    SGSetEnabled(SGRKeyNavbarCompact, toggle.on);
+    SGRRefreshTabBar();
+    SGRNowPlayingBarFollowTabBar();
+}
+
+- (void)autoSplitToggled:(UISwitch *)toggle {
+    SGSetEnabled(SGRKeyNavbarAutoSplit, toggle.on);
+    SGRRefreshTabBar();
+    SGRNowPlayingBarFollowTabBar();
 }
 
 - (void)accentToggled:(UISwitch *)toggle {
@@ -1021,7 +1060,10 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 - (void)customToggled:(UISwitch *)toggle {
     SGSetEnabled(SGRKeyNavbar, toggle.on);
     SGRRefreshTabBar();
-    [self showChoices];
+    SGRAnimate(SGRMotionBar, ^{
+        [self showChoices];
+        [_preview layoutIfNeeded];
+    }, nil);
     // After the glass switch's drop has settled (SGModPage.m): the reload puts a new switch in its place.
     NSTimeInterval wait = SGUseLegacyGlass() ? 0.95 : 0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

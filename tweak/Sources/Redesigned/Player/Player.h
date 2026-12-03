@@ -85,6 +85,13 @@ BOOL SGRPlayerLyricsAvailable(void);
 BOOL SGRPlayerLyricsNone(void);
 // Whether the player is showing them.
 BOOL SGRPlayerLyricsOpen(void);
+// The thumbnail on screen while the lyrics are open, in `host`'s coordinates; CGRectNull when lyrics are closed
+// or the thumbnail has not laid out.
+CGRect SGRPlayerLyricsThumbFrameIn(UIView *host);
+// Hides the lyrics thumbnail (or shows it again) while PlayerMorph.x flies a stand-in cover in its place.
+void SGRPlayerSetLyricsThumbHidden(BOOL hidden);
+// YES when the lyrics thumbnail is visible (open and not faded out while controls auto-hide).
+BOOL SGRPlayerLyricsThumbShown(void);
 // Hides a control that does not fit or while the lines are alone; records it in sg_faded when it fits.
 BOOL SGRPlayerLyricsFadeView(UIView *view, BOOL fits);
 // Shows them, or puts the cover back; does nothing when there are none to show.
