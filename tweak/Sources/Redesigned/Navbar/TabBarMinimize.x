@@ -3,15 +3,14 @@
 // unless SGRKeyNavbarExpandOnScrollUp is on). After the bar changes some
 // other way (a tap on its circle, a tab, the player), only a new touch minimizes it again: the fling still
 // running would otherwise undo the tap at once; another tab (TabBar.x);
-// and the full screen player opening or closing, which takes Spotify's pictures of the bars to move with it
-// and would have moved the card from the tab bar's row back up to its place above the bar.
+// and presenting or dismissing the full screen player, which preserves the minimized
+// sandwiched bar state matching Apple Music until the underlying page is scrolled.
 //
 // Only a page's own scroll views count: those inside Spotify's tab bar container. The player and the now
 // playing bar are outside it, and a shelf scrolling sideways has nothing to scroll down.
 #import "Core/SGCore.h"
 #import "Navbar.h"
 #import "MinimizeStep.h"
-#import "Shared/Player/PlayerEvents.h"
 
 typedef BOOL (*SGRTabBoolBridgeIMP)(id, SEL);
 typedef void (*SGRTabSquishBridgeIMP)(id, SEL, CGFloat, BOOL);
@@ -159,16 +158,4 @@ static void releaseSquishIfIdle(UIScrollView *scrollView) {
     sg_containerClass = NSClassFromString(@"_TtC23NavigationUI_TabBarImpl19TabBarContainerImpl");
     if (!sg_containerClass) return;
     %init;
-    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification object:nil queue:nil
-                                                usingBlock:^(NSNotification *note) {
-        void (^reset)(void) = ^{
-            // The capsule bar (iOS < 26) stays as it is: Spotify's pictures of the bars are of the minimized row, and
-            // growing the real bar back under them drew a full bar beneath the circles (two bars in the swipe that
-            // opens the player from the minimized bar).
-            if (SGRLegacyTabBarOn()) return;
-            SGRSetTabBarMinimized(NO, NO);
-        };
-        if (NSThread.isMainThread) reset();
-        else dispatch_async(dispatch_get_main_queue(), reset);
-    }];
 }
