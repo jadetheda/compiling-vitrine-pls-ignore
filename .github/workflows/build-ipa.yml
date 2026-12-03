@@ -9,51 +9,48 @@ on:
         type: string
       upload_method:
         description: "Where to put the result"
-        default: artifacts
+        default: both
         type: choice
         options: [artifacts, filebin, both]
+      runner:
+        description: "GitHub Actions runner image"
+        default: macos-15-intel
+        type: choice
+        options: [macos-15-intel, macos-latest, macos-15, macos-14, macos-13]
 
 env:
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v5
-
       - uses: levibostian/action-hide-sensitive-inputs@v1
-
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-
       - uses: actions/checkout@v5
         with:
           repository: theos/theos
           path: theos
           submodules: recursive
-
       - name: Install tools
         run: |
           brew install make dpkg ldid
           python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
-
       - name: Download IPA
         run: |
           mkdir -p ipa
           curl -fsSL "${{ inputs.ipa_url }}" -o ipa/spotify.ipa
           case "$(file --mime-type -b ipa/spotify.ipa)" in application/zip|application/x-ios-app) ;; *) echo "::error::Not an IPA"; exit 1 ;; esac
-
       - run: make release
-
       - uses: actions/upload-artifact@v5
         if: inputs.upload_method != 'filebin'
         with:
           name: vitrine.ipa
           path: out/*.ipa
           if-no-files-found: error
-
       - name: Upload to filebin.net
         if: inputs.upload_method != 'artifacts'
         run: |
