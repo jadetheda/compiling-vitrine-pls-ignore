@@ -70,3 +70,6 @@ CGFloat SGRNowPlayingStripHeight(void);
 // The Jam strip in `host`'s coordinates, through any transform between them (the minimized tab bar's row moves the
 // bar by one); CGRectNull outside a Jam or when the strip is not inside `host`.
 CGRect SGRNowPlayingStripFrameIn(UIView *host);
+
+// Opens the fullscreen Now Playing player from the mini bar (or spotify:now-playing if hidden).
+BOOL SGRNowPlayingBarOpenPlayer(void);
