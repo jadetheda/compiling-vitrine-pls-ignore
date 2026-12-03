@@ -55,7 +55,7 @@ static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4;
 
-static char kOverlayKey, kPlateKey, kTitleKey, kStackKey;
+static char kOverlayKey, kPlateKey, kTitleKey, kSubtitleKey, kTitleViewKey, kBadgeKey, kStackKey;
 static BOOL sg_open;
 static BOOL sg_moving;                      // the transition is in flight, so no layout pass may re-place it
 static __weak UIView *sg_host;              // SPTNowPlayingView
@@ -213,6 +213,187 @@ static SGRLyricsLayout layoutIn(UIView *host) {
 
 #pragma mark - the title row
 
+static const CGFloat kBadgeSide = 14;
+static const CGFloat kBadgeGap = 5;
+
+static NSString *labelTextIn(UIView *view) {
+    if (!view || view.hidden) return nil;
+    if ([view isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)view;
+        NSString *raw = label.text.length ? label.text : label.attributedText.string;
+        return raw.length ? raw : nil;
+    }
+    for (UIView *sub in view.subviews) {
+        NSString *found = labelTextIn(sub);
+        if (found.length) return found;
+    }
+    return nil;
+}
+
+static NSString *subtitleText(UIView *info) {
+    UIView *subtitle = info ? SGRFindByIdentifier(info, @"now-playing-subtitle-label", &kSubtitleKey) : nil;
+    NSString *text = labelTextIn(subtitle);
+    if (text.length && [text containsString:@"\uFFFC"]) {
+        text = [[text stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""]
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    }
+    return text.length ? text : nil;
+}
+
+static BOOL isExplicitTrack(SPTPlayerTrack *track, UIView *info) {
+    if (!track) return NO;
+    NSDictionary *meta = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
+    if ([meta isKindOfClass:NSDictionary.class]) {
+        id exp = meta[@"is_explicit"] ?: meta[@"explicit"];
+        if ([exp respondsToSelector:@selector(boolValue)] && [exp boolValue]) return YES;
+    }
+    if (info) {
+        UIView *badge = SGRFindByIdentifier(info, @"Components.UI.ExplicitIcon", &kBadgeKey);
+        if (badge && !badge.hidden && badge.bounds.size.width > 0) return YES;
+        NSString *rawSub = labelTextIn(SGRFindByIdentifier(info, @"now-playing-subtitle-label", &kSubtitleKey));
+        if (rawSub && [rawSub containsString:@"\uFFFC"]) return YES;
+    }
+    return NO;
+}
+
+// Compact title and artist matching the queue header's Apple Music text sizes (17pt Semibold / 15pt Regular),
+// drawn over Spotify's labels while lyrics are up so Spotify's hit targets stay intact underneath.
+@interface SGRLyricsTitleView : UIView
+@property (nonatomic, readonly) SGMarqueeLabel *title, *artist;
+@property (nonatomic, readonly) UIImageView *explicitBadge;
+- (void)syncWithTrack:(SPTPlayerTrack *)track info:(UIView *)info;
+@end
+
+@implementation SGRLyricsTitleView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.userInteractionEnabled = NO;
+    self.accessibilityElementsHidden = YES;
+
+    _title = [SGMarqueeLabel new];
+    _title.textColor = SGRPrimary();
+    [self addSubview:_title];
+
+    _explicitBadge = [UIImageView new];
+    _explicitBadge.contentMode = UIViewContentModeScaleAspectFit;
+    _explicitBadge.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
+    _explicitBadge.image = [UIImage systemImageNamed:@"e.square.fill"] ?: [UIImage systemImageNamed:@"e.square"];
+    _explicitBadge.hidden = YES;
+    [self addSubview:_explicitBadge];
+
+    _artist = [SGMarqueeLabel new];
+    [self addSubview:_artist];
+
+    [self applyStyle];
+    return self;
+}
+
+- (void)applyStyle {
+    _title.font = SGRFont(UIFontTextStyleHeadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
+    _artist.font = SGRFont(UIFontTextStyleSubheadline, UIFontWeightRegular, UIContentSizeCategoryLarge);
+    UIColor *secondary = SGRSecondary();
+    _artist.textColor = secondary;
+    _explicitBadge.tintColor = secondary;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    [self applyStyle];
+    [self setNeedsLayout];
+}
+
+- (void)syncWithTrack:(SPTPlayerTrack *)track info:(UIView *)info {
+    NSString *titleText = track.trackTitle ?: track.metadata[@"title"]
+        ?: labelTextIn(info ? SGRFindByIdentifier(info, @"now-playing-title-label", &kTitleKey) : nil) ?: @"";
+    NSString *artistText = subtitleText(info) ?: track.artistName ?: track.metadata[@"artist_name"] ?: @"";
+    BOOL isExplicit = isExplicitTrack(track, info);
+    BOOL changed = NO;
+    if (![_title.text isEqualToString:titleText]) {
+        _title.text = titleText;
+        changed = YES;
+    }
+    if (![_artist.text isEqualToString:artistText]) {
+        _artist.text = artistText;
+        changed = YES;
+    }
+    if (_explicitBadge.hidden == isExplicit) {
+        _explicitBadge.hidden = !isExplicit;
+        changed = YES;
+    }
+    if (changed) [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGSize size = self.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    CGFloat titleHeight = ceil(_title.font.lineHeight);
+    CGFloat artistHeight = ceil(_artist.font.lineHeight);
+    BOOL two = _artist.text.length > 0;
+    CGFloat block = titleHeight + (two ? artistHeight : 0);
+    CGFloat top = round((size.height - block) / 2);
+    _title.frame = CGRectMake(0, top, size.width, titleHeight);
+
+    BOOL hasBadge = !_explicitBadge.hidden;
+    CGFloat artistX = hasBadge ? (kBadgeSide + kBadgeGap) : 0;
+    CGFloat artistWidth = MAX(0, size.width - artistX);
+    CGFloat artistY = top + titleHeight;
+
+    if (hasBadge) {
+        CGFloat badgeY = round(artistY + (artistHeight - kBadgeSide) / 2);
+        _explicitBadge.frame = CGRectMake(0, badgeY, kBadgeSide, kBadgeSide);
+        _explicitBadge.alpha = two ? 1 : 0;
+    }
+    _artist.frame = CGRectMake(artistX, artistY, artistWidth, artistHeight);
+    _artist.alpha = two ? 1 : 0;
+}
+
+@end
+
+static SGRLyricsTitleView *titleViewIn(UIView *element) {
+    if (!element) return nil;
+    SGRLyricsTitleView *header = objc_getAssociatedObject(element, &kTitleViewKey);
+    if (!header) {
+        header = [[SGRLyricsTitleView alloc] initWithFrame:element.bounds];
+        header.alpha = 0;
+        header.hidden = YES;
+        objc_setAssociatedObject(element, &kTitleViewKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (header.superview != element) [element addSubview:header];
+    else if (element.subviews.lastObject != header) [element bringSubviewToFront:header];
+    return header;
+}
+
+static BOOL isBadgeView(UIView *view) {
+    NSString *identifier = view.accessibilityIdentifier;
+    if (identifier.length && [identifier localizedCaseInsensitiveContainsString:@"explicit"]) return YES;
+    return SGClassNamed(view.class, @"Explicit") || SGClassNamed(view.class, @"Badge") || SGClassNamed(view.class, @"Icon");
+}
+
+// Hides only the drawn leaf views and explicit badges inside Spotify's title element
+// so the container views keep alpha 1 and still accept taps while lyrics are up.
+static void setLeavesHidden(UIView *view, UIView *except, BOOL hidden) {
+    if (!view || view == except) return;
+    if ((view != sg_titleElement && isBadgeView(view)) || view.subviews.count == 0) {
+        if (!view.hidden) view.alpha = hidden ? 0.0 : 1.0;
+        return;
+    }
+    for (UIView *sub in view.subviews) {
+        setLeavesHidden(sub, except, hidden);
+    }
+}
+
+static void hideHeaderIn(UIView *element) {
+    if (!element) return;
+    SGRLyricsTitleView *header = objc_getAssociatedObject(element, &kTitleViewKey);
+    if (header) {
+        header.alpha = 0;
+        header.hidden = YES;
+    }
+    setLeavesHidden(element, header, NO);
+}
+
 // Where the row's trailing controls start, in the unit's coordinates: the nearest arranged view on the
 // trailing side of the title that is still there to be seen. The title may not reach it.
 static CGFloat trailingEdgeIn(UIView *info) {
@@ -257,6 +438,10 @@ static void clipTitle(UIView *element, CGFloat width) {
     [CATransaction commit];
 }
 
+static CGFloat roomForTitle(UIView *info, UIView *title, CGFloat shift) {
+    return info && title ? trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift) : CGFLOAT_MAX;
+}
+
 // The unit's row lays its arranged views out after the unit's own pass, so the transforms go on after it.
 static void placeTitleRow(SGRLyricsLayout l) {
     UIView *info = sg_info.viewIfLoaded;
@@ -270,9 +455,22 @@ static void placeTitleRow(SGRLyricsLayout l) {
     CGAffineTransform slide = CGAffineTransformMakeTranslation(round(shift), 0);
     if (!CGAffineTransformEqualToTransform(title.transform, slide)) title.transform = slide;
     // Closed it reaches as far as Spotify meant it to; moved, only as far as the controls it moved toward.
-    CGFloat room = CGFLOAT_MAX;
-    if (sg_open) room = trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift);
-    clipTitle(title, room);
+    CGFloat room = sg_open ? roomForTitle(info, title, shift) : CGFLOAT_MAX;
+    if (sg_open) {
+        SGRLyricsTitleView *header = titleViewIn(title);
+        CGRect frame = CGRectMake(0, 0, MIN(title.bounds.size.width, MAX(0, room)), title.bounds.size.height);
+        if (!CGRectEqualToRect(header.frame, frame)) header.frame = frame;
+        header.hidden = NO;
+        [header syncWithTrack:SGPlayerState().track info:info];
+        if (!sg_moving) {
+            header.alpha = 1;
+            setLeavesHidden(title, header, YES);
+        }
+        clipTitle(title, sg_moving ? room : CGFLOAT_MAX);
+    } else {
+        if (!sg_moving) hideHeaderIn(title);
+        clipTitle(title, CGFLOAT_MAX);
+    }
 }
 
 #pragma mark - opening and closing
@@ -642,6 +840,19 @@ static void setOpen(BOOL open, BOOL animated) {
             if (!onward) setAlone(NO, YES);
             else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
         };
+        // Prepare the compact title view at its target width before the transition so it crossfades smoothly.
+        if (sg_titleElement) {
+            [UIView performWithoutAnimation:^{
+                SGRLyricsTitleView *header = titleViewIn(sg_titleElement);
+                header.alpha = 0;
+                header.hidden = NO;
+                CGFloat room = roomForTitle(sg_info.viewIfLoaded, sg_titleElement, l.shift);
+                CGRect frame = CGRectMake(0, 0, MIN(sg_titleElement.bounds.size.width, MAX(0, room)), sg_titleElement.bounds.size.height);
+                if (!CGRectEqualToRect(header.frame, frame)) header.frame = frame;
+                [header syncWithTrack:SGPlayerState().track info:sg_info.viewIfLoaded];
+                [header layoutIfNeeded];
+            }];
+        }
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -658,6 +869,12 @@ static void setOpen(BOOL open, BOOL animated) {
     void (^fade)(void) = ^{
         overlay.thumb.alpha = !open && fades ? 0 : 1;
         sg_floating.viewIfLoaded.alpha = open ? 0 : 1;
+        if (sg_titleElement) {
+            SGRLyricsTitleView *header = open ? titleViewIn(sg_titleElement) : objc_getAssociatedObject(sg_titleElement, &kTitleViewKey);
+            if (open) header.hidden = NO;
+            header.alpha = open ? 1 : 0;
+            setLeavesHidden(sg_titleElement, header, open);
+        }
     };
     void (^show)(void) = ^{
         overlay.stage.alpha = open ? 1 : 0;
@@ -665,7 +882,11 @@ static void setOpen(BOOL open, BOOL animated) {
     };
     void (^settled)(BOOL) = ^(BOOL finished) {
         sg_moving = NO;
-        if (sg_open) return;   // opened again while it was going away
+        if (sg_open) {
+            if (sg_titleElement) clipTitle(sg_titleElement, CGFLOAT_MAX);
+            return;   // opened again while it was going away
+        }
+        hideHeaderIn(sg_titleElement);
         SGRPlayerCoverList().alpha = 1;
         [overlay removeFromSuperview];
     };
@@ -772,7 +993,17 @@ static void informationUnitLaidOut(UIViewController *unit) {
         if ([v.superview isKindOfClass:UIStackView.class]) { element = v; break; }
     }
     if (element && sg_titleElement != element) {
+        if (sg_titleElement) {
+            hideHeaderIn(sg_titleElement);
+            clipTitle(sg_titleElement, CGFLOAT_MAX);
+        }
         sg_titleElement = element;
+        SGRWatchLayout(element, ^(UIView *el) {
+            if (!sg_open || sg_moving || el != sg_titleElement) return;
+            SGRLyricsTitleView *header = titleViewIn(el);
+            [header syncWithTrack:SGPlayerState().track info:sg_info.viewIfLoaded];
+            setLeavesHidden(el, header, YES);
+        });
         static dispatch_once_t once;
         dispatch_once(&once, ^{ SGLog(@"redesign player: the title rides on %@ %@", NSStringFromClass(element.class), NSStringFromCGRect(element.frame)); });
     }
@@ -872,6 +1103,9 @@ static void durationUnitLaidOut(UIViewController *unit) {
 - (void)editsChanged:(NSNotification *)note {
     if (![note.object isKindOfClass:NSString.class] || ![note.object isEqualToString:_track]) return;
     SGRPlayerLyricsChanged();
+    if (sg_open && sg_titleElement) {
+        [titleViewIn(sg_titleElement) syncWithTrack:SGPlayerState().track info:sg_info.viewIfLoaded];
+    }
 }
 
 // Lines kept for the track playing, or the look for them over with none. The glyph is told only when they
@@ -908,6 +1142,11 @@ static void durationUnitLaidOut(UIViewController *unit) {
     _track = track;
     _graceOver = NO;
     SGRPlayerLyricsChanged();
+    if (sg_open && sg_titleElement) {
+        SGRLyricsTitleView *header = titleViewIn(sg_titleElement);
+        [header syncWithTrack:state.track info:sg_info.viewIfLoaded];
+        if (!sg_moving) setLeavesHidden(sg_titleElement, header, YES);
+    }
     // The lines already up wait out a grace for the new track's before they go, a track after it its own.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLyricsGrace * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (![self->_track isEqualToString:track]) return;
