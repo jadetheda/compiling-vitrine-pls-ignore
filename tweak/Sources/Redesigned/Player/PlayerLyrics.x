@@ -557,11 +557,10 @@ static CGAffineTransform thumbTransform(SGRLyricsLayout l) {
 
 // The corners as they will be drawn: a radius under a scale is drawn scaled, so the thumbnail asks for
 // the radius it wants divided by the shrink, and the two ends of the animation are 12pt and 8pt corners.
-static CGFloat thumbRadiusForMode(SGRLyricsLayout l, BOOL open, SGRPlayerInlineMode mode) {
+static CGFloat thumbRadius(SGRLyricsLayout l, BOOL open) {
     if (!open) return SGRRadiusArtwork;
     CGFloat scale = l.cover.size.width > 0 ? l.thumb.size.width / l.cover.size.width : 1;
-    CGFloat targetRadius = SGRRadiusCover;
-    return scale > 0 ? targetRadius / scale : SGRRadiusArtwork;
+    return scale > 0 ? SGRRadiusCover / scale : SGRRadiusArtwork;
 }
 
 #pragma mark - the lines on their own
@@ -883,7 +882,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         overlay.thumb.alpha = 1.0;
         if (oldL.ok) {
             overlay.thumb.transform = thumbTransform(oldL);
-            overlay.cover.layer.cornerRadius = thumbRadiusForMode(oldL, YES, prevMode);
+            overlay.cover.layer.cornerRadius = thumbRadius(oldL, YES);
         }
 
         if (targetMode == SGRPlayerInlineModeQueue) {
@@ -906,7 +905,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 overlay.stage.alpha = 0.0;
                 if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
                 overlay.thumb.transform = thumbTransform(newL);
-                overlay.cover.layer.cornerRadius = thumbRadiusForMode(newL, YES, SGRPlayerInlineModeQueue);
+                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 placeTitleRow(newL);
             };
@@ -950,7 +949,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 overlay.lyrics.alpha = 1.0;
                 if (q) [q setContentSlideOffset:(SGRReduceMotion() ? 0.0 : 32.0) opacity:0.0];
                 overlay.thumb.transform = thumbTransform(newL);
-                overlay.cover.layer.cornerRadius = thumbRadiusForMode(newL, YES, SGRPlayerInlineModeLyrics);
+                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 placeTitleRow(newL);
             };
@@ -1019,34 +1018,32 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             q.alpha = 1.0;
             [q setTransitionArtworkHidden:NO];
             if (!wasMoving) {
-                [q setHeaderSlideOffset:0.0 listSlideOffset:listSlideDist];
-                [q setHeaderOpacity:1.0];
+                [q setListSlideOffset:listSlideDist];
                 [q setListOpacity:0.0];
                 overlay.thumb.hidden = NO;
                 overlay.thumb.alpha = fades ? 0.0 : 1.0;
                 overlay.thumb.transform = fades ? away : CGAffineTransformIdentity;
-                overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, fades, SGRPlayerInlineModeQueue);
+                overlay.cover.layer.cornerRadius = thumbRadius(l, fades);
             } else {
                 overlay.thumb.hidden = NO;
             }
         } else {
             if (!wasMoving) {
-                [q setHeaderSlideOffset:0.0 listSlideOffset:0.0];
-                [q setHeaderOpacity:1.0];
+                [q setListSlideOffset:0.0];
                 [q setListOpacity:1.0];
                 overlay.thumb.hidden = NO;
                 overlay.thumb.alpha = 1.0;
                 overlay.thumb.transform = away;
-                overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, YES, SGRPlayerInlineModeQueue);
+                overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
             }
         }
 
         void (^springStep)(void) = ^{
             SGRPlayerQueueChanged();
             overlay.thumb.transform = (open || fades) ? away : CGAffineTransformIdentity;
-            overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, open || fades, SGRPlayerInlineModeQueue);
+            overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
             overlay.thumb.alpha = (!open && fades) ? 0.0 : 1.0;
-            [q setHeaderSlideOffset:0.0 listSlideOffset:(open ? 0.0 : listSlideDist)];
+            [q setListSlideOffset:(open ? 0.0 : listSlideDist)];
             placeTitleRow(l);
         };
         void (^queueSettled)(BOOL) = ^(__unused BOOL finished) {
@@ -1129,7 +1126,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
     overlay.thumb.transform = open && !fades ? CGAffineTransformIdentity : away;
     overlay.thumb.alpha = open && fades ? 0 : 1;
-    overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, fades || !open, SGRPlayerInlineModeLyrics);
+    overlay.cover.layer.cornerRadius = thumbRadius(l, fades || !open);
 
     CGAffineTransform entering = SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kLyricsEnterScale, kLyricsEnterScale);
 
@@ -1153,7 +1150,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
     void (^move)(void) = ^{
         overlay.thumb.transform = open || fades ? away : CGAffineTransformIdentity;
-        overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, open || fades, SGRPlayerInlineModeLyrics);
+        overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
         placeTitleRow(l);
     };
     void (^fade)(void) = ^{
@@ -1299,7 +1296,7 @@ static void replace(void) {
     }
     place(overlay, host, l);
     overlay.thumb.transform = thumbTransform(l);
-    overlay.cover.layer.cornerRadius = thumbRadiusForMode(l, YES, sg_inlineMode);
+    overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
     if (!overlay.cover.image) {
         UIImage *picture = liveCoverImageIn(host);
         if (picture) overlay.cover.image = picture;

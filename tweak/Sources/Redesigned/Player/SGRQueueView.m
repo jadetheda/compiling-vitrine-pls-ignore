@@ -7,7 +7,6 @@
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
-#import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/SpeedPitch.h"
@@ -158,8 +157,6 @@ static id SGRShareItemForSpotifyURI(NSString *uri) {
 // Constants & Geometry (Measured 1:1 from Apple Music @ 390x844 pt)
 // ============================================================================
 
-static const CGFloat kGrabberWidth = 60.0;
-static const CGFloat kGrabberHeight = 4.0;
 static const CGFloat kSideMargin = 32.0;                    // Landscape right-column alignment across artwork, pills, headers & rows
 static const CGFloat kPortraitDefaultSideMargin = 24.0;     // Spotify portrait alignment (overridden via portraitSideMargin)
 static const CGFloat kNowPlayingDocY = 0.0;                 // Landscape Now Playing card origin
@@ -3018,7 +3015,6 @@ static inline BOOL SGRIsDJSession(void) {
 @end
 
 @implementation SGRQueueView {
-    UIView *_grabberPill;
     UIView *_viewportClipView;
     CAGradientLayer *_bottomFadeMask;
     UIScrollView *_scrollView;
@@ -3222,7 +3218,6 @@ static inline BOOL SGRIsDJSession(void) {
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    // Let touches in the top grabber band (y < kViewportTopOffset) pass through to Spotify's sheet dismiss pan.
     return (hit == self) ? nil : hit;
 }
 
@@ -3353,16 +3348,7 @@ static inline BOOL SGRIsDJSession(void) {
 }
 
 - (void)buildViewHierarchy {
-    // 1. Top Sheet Grabber Pill (36x5 pt at y=0 -> screenY=55..60 pt)
-    _grabberPill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kGrabberWidth, kGrabberHeight)];
-    _grabberPill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30];
-    _grabberPill.layer.cornerRadius = kGrabberHeight * 0.5;
-    _grabberPill.layer.compositingFilter = @"plusL";
-    _grabberPill.userInteractionEnabled = NO;
-    _grabberPill.accessibilityElementsHidden = YES;
-    [self addSubview:_grabberPill];
-
-    // 2. Scrollable Queue Viewport (starts at y=17 -> screenY=72..538 pt, height=466 pt)
+    // Scrollable Queue Viewport
     _viewportClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _viewportClipView.clipsToBounds = YES;
     _viewportClipView.backgroundColor = UIColor.clearColor;
@@ -4039,11 +4025,8 @@ static inline BOOL SGRIsDJSession(void) {
     }
 }
 
-- (void)setHeaderSlideOffset:(CGFloat)headerOffsetY listSlideOffset:(CGFloat)listOffsetY {
-    CGAffineTransform hdrSlide = (fabs(headerOffsetY) < 0.01) ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0.0, headerOffsetY);
+- (void)setListSlideOffset:(CGFloat)listOffsetY {
     CGAffineTransform listSlide = (fabs(listOffsetY) < 0.01) ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0.0, listOffsetY);
-    _grabberPill.transform = hdrSlide;
-    _npDetailsView.transform = hdrSlide;
     _pillsBarView.transform = listSlide;
     _userQueueHeaderView.transform = listSlide;
     _userQueueRowsClipView.transform = listSlide;
@@ -4052,11 +4035,6 @@ static inline BOOL SGRIsDJSession(void) {
     _emptyQueuePromptLabel.transform = listSlide;
     _historyHeaderView.transform = listSlide;
     _historyRowsClipView.transform = listSlide;
-}
-
-- (void)setHeaderOpacity:(CGFloat)headerOpacity {
-    _grabberPill.alpha = headerOpacity;
-    _npDetailsView.alpha = headerOpacity;
 }
 
 - (void)setListOpacity:(CGFloat)listOpacity {
@@ -4071,24 +4049,8 @@ static inline BOOL SGRIsDJSession(void) {
 }
 
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity {
-    [self setHeaderSlideOffset:offsetY listSlideOffset:offsetY];
-    [self setHeaderOpacity:opacity];
+    [self setListSlideOffset:offsetY];
     [self setListOpacity:opacity];
-}
-
-- (CGRect)nowPlayingArtworkFrameInView:(UIView *)targetView {
-    CGFloat margin = [self sideMargin];
-    CGFloat topY = _landscapeMode ? (52.0 + kNowPlayingDocY) : 0.0;
-    CGRect localArt = CGRectMake(margin, topY, 72.0, 72.0);
-    return targetView ? [self convertRect:localArt toView:targetView] : localArt;
-}
-
-- (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView {
-    if (_npArtView && !_nowPlayingClipView.hidden && _scrollView.contentOffset.y <= 4.0) {
-        CGRect rect = [_npArtView convertRect:_npArtView.bounds toView:targetView ?: self];
-        if (rect.size.width >= 40.0 && rect.size.height >= 40.0) return rect;
-    }
-    return [self nowPlayingArtworkFrameInView:targetView];
 }
 
 #pragma mark - State Synchronization & Spring Row Reordering
@@ -4530,10 +4492,6 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     if (w < 100.0 || h < 100.0) return;
 
     CGFloat margin = [self sideMargin];
-    _grabberPill.hidden = YES;
-    _grabberPill.bounds = CGRectMake(0.0, 0.0, kGrabberWidth, kGrabberHeight);
-    _grabberPill.center = CGPointMake(w * 0.5, 2.0);
-
     CGFloat viewportTop = _landscapeMode ? 52.0 : 0.0;
     CGFloat viewportBottomInset = _landscapeMode ? 82.0 : 0.0;
     CGFloat viewportH = MAX(100.0, h - viewportTop - viewportBottomInset);
