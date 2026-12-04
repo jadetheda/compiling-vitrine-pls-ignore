@@ -7,6 +7,7 @@
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/SpeedPitch.h"
