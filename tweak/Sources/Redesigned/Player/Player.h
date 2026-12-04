@@ -125,6 +125,8 @@ SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host);
 UIImage *SGRPlayerQueueActiveIcon(CGSize size);
 // Triggers Spotify's Connect output switcher sheet from custom surfaces (such as the landscape queue footer).
 void SGRPlayerTriggerConnect(void);
+// Triggers Spotify's native podcast playback speed control popup from custom surfaces.
+void SGRPlayerTriggerPodcastSpeed(void);
 
 // Live context title displayed at the top of Now Playing (HeaderElementsUnit), nil/empty when unavailable.
 NSString *SGRPlayerHeaderContextTitle(void);

@@ -2237,7 +2237,7 @@ static void SGRDrawTransitionsOverlappingCircles(CGContextRef cg, CGPoint center
     }
 }
 
-static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *symbolName, BOOL isTransitionsGlyph) {
+static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *symbolName, NSString *text, BOOL isTransitionsGlyph) {
     if (size.width < 10.0 || size.height < 10.0) size = CGSizeMake(72.5, 38.0);
     static NSCache<NSString *, UIImage *> *pillCache;
     static dispatch_once_t onceToken;
@@ -2245,7 +2245,7 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
         pillCache = [[NSCache alloc] init];
         pillCache.countLimit = 64;
     });
-    NSString *cacheKey = [NSString stringWithFormat:@"%.1fx%.1f|%d|%@|%d", size.width, size.height, active ? 1 : 0, symbolName ?: @"", isTransitionsGlyph ? 1 : 0];
+    NSString *cacheKey = [NSString stringWithFormat:@"%.1fx%.1f|%d|%@|%@|%d", size.width, size.height, active ? 1 : 0, symbolName ?: @"", text ?: @"", isTransitionsGlyph ? 1 : 0];
     UIImage *cached = [pillCache objectForKey:cacheKey];
     if (cached) return cached;
 
@@ -2257,8 +2257,6 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
         CGRect rect = CGRectMake(0, 0, size.width, size.height);
         UIBezierPath *capsule = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:size.height * 0.5];
 
-        // Active:   rgba(255, 255, 255, 0.72) over backdrop blur
-        // Inactive: rgba(255, 255, 255, 0.12)
         UIColor *fill = active ? [UIColor colorWithWhite:1.0 alpha:0.72] : [UIColor colorWithWhite:1.0 alpha:0.12];
         [fill setFill];
         [capsule fill];
@@ -2267,6 +2265,27 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
 
         if (isTransitionsGlyph) {
             SGRDrawTransitionsOverlappingCircles(cg, center, active);
+        } else if (text.length) {
+            UIFont *font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
+            NSDictionary *attrs = @{
+                NSFontAttributeName: font,
+                NSForegroundColorAttributeName: active ? UIColor.blackColor : UIColor.whiteColor
+            };
+            CGSize strSize = [text sizeWithAttributes:attrs];
+            CGRect strRect = CGRectMake(round(center.x - strSize.width * 0.5),
+                                        round(center.y - strSize.height * 0.5),
+                                        strSize.width,
+                                        strSize.height);
+            if (active) {
+                CGContextSaveGState(cg);
+                CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
+                CGContextBeginTransparencyLayer(cg, NULL);
+                [text drawInRect:strRect withAttributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor}];
+                CGContextEndTransparencyLayer(cg);
+                CGContextRestoreGState(cg);
+            } else {
+                [text drawInRect:strRect withAttributes:attrs];
+            }
         } else if (symbolName.length) {
             CGFloat ptSize = [symbolName isEqualToString:@"infinity"] ? 16.2 : 16.0;
             UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:ptSize weight:UIImageSymbolWeightSemibold];
@@ -2277,7 +2296,6 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
                                             sym.size.width,
                                             sym.size.height);
                 if (active) {
-                    // Render inside a transparency layer so UIImage's internal draw blend mode cannot override kCGBlendModeDestinationOut.
                     CGContextSaveGState(cg);
                     CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
                     CGContextBeginTransparencyLayer(cg, NULL);
@@ -4974,16 +4992,20 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
 #pragma mark - Configurable Playback Mode Bar & Actions
 
-- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol isTransitions:(BOOL)isTransitions {
+- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol text:(NSString *)text isTransitions:(BOOL)isTransitions {
     CGSize sz = pill.bounds.size;
     if (sz.width < 10.0 || sz.height < 10.0) {
         CGFloat w = MAX(320.0, self.bounds.size.width);
         sz = CGSizeMake(floor(((w - kSideMargin * 2.0 - 36.0) / 4.0) * 2.0) * 0.5, 38.0);
     }
-    UIImage *bgImg = SGRRenderPillCapsuleImage(sz, active, symbol, isTransitions);
+    UIImage *bgImg = SGRRenderPillCapsuleImage(sz, active, symbol, text, isTransitions);
     [pill setBackgroundImage:bgImg forState:UIControlStateNormal];
     [pill setBackgroundImage:bgImg forState:UIControlStateHighlighted];
     [pill setImage:nil forState:UIControlStateNormal];
+}
+
+- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol isTransitions:(BOOL)isTransitions {
+    [self stylePill:pill active:active symbol:symbol text:nil isTransitions:isTransitions];
 }
 
 - (UIMenu *)customizeMenuForPillSlot:(NSUInteger)slot {
@@ -5089,10 +5111,28 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
                 break;
             }
             case SGRQueuePillSpeedPitch: {
+                if (_isPodcastMode) {
+                    double speed = 1.0;
+                    if (state && [state respondsToSelector:@selector(playbackSpeed)] && state.playbackSpeed > 0.01) {
+                        speed = state.playbackSpeed;
+                    } else if (SGPlayerState() && [SGPlayerState() respondsToSelector:@selector(playbackSpeed)] && SGPlayerState().playbackSpeed > 0.01) {
+                        speed = SGPlayerState().playbackSpeed;
+                    }
+                    NSString *speedText = (fabs(speed - round(speed)) < 0.05)
+                        ? [NSString stringWithFormat:@"%.0fx", speed]
+                        : [NSString stringWithFormat:@"%.1fx", speed];
+                    BOOL spActive = fabs(speed - 1.0) >= 0.05;
+                    [self stylePill:pill active:spActive symbol:nil text:speedText isTransitions:NO];
+                    pill.showsMenuAsPrimaryAction = NO;
+                    pill.menu = nil;
+                    pill.accessibilityLabel = @"Playback speed";
+                    pill.accessibilityValue = speedText;
+                    break;
+                }
                 BOOL spActive = (SGPlayerSpeedAllowed() && fabs(SGPlayerSpeed() - 1.0) >= 0.01) ||
                                 (SGPlayerPitchAvailable() && SGPlayerPitch() != 0) ||
                                 (SGPlayerReverb() > 0);
-                [self stylePill:pill active:spActive symbol:@"slider.horizontal.3" isTransitions:NO];
+                [self stylePill:pill active:spActive symbol:@"slider.horizontal.3" text:nil isTransitions:NO];
                 pill.showsMenuAsPrimaryAction = NO;
                 pill.menu = nil;
                 pill.accessibilityLabel = @"Speed and pitch";
@@ -5138,7 +5178,11 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         case SGRQueuePillSleepTimer:
             break;
         case SGRQueuePillSpeedPitch:
-            SGPlayerShowSpeedPitchPanel(pill);
+            if (_isPodcastMode) {
+                SGRPlayerTriggerPodcastSpeed();
+            } else {
+                SGPlayerShowSpeedPitchPanel(pill);
+            }
             break;
         case SGRQueuePillLyricsSource:
             SGRPlayerShowLyricsSourcePanel(pill);

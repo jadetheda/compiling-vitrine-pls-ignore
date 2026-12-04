@@ -293,6 +293,15 @@ static void hideShuffleAndRepeat(UIView *host, UIStackView *row) {
     }
 }
 
+void SGRPlayerTriggerPodcastSpeed(void) {
+    UIView *host = sg_buttonsHost;
+    if (!host) return;
+    UIStackView *row = (UIStackView *)SGFindRemembered(host, &kRowKey, ^BOOL(UIView *v) { return SGIsRow(v); });
+    UIView *firstSlot = row.arrangedSubviews.count >= 5 ? row.arrangedSubviews.firstObject : nil;
+    if (!firstSlot && row.arrangedSubviews.count > 0) firstSlot = row.arrangedSubviews.firstObject;
+    if (firstSlot) SGRActivate(firstSlot);
+}
+
 void SGRPlayerControlsQueueChanged(void) {
     UIView *host = sg_buttonsHost;
     if (host) {
