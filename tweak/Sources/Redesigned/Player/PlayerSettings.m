@@ -339,12 +339,6 @@ SGModRow *SGRLyricsHideRow(void) {
     return row;
 }
 
-static SGModRow *queuePillRow(NSString *title, NSUInteger slot) {
-    return SGMenuRow(title, SGRQueuePillNames(),
-                     ^NSString * { return SGRQueuePillNames()[(NSUInteger)SGRQueuePillKindForSlot(slot)]; },
-                     ^(NSInteger index) { SGRSetQueuePillKindForSlot(slot, (SGRQueuePillKind)index); });
-}
-
 UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     SGModRow *lowData = SGOptionRow(@"Download in Low Data Mode", @"Up to about 7 MB a song", SGKeyMotionLowData);
     lowData.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
@@ -386,14 +380,10 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
             SGSwitchRow(@"Inline queue", @"Show the queue inside Now Playing instead of Spotify's native sheet", SGRKeyQueueInline),
             SGSwitchRow(@"Separate Continue Playing", @"Divide into user queue and Continue Playing", SGRKeyQueueSeparateSections),
             historyModeRow,
-            SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape),
-            queuePillRow(@"Button 1", 0),
-            queuePillRow(@"Button 2", 1),
-            queuePillRow(@"Button 3", 2),
-            queuePillRow(@"Button 4", 3), nil];
+            SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape), nil];
 
         SGNotedSection(@"Queue", queueRows,
-                       @"Inline queue presents the Apple Music style queue right inside Now Playing. Top section chooses between session listening history and earlier tracks in the current album or playlist. Separate Continue Playing divides the queue into user-added and auto-continued tracks. Choose what each button at the top does, or press and hold any pill in the queue to configure it."),
+                       @"Inline queue presents the Apple Music style queue right inside Now Playing. Top section chooses between session listening history and earlier tracks in the current album or playlist. Separate Continue Playing divides the queue into user-added and auto-continued tracks."),
         SGNotedSection(@"Mini player", SGRNowPlayingBarRows(),
                        @"Minimize on scroll moves the mini player between the tabs as you scroll down. For the complete Apple Music look, turn on both Compact mini player here and Compact tab bar in Mod Settings > Tab bar."), nil];
     [sections addObjectsFromArray:more];

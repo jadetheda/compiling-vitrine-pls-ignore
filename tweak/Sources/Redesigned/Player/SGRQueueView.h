@@ -41,6 +41,8 @@
 // falling back to `nowPlayingArtworkFrameInView:` when scrolled behind the sticky header.
 - (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView;
 
+// Horizontal left/right margin in Portrait mode (derived from the Now Playing header leading edge).
+@property (nonatomic, assign) CGFloat portraitSideMargin;
 // Configures the queue view for the right-hand column of the full-screen Landscape Queue layout.
 @property (nonatomic, assign) BOOL landscapeMode;
 // Reads or restores the vertical scroll offset (e.g. when rotating between Portrait and Landscape).

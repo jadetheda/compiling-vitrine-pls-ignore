@@ -339,26 +339,25 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     if (_showingQueue) {
         if (W <= H) {
             // Portrait transitional geometry (when rotating into or out of Landscape):
-            // Matches the portrait Queue layout 1:1 (466pt stage above the transport controls, single morphing cover).
+            // Matches the Spotify-aligned portrait Queue layout beneath the Lyrics header.
             CGFloat safeBottom = self.view.safeAreaInsets.bottom > 0.0 ? self.view.safeAreaInsets.bottom : (H >= 800.0 ? 34.0 : 0.0);
-            CGFloat stageBottom = H - (264.0 + safeBottom) + 3.0; // 546.0 pt on 844 pt screen
+            CGFloat topY = MAX(62.0, self.view.safeAreaInsets.top + 8.0);
+            CGFloat stageTop = topY + 72.0 + 20.0;
+            CGFloat stageBottom = H - (264.0 + safeBottom);
             _queueView.landscapeMode = NO;
-            _queueView.frame = CGRectMake(0.0, 54.0, W, MAX(200.0, stageBottom - 54.0));
+            _queueView.portraitSideMargin = 24.0;
+            _queueView.frame = CGRectMake(0.0, stageTop, W, MAX(200.0, stageBottom - stageTop));
             [_queueView layoutIfNeeded];
 
-            CGFloat scrollY = [self currentQueueScrollOffset];
-            CGRect artFrame = CGRectMake(32.0, 80.0 - scrollY, 72.0, 72.0);
-            BOOL npVisible = (scrollY <= 4.0 && CGRectGetMinY(artFrame) >= 76.0 && CGRectGetMaxY(artFrame) <= stageBottom - 8.0);
-            [_queueView setTransitionArtworkHidden:npVisible];
-
+            [_queueView setTransitionArtworkHidden:NO];
             _queueGrabberPill.bounds = CGRectMake(0.0, 0.0, 60.0, 4.0);
             _queueGrabberPill.center = CGPointMake(W * 0.5, 56.0);
             _queueGrabberPill.alpha = 0.0;
-            _cover.frame = npVisible ? artFrame : CGRectMake(32.0, 80.0, 72.0, 72.0);
-            _cover.layer.cornerRadius = 11.0;
+            _cover.frame = CGRectMake(24.0, topY, 72.0, 72.0);
+            _cover.layer.cornerRadius = SGRRadiusCover;
             _coverShadow.frame = _cover.frame;
-            _coverShadow.cornerRadius = 11.0;
-            _cover.alpha = npVisible ? 1.0 : 0.0;
+            _coverShadow.cornerRadius = SGRRadiusCover;
+            _cover.alpha = 1.0;
             _coverShadow.alpha = 0.0;
 
             if (_portraitTransportSnapshot) {
