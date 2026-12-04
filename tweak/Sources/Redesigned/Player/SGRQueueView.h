@@ -23,24 +23,16 @@
 // the top clip plane and ensures track rows & layout are warm with zero blank frame.
 - (void)prepareForOpenTransition;
 
-// Hides the inline 62x62 Now Playing thumbnail while the shared-element 310x310 <-> 62x62 cover is in flight.
+// Hides the inline Now Playing thumbnail while the shared-element cover transition is in flight.
 - (void)setTransitionArtworkHidden:(BOOL)hidden;
 
-// Vertical slide + opacity applied to the queue chrome during the open/close spring transition.
+// Vertical slide + opacity applied to the queue list during the open/close spring transition.
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity;
-
-// Independent slide + opacity for the top Now Playing mini-card header vs the lower Continue Playing + Queue list.
-- (void)setHeaderSlideOffset:(CGFloat)headerOffsetY listSlideOffset:(CGFloat)listOffsetY;
-- (void)setHeaderOpacity:(CGFloat)headerOpacity;
+- (void)setListSlideOffset:(CGFloat)listOffsetY;
 - (void)setListOpacity:(CGFloat)listOpacity;
 
-// Exact destination frame of the 62x62 Now Playing thumbnail in `targetView` coordinates (28.0, 86.7, 62, 62).
-- (CGRect)nowPlayingArtworkFrameInView:(UIView *)targetView;
-
-// Live on-screen frame of the 62x62 Now Playing thumbnail in `targetView` when unclipped (e.g. at scrollY <= 0),
-// falling back to `nowPlayingArtworkFrameInView:` when scrolled behind the sticky header.
-- (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView;
-
+// Horizontal left/right margin in Portrait mode (derived from the Now Playing header leading edge).
+@property (nonatomic, assign) CGFloat portraitSideMargin;
 // Configures the queue view for the right-hand column of the full-screen Landscape Queue layout.
 @property (nonatomic, assign) BOOL landscapeMode;
 // Reads or restores the vertical scroll offset (e.g. when rotating between Portrait and Landscape).

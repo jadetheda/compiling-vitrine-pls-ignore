@@ -121,11 +121,6 @@ void SGRPlayerOpenQueue(void);
 // Notifies footer and visual components that queue state changed.
 void SGRPlayerQueueChanged(void);
 
-// Hides or restores shuffle and repeat on the main transport controls row when the inline queue opens or closes.
-void SGRPlayerControlsQueueChanged(void);
-
-// Re-applies the footer, controls, and volume vertical layout when the inline queue opens or closes.
-void SGRPlayerLayoutFooterForQueue(void);
 
 // The queue glyph of the footer, made on first ask in `host`.
 SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host);
@@ -133,30 +128,14 @@ SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host);
 UIImage *SGRPlayerQueueActiveIcon(CGSize size);
 // Triggers Spotify's Connect output switcher sheet from custom surfaces (such as the landscape queue footer).
 void SGRPlayerTriggerConnect(void);
+// Triggers Spotify's native podcast playback speed control popup from custom surfaces.
+void SGRPlayerTriggerPodcastSpeed(void);
 
 // Live context title displayed at the top of Now Playing (HeaderElementsUnit), nil/empty when unavailable.
 NSString *SGRPlayerHeaderContextTitle(void);
 // Minimizes the fullscreen Now Playing sheet so an entity page opened beneath it is visible.
 void SGRPlayerMinimizeIfOpen(void);
 
-// Configurable 4-slot playback pill bar at the top of Continue Playing in Queue.
-#define SGRKeyQueuePill1 @"spotifyglass.redesign.queue.pill1"
-#define SGRKeyQueuePill2 @"spotifyglass.redesign.queue.pill2"
-#define SGRKeyQueuePill3 @"spotifyglass.redesign.queue.pill3"
-#define SGRKeyQueuePill4 @"spotifyglass.redesign.queue.pill4"
-typedef NS_ENUM(NSInteger, SGRQueuePillKind) {
-    SGRQueuePillShuffle = 0,
-    SGRQueuePillRepeat = 1,
-    SGRQueuePillAutoplay = 2,
-    SGRQueuePillTransitions = 3,
-    SGRQueuePillSleepTimer = 4,
-    SGRQueuePillSpeedPitch = 5,
-    SGRQueuePillLyricsSource = 6,
-    SGRQueuePillNone = 7,
-};
-NSArray<NSString *> *SGRQueuePillNames(void);
-SGRQueuePillKind SGRQueuePillKindForSlot(NSUInteger slot);
-void SGRSetQueuePillKindForSlot(NSUInteger slot, SGRQueuePillKind kind);
 
 // Option to enable or opt out of the inline Apple Music style queue inside Now Playing (on by default).
 #define SGRKeyQueueInline @"spotifyglass.redesign.queue.inline"
@@ -225,12 +204,14 @@ UIColor *SGRPlayerCurrentAccent(void);
 void SGRPlayerSetCoverAccent(UIColor *cover);
 void SGRPlayerPaintCover(UIView *stack);
 
-// Shuffle and repeat left out of the controls (PlayerControls.x), each on its own switch under Hide on the player, the
-// way the Music app keeps them off its main controls. Off until switched on, read at launch. The buttons go by alpha
-// and keep their slots. With one gone, previous, play and next stay where they are, centered; with both gone,
-// previous and next move out a quarter of the row either side of play, as the Music app spaces them (issue #162).
-#define SGRKeyPlayerHideShuffle @"spotifyglass.redesign.player.hideShuffle"
-#define SGRKeyPlayerHideRepeat @"spotifyglass.redesign.player.hideRepeat"
+// Hides the outer player controls (Shuffle & Repeat for music; Sleep Timer & Speed for podcasts) in the
+// bottom player bar across main player, lyrics, and queue, splaying skip controls outward and keeping those
+// controls in the queue header pill bar instead. Applies live.
+#define SGRKeyPlayerHideOuterControls @"spotifyglass.redesign.player.hideOuterControls"
+#define SGRPlayerOuterControlsVisibilityDidChangeNotification @"SGRPlayerOuterControlsVisibilityDidChangeNotification"
+static inline BOOL SGRPlayerHideOuterControlsEnabled(void) {
+    return SGHidden(SGRKeyPlayerHideOuterControls);
+}
 
 // Spotify's icons in the footer row (PlayerFooter.x, DJPlayer.x): Connect and the queue keep Spotify's own glyphs
 // instead of the Music app's, Lyrics and the AI DJ's Queue draw Spotify's Encore glyphs, and the AI DJ's button keeps

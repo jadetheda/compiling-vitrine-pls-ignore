@@ -7,7 +7,6 @@
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
-#import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/SpeedPitch.h"
@@ -46,7 +45,6 @@
 #define SGRKeyQueueTransitions @"spotifyglass.redesign.queue.transitions"
 
 static NSNotificationName const SGRQueueSessionDidUpdateNotification = @"SGRQueueSessionDidUpdateNotification";
-static NSNotificationName const SGRQueuePillsDidChangeNotification = @"SGRQueuePillsDidChangeNotification";
 
 // A font that follows the app font setting (Shared/Fonts). When the default Spotify font is chosen the
 // UIFont hooks are inactive, so systemFontOfSize: would return SF Pro while Spotify's own views show
@@ -100,48 +98,15 @@ static UIFont *SGRQueueDisplayFont(CGFloat size, UIFontWeight weight) {
     return SGRQueueFont(size, weight);
 }
 
-NSArray<NSString *> *SGRQueuePillNames(void) {
-    return @[
-        @"Shuffle",
-        @"Repeat",
-        @"Autoplay",
-        @"AutoMix",
-        @"Sleep Timer",
-        @"Speed & Pitch",
-        @"Lyrics Source",
-        @"None",
-    ];
-}
-
-static NSString *SGRQueuePillKeyForSlot(NSUInteger slot) {
-    switch (slot) {
-        case 0: return SGRKeyQueuePill1;
-        case 1: return SGRKeyQueuePill2;
-        case 2: return SGRKeyQueuePill3;
-        default: return SGRKeyQueuePill4;
-    }
-}
-
-static SGRQueuePillKind SGRDefaultQueuePillKindForSlot(NSUInteger slot) {
-    switch (slot) {
-        case 0: return SGRQueuePillShuffle;
-        case 1: return SGRQueuePillRepeat;
-        case 2: return SGRQueuePillAutoplay;
-        default: return SGRQueuePillTransitions;
-    }
-}
-
-SGRQueuePillKind SGRQueuePillKindForSlot(NSUInteger slot) {
-    NSInteger raw = SGInt(SGRQueuePillKeyForSlot(slot), (NSInteger)SGRDefaultQueuePillKindForSlot(slot));
-    if (raw < 0 || raw > (NSInteger)SGRQueuePillNone) return SGRDefaultQueuePillKindForSlot(slot);
-    return (SGRQueuePillKind)raw;
-}
-
-void SGRSetQueuePillKindForSlot(NSUInteger slot, SGRQueuePillKind kind) {
-    if (kind < 0 || kind > SGRQueuePillNone) kind = SGRQueuePillNone;
-    SGSetInt(SGRQueuePillKeyForSlot(slot), (NSInteger)kind);
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRQueuePillsDidChangeNotification object:nil];
-}
+typedef NS_ENUM(NSInteger, SGRQueuePillKind) {
+    SGRQueuePillShuffle = 0,
+    SGRQueuePillRepeat,
+    SGRQueuePillAutoplay,
+    SGRQueuePillTransitions,
+    SGRQueuePillSleepTimer,
+    SGRQueuePillSpeedPitch,
+    SGRQueuePillNone,
+};
 
 static BOOL SGRIsAutoplayTrack(SPTPlayerTrack *track) {
     if (!track) return NO;
@@ -193,27 +158,24 @@ static id SGRShareItemForSpotifyURI(NSString *uri) {
 // Constants & Geometry (Measured 1:1 from Apple Music @ 390x844 pt)
 // ============================================================================
 
-static const CGFloat kGrabberWidth = 60.0;
-static const CGFloat kGrabberHeight = 4.0;
-static const CGFloat kViewportTopOffset = 26.0;             // Grabber at y=2.0 (screenY=56), Viewport at y=26 (screenY=80)
-static const CGFloat kSideMargin = 32.0;                    // Left/right column alignment across artwork, pills, headers & rows
-static const CGFloat kNowPlayingDocY = 0.0;                 // screenY = 80.0 + 0.0 = 80.0 at scrollY = 0
-static const CGFloat kNowPlayingHeight = 87.0;              // 72pt thumbnail + 15pt gap below to pills (screenY = 167.0)
-static const CGFloat kContinueHeaderDocY = 87.0;            // Now playing ends at 87.0, pills start at screenY = 167.0
-static const CGFloat kContinueHeaderPinOffset = 2.0;        // Pins at viewportY = 2.0 (screenY = 82.0)
-static const CGFloat kPillsBarHeight = 38.0;                // 4-pill bar height (screenY = 167.0..205.0)
-static const CGFloat kFirstSectionHeaderOffset = 55.0;      // 38pt pills + 17pt gap to first section header (docY = 142.0, screenY = 222.0)
-static const CGFloat kUserQueueHeaderHeight = 43.33;        // Queue header height (docY = 142.0..185.33, Row 0 at screenY = 265.33)
+static const CGFloat kSideMargin = 32.0;                    // Landscape right-column alignment across artwork, pills, headers & rows
+static const CGFloat kPortraitDefaultSideMargin = 24.0;     // Spotify portrait alignment (overridden via portraitSideMargin)
+static const CGFloat kNowPlayingDocY = 0.0;                 // Landscape Now Playing card origin
+static const CGFloat kNowPlayingHeight = 87.0;              // 72pt thumbnail + 15pt gap below to pills (Landscape)
+static const CGFloat kContinueHeaderDocY = 87.0;            // Landscape Now Playing ends at 87.0
+static const CGFloat kPillsBarHeight = 38.0;                // Quick-action pill bar height
+static const CGFloat kFirstSectionHeaderOffset = 55.0;      // 38pt pills + 17pt gap to first section header
+static const CGFloat kUserQueueHeaderHeight = 43.33;        // Queue header height
 static const CGFloat kAddSongsRowHeight = 48.0;             // "+ Add Songs to Queue" control row height
 static const CGFloat kUserQueueToContinueGap = 26.0;        // Gap between "+ Add Songs to Queue" bottom and "Continue Playing" header
-static const CGFloat kContinueSectionHeaderHeight = 52.0;   // Continue Playing header height when Queue is empty (Row 0 at screenY = 274.0)
-static const CGFloat kContinueAfterQueueHeaderHeight = 52.33; // Continue Playing header height below Queue (Row 0 at screenY = 447.67)
+static const CGFloat kContinueSectionHeaderHeight = 52.0;   // Continue Playing header height when Queue is empty
+static const CGFloat kContinueAfterQueueHeaderHeight = 52.33; // Continue Playing header height below Queue
 static const CGFloat kQueueRowPitch = 56.0;                 // 48pt art + 8pt vertical gap (shared across History, Queue, and Continue Playing)
 static const CGFloat kHistoryHeaderHeight = 43.33;          // Matches kUserQueueHeaderHeight (43.33 pt from header top to first row)
 static const CGFloat kHistoryHeaderClipOffset = 43.33;      // Clips scrolling History rows cleanly at the top edge of Row 0 below "History / Clear"
-static const CGFloat kHistoryRowPitch = 56.0;               // 48pt art + 8pt vertical gap matching Apple Music History rows
-static const CGFloat kHistoryBottomGap = 26.0;              // 26.0 pt gap below last History row to Now Playing card
-static const CGFloat kHistoryHeaderPinOffset = 26.0;        // Pins at viewportY = 26.0 (screenY = 106.0 pt, cap-top = 109.0 pt)
+static const CGFloat kHistoryRowPitch = 56.0;               // 48pt art + 8pt vertical gap matching History rows
+static const CGFloat kHistoryBottomGap = 26.0;              // 26.0 pt gap below last History row
+static const CGFloat kPortraitHistoryHeaderPinOffset = 0.0; // Portrait pins at top of Queue viewport
 static const CGFloat kHistoryHeaderPushOffDocY = -43.33;    // Rises off-screen as scrollY travels back to 0 pt
 
 static const CGFloat kSwipeParkOffset = -80.0;
@@ -2238,7 +2200,7 @@ static void SGRDrawTransitionsOverlappingCircles(CGContextRef cg, CGPoint center
     }
 }
 
-static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *symbolName, BOOL isTransitionsGlyph) {
+static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *symbolName, NSString *text, BOOL isTransitionsGlyph) {
     if (size.width < 10.0 || size.height < 10.0) size = CGSizeMake(72.5, 38.0);
     static NSCache<NSString *, UIImage *> *pillCache;
     static dispatch_once_t onceToken;
@@ -2246,7 +2208,7 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
         pillCache = [[NSCache alloc] init];
         pillCache.countLimit = 64;
     });
-    NSString *cacheKey = [NSString stringWithFormat:@"%.1fx%.1f|%d|%@|%d", size.width, size.height, active ? 1 : 0, symbolName ?: @"", isTransitionsGlyph ? 1 : 0];
+    NSString *cacheKey = [NSString stringWithFormat:@"%.1fx%.1f|%d|%@|%@|%d", size.width, size.height, active ? 1 : 0, symbolName ?: @"", text ?: @"", isTransitionsGlyph ? 1 : 0];
     UIImage *cached = [pillCache objectForKey:cacheKey];
     if (cached) return cached;
 
@@ -2258,8 +2220,6 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
         CGRect rect = CGRectMake(0, 0, size.width, size.height);
         UIBezierPath *capsule = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:size.height * 0.5];
 
-        // Active:   rgba(255, 255, 255, 0.72) over backdrop blur
-        // Inactive: rgba(255, 255, 255, 0.12)
         UIColor *fill = active ? [UIColor colorWithWhite:1.0 alpha:0.72] : [UIColor colorWithWhite:1.0 alpha:0.12];
         [fill setFill];
         [capsule fill];
@@ -2268,6 +2228,27 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
 
         if (isTransitionsGlyph) {
             SGRDrawTransitionsOverlappingCircles(cg, center, active);
+        } else if (text.length) {
+            UIFont *font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
+            NSDictionary *attrs = @{
+                NSFontAttributeName: font,
+                NSForegroundColorAttributeName: active ? UIColor.blackColor : UIColor.whiteColor
+            };
+            CGSize strSize = [text sizeWithAttributes:attrs];
+            CGRect strRect = CGRectMake(round(center.x - strSize.width * 0.5),
+                                        round(center.y - strSize.height * 0.5),
+                                        strSize.width,
+                                        strSize.height);
+            if (active) {
+                CGContextSaveGState(cg);
+                CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
+                CGContextBeginTransparencyLayer(cg, NULL);
+                [text drawInRect:strRect withAttributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor}];
+                CGContextEndTransparencyLayer(cg);
+                CGContextRestoreGState(cg);
+            } else {
+                [text drawInRect:strRect withAttributes:attrs];
+            }
         } else if (symbolName.length) {
             CGFloat ptSize = [symbolName isEqualToString:@"infinity"] ? 16.2 : 16.0;
             UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:ptSize weight:UIImageSymbolWeightSemibold];
@@ -2278,7 +2259,6 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
                                             sym.size.width,
                                             sym.size.height);
                 if (active) {
-                    // Render inside a transparency layer so UIImage's internal draw blend mode cannot override kCGBlendModeDestinationOut.
                     CGContextSaveGState(cg);
                     CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
                     CGContextBeginTransparencyLayer(cg, NULL);
@@ -2322,6 +2302,7 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
 @property (nonatomic, assign) BOOL showsHandle;
 @property (nonatomic, assign, readonly) BOOL isSwipeParked;
 @property (nonatomic, strong, readonly) UIImageView *artView;
+@property (nonatomic, assign) CGFloat sideMargin;
 @property (nonatomic, assign) BOOL isEditMode;
 @property (nonatomic, assign) BOOL isSelectedForEdit;
 
@@ -2606,22 +2587,23 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     _highlightBand.frame = self.bounds;
     _rowContentView.frame = CGRectMake(_swipeOffsetX, 0, w, h);
 
+    CGFloat margin = (_sideMargin > 1.0) ? _sideMargin : kPortraitDefaultSideMargin;
     CGFloat editOffset = _isEditMode ? 32.0 : 0.0;
     if (_isEditMode) _editCheckmarkView.hidden = NO;
     _editCheckmarkView.alpha = _isEditMode ? 1.0 : 0.0;
-    _editCheckmarkView.frame = CGRectMake(kSideMargin, 13.0, 22.0, 22.0);
+    _editCheckmarkView.frame = CGRectMake(margin, 13.0, 22.0, 22.0);
 
     CGFloat artY = 0.0;
-    CGFloat artX = kSideMargin + editOffset;
+    CGFloat artX = margin + editOffset;
     _artView.frame = CGRectMake(artX, artY, 48.0, 48.0);
 
-    // 3-line handle aligned to right margin (x = 333.0..354.33 pt, 35.67 pt inset from right edge of 390 pt screen)
-    CGFloat barW = 22.0;
+    // 3-line handle inside _handleHitView (barLeft = 15.3, barW = 21.5 -> right edge at 36.8 inside _handleHitView).
+    CGFloat barW = 21.5;
     CGFloat handleTouchW = 52.0;
-    _handleHitView.frame = CGRectMake(w - 35.33 - barW - 15.0, 0, handleTouchW, 48.0);
+    _handleHitView.frame = CGRectMake(w - margin - 36.8, 0.0, handleTouchW, 48.0);
 
-    CGFloat textLeft = artX + 48.0 + 12.0; // 92.0 pt standard, shifted by 32 pt in edit mode
-    CGFloat maxRight = _showsHandle ? (w - 35.33 - barW - 20.67) : (w - kSideMargin); // 312.0 pt matching Apple Music
+    CGFloat textLeft = artX + 48.0 + 12.0;
+    CGFloat maxRight = _showsHandle ? (w - margin - barW - 12.0) : (w - margin);
     CGFloat availW = MAX(40.0, maxRight - textLeft);
 
     BOOL hasExp = !_explicitView.hidden;
@@ -3034,7 +3016,6 @@ static inline BOOL SGRIsDJSession(void) {
 @end
 
 @implementation SGRQueueView {
-    UIView *_grabberPill;
     UIView *_viewportClipView;
     CAGradientLayer *_bottomFadeMask;
     UIScrollView *_scrollView;
@@ -3158,24 +3139,42 @@ static inline BOOL SGRIsDJSession(void) {
     NSAttributedString *_emptyPromptAutoplayOffText;
     NSAttributedString *_emptyPromptAutoplayOnText;
     NSInteger _emptyPromptConfiguredMode;
+    CGFloat _portraitSideMargin;
     BOOL _landscapeMode;
     BOOL _isPodcastMode;
 }
 
+@synthesize portraitSideMargin = _portraitSideMargin;
 @synthesize landscapeMode = _landscapeMode;
 
 + (void)startSessionIfNeeded {
     [SGRQueueSession shared];
 }
 
+- (CGFloat)sideMargin {
+    if (_landscapeMode) return kSideMargin;
+    return (_portraitSideMargin > 1.0) ? _portraitSideMargin : kPortraitDefaultSideMargin;
+}
+
+- (void)setPortraitSideMargin:(CGFloat)portraitSideMargin {
+    if (fabs(_portraitSideMargin - portraitSideMargin) < 0.25) return;
+    _portraitSideMargin = portraitSideMargin;
+    _lastPillRenderSize = CGSizeZero;
+    [self setNeedsLayout];
+}
+
 - (void)setLandscapeMode:(BOOL)landscapeMode {
     if (_landscapeMode == landscapeMode) return;
     _landscapeMode = landscapeMode;
+    [self refreshActivePillSlotsCache];
     _lastPillRenderSize = CGSizeZero;
+    _lastSleepMenuKey = nil;
     if (_didSetInitialOffset && _scrollView) {
         [self applyHistoryInsetPreservingOffset];
     }
+    [self updatePlaybackPillsWithState:SGPlayerState()];
     [self updateNowPlayingCardWithItem:_currentItem subtitle:[SGRQueueSession shared].contextSubtitle];
+    [self updatePillTimerForVisibility];
     [self setNeedsLayout];
 }
 
@@ -3207,7 +3206,7 @@ static inline BOOL SGRIsDJSession(void) {
     SGAddPlayerStateObserver(self);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleNowPlayingArtworkChanged:) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleSessionUpdated:) name:SGRQueueSessionDidUpdateNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePillsChanged:) name:SGRQueuePillsDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePillsChanged:) name:SGRPlayerOuterControlsVisibilityDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateNowPlayingSaveStateOnly) name:SGRPlayerCoverAccentDidChangeNotification object:nil];
     [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
     return self;
@@ -3220,17 +3219,31 @@ static inline BOOL SGRIsDJSession(void) {
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    // Let touches in the top grabber band (y < kViewportTopOffset) pass through to Spotify's sheet dismiss pan.
     return (hit == self) ? nil : hit;
 }
 
 - (SGRQueuePillKind)effectivePillKindForSlot:(NSUInteger)slot {
+    BOOL includeOuter = _landscapeMode || SGRPlayerHideOuterControlsEnabled();
     if (_isPodcastMode) {
+        if (!includeOuter) return SGRQueuePillNone;
         if (slot == 0) return SGRQueuePillSleepTimer;
         if (slot == 1) return SGRQueuePillSpeedPitch;
         return SGRQueuePillNone;
     }
-    return SGRQueuePillKindForSlot(slot);
+    if (includeOuter) {
+        switch (slot) {
+            case 0: return SGRQueuePillShuffle;
+            case 1: return SGRQueuePillRepeat;
+            case 2: return SGRQueuePillAutoplay;
+            case 3: return SGRQueuePillTransitions;
+            default: return SGRQueuePillNone;
+        }
+    }
+    switch (slot) {
+        case 0: return SGRQueuePillAutoplay;
+        case 1: return SGRQueuePillTransitions;
+        default: return SGRQueuePillNone;
+    }
 }
 
 - (BOOL)hasActiveSleepTimerPill {
@@ -3336,16 +3349,7 @@ static inline BOOL SGRIsDJSession(void) {
 }
 
 - (void)buildViewHierarchy {
-    // 1. Top Sheet Grabber Pill (36x5 pt at y=0 -> screenY=55..60 pt)
-    _grabberPill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kGrabberWidth, kGrabberHeight)];
-    _grabberPill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30];
-    _grabberPill.layer.cornerRadius = kGrabberHeight * 0.5;
-    _grabberPill.layer.compositingFilter = @"plusL";
-    _grabberPill.userInteractionEnabled = NO;
-    _grabberPill.accessibilityElementsHidden = YES;
-    [self addSubview:_grabberPill];
-
-    // 2. Scrollable Queue Viewport (starts at y=17 -> screenY=72..538 pt, height=466 pt)
+    // Scrollable Queue Viewport
     _viewportClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _viewportClipView.clipsToBounds = YES;
     _viewportClipView.backgroundColor = UIColor.clearColor;
@@ -3373,7 +3377,7 @@ static inline BOOL SGRIsDJSession(void) {
     _scrollView.backgroundColor = UIColor.clearColor;
     [_viewportClipView addSubview:_scrollView];
 
-    // 3. Section 0: History Rows Clipping Plane (clips at screenY = 110 pt) & Transparent Sticky Header (pins at screenY = 79.0 pt)
+    // 3. Section 0: History Rows Clipping Plane & Transparent Sticky Header
     _historyRowsClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _historyRowsClipView.clipsToBounds = YES;
     _historyRowsClipView.backgroundColor = UIColor.clearColor;
@@ -3714,14 +3718,15 @@ static inline BOOL SGRIsDJSession(void) {
     CGFloat w = self.bounds.size.width;
     CGFloat h = self.bounds.size.height;
     if (w < 100.0 || h < 100.0 || !_editToolbarView) return;
-    CGFloat tbW = MIN(254.0, w - kSideMargin * 2.0);
+    CGFloat margin = [self sideMargin];
+    CGFloat tbW = MIN(254.0, w - margin * 2.0);
     CGFloat tbH = 40.0;
     CGFloat bottomPad = _landscapeMode
         ? MAX(16.0, self.safeAreaInsets.bottom + 6.0)
-        : MAX(28.0, self.safeAreaInsets.bottom + 6.0);
+        : 14.0;
     CGFloat tbY = h - tbH - bottomPad;
     _editToolbarView.bounds = CGRectMake(0.0, 0.0, tbW, tbH);
-    _editToolbarView.center = CGPointMake(kSideMargin + tbW * 0.5, tbY + tbH * 0.5);
+    _editToolbarView.center = CGPointMake(margin + tbW * 0.5, tbY + tbH * 0.5);
     _editCloseButton.frame = CGRectMake(0.0, 0.0, 40.0, 40.0);
     CGFloat remainingW = MAX(120.0, tbW - 58.0);
     CGFloat moveW = round(remainingW * 0.51);
@@ -3919,8 +3924,6 @@ static inline BOOL SGRIsDJSession(void) {
     [pill addTarget:self action:@selector(handlePillTap:) forControlEvents:UIControlEventTouchUpInside];
     [pill addTarget:self action:@selector(handlePillTouchDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
     [pill addTarget:self action:@selector(handlePillTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
-    UIContextMenuInteraction *ctx = [[UIContextMenuInteraction alloc] initWithDelegate:self];
-    [pill addInteraction:ctx];
     return pill;
 }
 
@@ -3967,7 +3970,7 @@ static inline BOOL SGRIsDJSession(void) {
     if (!_scrollView) return 0.0;
     CGFloat y = _scrollView.contentOffset.y;
     if (y < -2.0 && [self historyTotalHeight] > 0.0) {
-        y -= (kHistoryHeaderPinOffset - [self historyHeaderPinOffset]);
+        y -= (kPortraitHistoryHeaderPinOffset - [self historyHeaderPinOffset]);
     }
     return y;
 }
@@ -3983,7 +3986,7 @@ static inline BOOL SGRIsDJSession(void) {
     _scrollView.contentInset = UIEdgeInsetsMake(histH, 0.0, 36.0, 0.0);
     CGFloat targetY = currentScrollOffset;
     if (targetY < -2.0 && histH > 0.0) {
-        targetY += (kHistoryHeaderPinOffset - [self historyHeaderPinOffset]);
+        targetY += (kPortraitHistoryHeaderPinOffset - [self historyHeaderPinOffset]);
     }
     CGFloat minY = -histH;
     CGFloat maxY = (_scrollView.contentSize.height > 0.0 && _scrollView.bounds.size.height > 0.0)
@@ -4023,11 +4026,8 @@ static inline BOOL SGRIsDJSession(void) {
     }
 }
 
-- (void)setHeaderSlideOffset:(CGFloat)headerOffsetY listSlideOffset:(CGFloat)listOffsetY {
-    CGAffineTransform hdrSlide = (fabs(headerOffsetY) < 0.01) ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0.0, headerOffsetY);
+- (void)setListSlideOffset:(CGFloat)listOffsetY {
     CGAffineTransform listSlide = (fabs(listOffsetY) < 0.01) ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0.0, listOffsetY);
-    _grabberPill.transform = hdrSlide;
-    _npDetailsView.transform = hdrSlide;
     _pillsBarView.transform = listSlide;
     _userQueueHeaderView.transform = listSlide;
     _userQueueRowsClipView.transform = listSlide;
@@ -4036,11 +4036,6 @@ static inline BOOL SGRIsDJSession(void) {
     _emptyQueuePromptLabel.transform = listSlide;
     _historyHeaderView.transform = listSlide;
     _historyRowsClipView.transform = listSlide;
-}
-
-- (void)setHeaderOpacity:(CGFloat)headerOpacity {
-    _grabberPill.alpha = headerOpacity;
-    _npDetailsView.alpha = headerOpacity;
 }
 
 - (void)setListOpacity:(CGFloat)listOpacity {
@@ -4055,22 +4050,8 @@ static inline BOOL SGRIsDJSession(void) {
 }
 
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity {
-    [self setHeaderSlideOffset:offsetY listSlideOffset:offsetY];
-    [self setHeaderOpacity:opacity];
+    [self setListSlideOffset:offsetY];
     [self setListOpacity:opacity];
-}
-
-- (CGRect)nowPlayingArtworkFrameInView:(UIView *)targetView {
-    CGRect localArt = CGRectMake(kSideMargin, kViewportTopOffset + kNowPlayingDocY, 72.0, 72.0);
-    return targetView ? [self convertRect:localArt toView:targetView] : localArt;
-}
-
-- (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView {
-    if (_npArtView && !_nowPlayingClipView.hidden && _scrollView.contentOffset.y <= 4.0) {
-        CGRect rect = [_npArtView convertRect:_npArtView.bounds toView:targetView ?: self];
-        if (rect.size.width >= 40.0 && rect.size.height >= 40.0) return rect;
-    }
-    return [self nowPlayingArtworkFrameInView:targetView];
 }
 
 #pragma mark - State Synchronization & Spring Row Reordering
@@ -4173,6 +4154,7 @@ static inline BOOL SGRIsDJSession(void) {
     }
 
     [self updateNowPlayingCardWithItem:np subtitle:session.contextSubtitle];
+    [self updatePlaybackPillsWithState:SGPlayerState()];
     [self reconcileTrackRowsAnimated:animateReorder];
     [self setNeedsLayout];
     if (!animateReorder) {
@@ -4306,6 +4288,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
             row.delegate = self;
             [container addSubview:row];
         }
+        row.sideMargin = [self sideMargin];
         row.isUserQueue = isUserQueue;
         row.isEditMode = (!isHistory && _isEditMode);
         row.isSelectedForEdit = (!isHistory && [_selectedItemKeys containsObject:it.key]);
@@ -4338,6 +4321,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         CGRect targetFrame = CGRectMake(0.0, i * kQueueRowPitch, w, kQueueRowPitch);
         if (row) {
             [_queueRowsByKey removeObjectForKey:it.key];
+            row.sideMargin = [self sideMargin];
             row.isUserQueue = NO;
             row.isEditMode = _isEditMode;
             row.isSelectedForEdit = [_selectedItemKeys containsObject:it.key];
@@ -4349,6 +4333,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         } else {
             row = [[SGRQueueRowView alloc] initWithFrame:targetFrame];
             row.delegate = self;
+            row.sideMargin = [self sideMargin];
             row.isUserQueue = NO;
             row.isEditMode = _isEditMode;
             row.isSelectedForEdit = [_selectedItemKeys containsObject:it.key];
@@ -4461,15 +4446,16 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
 - (void)placeEmptyQueuePromptForWidth:(CGFloat)w {
     _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, 300.0, 56.0);
-    _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : 230.5);
+    CGFloat portraitCenterY = [self firstSectionHeaderNaturalDocY] + 95.0;
+    _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : portraitCenterY);
 }
 
 - (CGFloat)historyHeaderPinOffset {
-    return _landscapeMode ? 14.0 : kHistoryHeaderPinOffset;
+    return _landscapeMode ? 14.0 : kPortraitHistoryHeaderPinOffset;
 }
 
 - (CGFloat)continueHeaderPinOffset {
-    return _landscapeMode ? 0.0 : kContinueHeaderPinOffset;
+    return 0.0;
 }
 
 - (CGFloat)continueSectionHeaderHeight {
@@ -4506,11 +4492,8 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat h = self.bounds.size.height;
     if (w < 100.0 || h < 100.0) return;
 
-    _grabberPill.hidden = _landscapeMode;
-    _grabberPill.bounds = CGRectMake(0.0, 0.0, kGrabberWidth, kGrabberHeight);
-    _grabberPill.center = CGPointMake(w * 0.5, 2.0);
-
-    CGFloat viewportTop = _landscapeMode ? 52.0 : kViewportTopOffset;
+    CGFloat margin = [self sideMargin];
+    CGFloat viewportTop = _landscapeMode ? 52.0 : 0.0;
     CGFloat viewportBottomInset = _landscapeMode ? 82.0 : 0.0;
     CGFloat viewportH = MAX(100.0, h - viewportTop - viewportBottomInset);
     _viewportClipView.frame = CGRectMake(0.0, viewportTop, w, viewportH);
@@ -4531,22 +4514,22 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _scrollView.frame = _viewportClipView.bounds;
     _scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, _landscapeMode ? 18.0 : 0.0);
 
-    // Section 1: Now Playing Card subviews
+    // Section 1: Now Playing Card subviews (Landscape right column only; Portrait uses the Lyrics header)
     _npArtView.hidden = _landscapeMode;
-    _npArtView.frame = CGRectMake(kSideMargin, 0.0, 72.0, 72.0);
+    _npArtView.frame = CGRectMake(margin, 0.0, 72.0, 72.0);
     _npDetailsView.bounds = CGRectMake(0.0, 0.0, w, 72.0);
     _npDetailsView.center = CGPointMake(w * 0.5, 36.0);
     CGFloat moreW = 44.0;
     CGFloat starW = 44.0;
-    CGFloat moreCenterX = _landscapeMode ? (w - kSideMargin - 17.0) : round(w * (341.5 / 390.0));
-    CGFloat starCenterX = _landscapeMode ? (w - kSideMargin - 64.67) : round(w * (295.0 / 390.0));
+    CGFloat moreCenterX = w - margin - 17.0;
+    CGFloat starCenterX = w - margin - 64.67;
     CGFloat npBtnCenterY = _landscapeMode ? 22.83 : 36.0;
     _npMoreButton.bounds = CGRectMake(0.0, 0.0, moreW, moreW);
     _npMoreButton.center = CGPointMake(moreCenterX, npBtnCenterY);
     _npStarButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
     _npStarButton.center = CGPointMake(starCenterX, npBtnCenterY);
 
-    CGFloat npTextLeft = _landscapeMode ? kSideMargin : (kSideMargin + 72.0 + 12.0);
+    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 12.0);
     CGFloat npMaxRight = (starCenterX - 11.0) - 6.0;
     CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
     CGFloat titleY = _landscapeMode ? 1.2 : 17.2;
@@ -4554,7 +4537,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _npTitleLabel.frame = CGRectMake(npTextLeft, titleY, npAvailW, titleH);
     _npArtistLabel.frame = CGRectMake(npTextLeft, _landscapeMode ? 23.0 : 37.3, npAvailW, 19.0);
 
-    // Section 2 Header subviews: configurable pills (height = 38, cornerRadius = 19, x = 32 .. w - 32) + Continue Playing title & subtitle
+    // Section 2 Header subviews: pills stretched evenly across [margin .. w - margin] + Continue Playing title & subtitle
     NSArray<NSNumber *> *activeSlots = [self activePillSlots];
     NSUInteger numPills = activeSlots.count;
     for (NSUInteger i = 0; i < 4; i++) {
@@ -4563,13 +4546,13 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat pillW = _landscapeMode ? 83.0 : 72.5;
     if (numPills > 0) {
         CGFloat pillGap = 12.0;
-        pillW = floor(((w - kSideMargin * 2.0 - pillGap * (numPills - 1)) / (CGFloat)numPills) * 4.0) * 0.25;
+        pillW = floor(((w - margin * 2.0 - pillGap * (numPills - 1)) / (CGFloat)numPills) * 4.0) * 0.25;
         for (NSUInteger idx = 0; idx < numPills; idx++) {
             NSUInteger slot = [activeSlots[idx] unsignedIntegerValue];
             UIButton *p = _pillButtons[slot];
             p.hidden = NO;
             p.bounds = CGRectMake(0.0, 0.0, pillW, 38.0);
-            p.center = CGPointMake(kSideMargin + idx * (pillW + pillGap) + pillW * 0.5, 19.0);
+            p.center = CGPointMake(margin + idx * (pillW + pillGap) + pillW * 0.5, 19.0);
         }
     }
     CGSize pillSize = CGSizeMake(pillW, 38.0);
@@ -4603,12 +4586,12 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat doneW = 48.0;
     CGFloat clearW = 48.0;
     CGFloat djW = 120.0;
-    CGFloat rightMargin = w - kSideMargin;
+    CGFloat rightMargin = w - margin;
 
     CGFloat uqTitleMaxW = _isEditMode
-        ? MAX(80.0, rightMargin - doneW - 8.0 - clearW - 8.0 - kSideMargin)
-        : MAX(80.0, rightMargin - editW - (isDJ ? (10.0 + djW) : 0.0) - 8.0 - kSideMargin);
-    _userQueueTitleLabel.frame = CGRectMake(kSideMargin, 3.0, MIN(160.0, uqTitleMaxW), 22.0);
+        ? MAX(80.0, rightMargin - doneW - 8.0 - clearW - 8.0 - margin)
+        : MAX(80.0, rightMargin - editW - (isDJ ? (10.0 + djW) : 0.0) - 8.0 - margin);
+    _userQueueTitleLabel.frame = CGRectMake(margin, 3.0, MIN(160.0, uqTitleMaxW), 22.0);
     if (_isEditMode) {
         _userQueueEditButton.hidden = YES;
         _userQueueDoneButton.hidden = NO;
@@ -4631,8 +4614,8 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     }
 
     // Section 2B ("Continue Playing" + "From ...") header subviews:
-    _continueTitleLabel.frame = CGRectMake(kSideMargin, 0.0, w - kSideMargin * 2.0 - (hasUserQueue ? 0.0 : (isDJ ? 180.0 : 60.0)), 21.0);
-    _continueSubtitleLabel.frame = CGRectMake(kSideMargin, 20.2, w - kSideMargin * 2.0, 17.0);
+    _continueTitleLabel.frame = CGRectMake(margin, 0.0, w - margin * 2.0 - (hasUserQueue ? 0.0 : (isDJ ? 180.0 : 60.0)), 21.0);
+    _continueSubtitleLabel.frame = CGRectMake(margin, 20.2, w - margin * 2.0, 17.0);
     if (!_activeAutoplayToggleAnimation) {
         _continueSubtitleLabel.hidden = (_isEditMode && !hasUserQueue) || (!hasContinue || queueEmpty);
     }
@@ -4665,20 +4648,20 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _nextDJSetContinueButton.hidden = YES;
     }
 
-    // Section 0 Header subviews: "History" + "Clear" matching "Queue" + "Clear" (x = 32 .. w - 32)
-    _historyTitleLabel.frame = CGRectMake(kSideMargin, 3.0, 140.0, 22.0);
+    // Section 0 Header subviews: "History" + "Clear" aligned to [margin .. w - margin]
+    _historyTitleLabel.frame = CGRectMake(margin, 3.0, 140.0, 22.0);
     _historyClearButton.hidden = (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks || _historyItems.count == 0);
-    _historyClearButton.frame = CGRectMake(w - kSideMargin - 56.0, -8.33, 56.0, 44.0);
+    _historyClearButton.frame = CGRectMake(w - margin - 56.0, -8.33, 56.0, 44.0);
 
     [self layoutRowViews:_historyRowViews pitch:kHistoryRowPitch width:w skipDragging:NO];
     [self layoutRowViews:_userQueueRowViews pitch:kQueueRowPitch width:w skipDragging:YES];
     if (hasUserQueue) {
         CGFloat addRowY = _userQueueRowViews.count * kQueueRowPitch;
         _addSongsRowControl.frame = CGRectMake(0.0, addRowY, w, kAddSongsRowHeight);
-        _addSongsPlusBox.frame = CGRectMake(kSideMargin, 0.0, 48.0, 48.0);
+        _addSongsPlusBox.frame = CGRectMake(margin, 0.0, 48.0, 48.0);
         _addSongsPlusIcon.frame = _addSongsPlusBox.frame;
-        CGFloat addTextLeft = kSideMargin + 48.0 + 12.0;
-        _addSongsLabel.frame = CGRectMake(addTextLeft, 13.0, w - addTextLeft - kSideMargin, 22.0);
+        CGFloat addTextLeft = margin + 48.0 + 12.0;
+        _addSongsLabel.frame = CGRectMake(addTextLeft, 13.0, w - addTextLeft - margin, 22.0);
     }
     [self layoutRowViews:_queueRowViews pitch:kQueueRowPitch width:w skipDragging:YES];
 
@@ -4714,8 +4697,13 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (void)layoutRowViews:(NSArray<SGRQueueRowView *> *)rows pitch:(CGFloat)pitch width:(CGFloat)w skipDragging:(BOOL)skipDragging {
+    CGFloat margin = [self sideMargin];
     for (NSUInteger i = 0; i < rows.count; i++) {
         SGRQueueRowView *row = rows[i];
+        if (fabs(row.sideMargin - margin) >= 0.25) {
+            row.sideMargin = margin;
+            [row setNeedsLayout];
+        }
         if (skipDragging && row == _draggingRow) continue;
         CGRect f = CGRectMake(0.0, i * pitch, w, pitch);
         if (!CGRectEqualToRect(row.frame, f)) row.frame = f;
@@ -4723,7 +4711,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (CGFloat)pillsBarTopDocY {
-    return kContinueHeaderDocY; // 87.0 pt in both Portrait (screenY = 167.0) and Landscape (screenY = 139.0)
+    return _landscapeMode ? kContinueHeaderDocY : 0.0;
 }
 
 - (CGFloat)firstSectionHeaderOffset {
@@ -4836,14 +4824,19 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, rowCountForClip * kQueueRowPitch);
     }
 
-    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising 4-pill bar / header
+    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising pill bar / header (Landscape only)
     CGFloat topPinnedBoundary = hasPills ? pillsPinDocY : subHeaderPinTop;
-    CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
-    CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
-    CGFloat npClipH = MAX(0.0, npClipBottomDocY - npClipTopDocY);
-    _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
-    _nowPlayingClipView.hidden = (npClipH <= 0.5);
-    _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
+    if (_landscapeMode) {
+        CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
+        CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
+        CGFloat npClipH = MAX(0.0, npClipBottomDocY - npClipTopDocY);
+        _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
+        _nowPlayingClipView.hidden = (npClipH <= 0.5);
+        _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
+    } else {
+        _nowPlayingClipView.hidden = YES;
+        _nowPlayingClipView.frame = CGRectZero;
+    }
 
     // 4. Section 0: History Sticky Header & Sharp Row Clip
     if (histH > 0.0 && scrollY < -0.5) {
@@ -4855,7 +4848,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _historyHeaderView.frame = CGRectMake(0.0, histHeaderDocY, w, kHistoryHeaderHeight);
 
         CGFloat histClipTopDocY = histHeaderDocY + kHistoryHeaderClipOffset;
-        CGFloat histClipBottomDocY = MIN(kNowPlayingDocY - 4.0, topPinnedBoundary);
+        CGFloat histClipBottomDocY = _landscapeMode ? MIN(kNowPlayingDocY - 4.0, topPinnedBoundary) : (topPinnedBoundary - 4.0);
         CGFloat clipH = MAX(0.0, histClipBottomDocY - histClipTopDocY);
         _historyRowsClipView.frame = CGRectMake(0.0, histClipTopDocY, w, clipH);
 
@@ -4975,34 +4968,23 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
 #pragma mark - Configurable Playback Mode Bar & Actions
 
-- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol isTransitions:(BOOL)isTransitions {
+- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol text:(NSString *)text isTransitions:(BOOL)isTransitions {
     CGSize sz = pill.bounds.size;
     if (sz.width < 10.0 || sz.height < 10.0) {
         CGFloat w = MAX(320.0, self.bounds.size.width);
-        sz = CGSizeMake(floor(((w - kSideMargin * 2.0 - 36.0) / 4.0) * 2.0) * 0.5, 38.0);
+        CGFloat margin = [self sideMargin];
+        NSUInteger count = MAX((NSUInteger)1, [self activePillSlots].count);
+        CGFloat gap = 12.0;
+        sz = CGSizeMake(floor(((w - margin * 2.0 - gap * (count - 1)) / (CGFloat)count) * 4.0) * 0.25, 38.0);
     }
-    UIImage *bgImg = SGRRenderPillCapsuleImage(sz, active, symbol, isTransitions);
+    UIImage *bgImg = SGRRenderPillCapsuleImage(sz, active, symbol, text, isTransitions);
     [pill setBackgroundImage:bgImg forState:UIControlStateNormal];
     [pill setBackgroundImage:bgImg forState:UIControlStateHighlighted];
     [pill setImage:nil forState:UIControlStateNormal];
 }
 
-- (UIMenu *)customizeMenuForPillSlot:(NSUInteger)slot {
-    SGRQueuePillKind currentKind = SGRQueuePillKindForSlot(slot);
-    NSArray<NSString *> *names = SGRQueuePillNames();
-    NSMutableArray<UIMenuElement *> *actions = [NSMutableArray arrayWithCapacity:names.count];
-    __weak typeof(self) weakSelf = self;
-    for (NSUInteger k = 0; k < names.count; k++) {
-        NSString *name = names[k];
-        BOOL isSel = ((NSUInteger)currentKind == k);
-        UIAction *act = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(__unused __kindof UIAction *action) {
-            SGRSetQueuePillKindForSlot(slot, (SGRQueuePillKind)k);
-            [weakSelf handlePillsChanged:nil];
-        }];
-        act.state = isSel ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [actions addObject:act];
-    }
-    return [UIMenu menuWithTitle:[NSString stringWithFormat:@"Button %lu", (unsigned long)(slot + 1)] children:actions];
+- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol isTransitions:(BOOL)isTransitions {
+    [self stylePill:pill active:active symbol:symbol text:nil isTransitions:isTransitions];
 }
 
 - (void)updatePlaybackPillsWithState:(SPTPlayerState *)state {
@@ -5078,11 +5060,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
                         [strongSelf updatePlaybackPillsWithState:SGPlayerState()];
                         [strongSelf updatePillTimerForVisibility];
                     });
-                    NSMutableArray<UIMenuElement *> *menuElements = [NSMutableArray arrayWithArray:timerMenu.children];
-                    if (!podcastMode) {
-                        [menuElements addObject:[self customizeMenuForPillSlot:slot]];
-                    }
-                    pill.menu = [UIMenu menuWithTitle:@"" children:menuElements];
+                    pill.menu = [UIMenu menuWithTitle:@"" children:timerMenu.children];
                 }
                 pill.accessibilityLabel = @"Sleep Timer";
                 pill.accessibilityValue = sleepSummary.length ? sleepSummary : (timerActive ? @"On" : @"Off");
@@ -5090,23 +5068,32 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
                 break;
             }
             case SGRQueuePillSpeedPitch: {
+                if (_isPodcastMode) {
+                    double speed = 1.0;
+                    if (state && [state respondsToSelector:@selector(playbackSpeed)] && state.playbackSpeed > 0.01) {
+                        speed = state.playbackSpeed;
+                    } else if (SGPlayerState() && [SGPlayerState() respondsToSelector:@selector(playbackSpeed)] && SGPlayerState().playbackSpeed > 0.01) {
+                        speed = SGPlayerState().playbackSpeed;
+                    }
+                    NSString *speedText = (fabs(speed - round(speed)) < 0.05)
+                        ? [NSString stringWithFormat:@"%.0fx", speed]
+                        : [NSString stringWithFormat:@"%.1fx", speed];
+                    BOOL spActive = fabs(speed - 1.0) >= 0.05;
+                    [self stylePill:pill active:spActive symbol:nil text:speedText isTransitions:NO];
+                    pill.showsMenuAsPrimaryAction = NO;
+                    pill.menu = nil;
+                    pill.accessibilityLabel = @"Playback speed";
+                    pill.accessibilityValue = speedText;
+                    break;
+                }
                 BOOL spActive = (SGPlayerSpeedAllowed() && fabs(SGPlayerSpeed() - 1.0) >= 0.01) ||
                                 (SGPlayerPitchAvailable() && SGPlayerPitch() != 0) ||
                                 (SGPlayerReverb() > 0);
-                [self stylePill:pill active:spActive symbol:@"slider.horizontal.3" isTransitions:NO];
+                [self stylePill:pill active:spActive symbol:@"slider.horizontal.3" text:nil isTransitions:NO];
                 pill.showsMenuAsPrimaryAction = NO;
                 pill.menu = nil;
                 pill.accessibilityLabel = @"Speed and pitch";
                 pill.accessibilityValue = spActive ? @"Active" : @"Normal";
-                break;
-            }
-            case SGRQueuePillLyricsSource: {
-                BOOL lsActive = (SGLyricsChosenSource(SGKaraokePlayingTrack()) != nil);
-                [self stylePill:pill active:lsActive symbol:@"quote.bubble" isTransitions:NO];
-                pill.showsMenuAsPrimaryAction = NO;
-                pill.menu = nil;
-                pill.accessibilityLabel = @"Lyrics source";
-                pill.accessibilityValue = lsActive ? @"Custom" : @"Default";
                 break;
             }
             case SGRQueuePillNone:
@@ -5139,10 +5126,11 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         case SGRQueuePillSleepTimer:
             break;
         case SGRQueuePillSpeedPitch:
-            SGPlayerShowSpeedPitchPanel(pill);
-            break;
-        case SGRQueuePillLyricsSource:
-            SGRPlayerShowLyricsSourcePanel(pill);
+            if (_isPodcastMode) {
+                SGRPlayerTriggerPodcastSpeed();
+            } else {
+                SGPlayerShowSpeedPitchPanel(pill);
+            }
             break;
         case SGRQueuePillNone:
             break;
@@ -5183,7 +5171,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
 - (void)animateAutoplayPillVisualTransitionWithState:(SPTPlayerState *)state {
     for (NSUInteger slot = 0; slot < 4; slot++) {
-        if (SGRQueuePillKindForSlot(slot) == SGRQueuePillAutoplay) {
+        if ([self effectivePillKindForSlot:slot] == SGRQueuePillAutoplay) {
             UIButton *pill = _pillButtons[slot];
             [UIView transitionWithView:pill
                               duration:0.18
@@ -5706,9 +5694,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
         cardY = round(((hostBounds.size.height - cardH) * 0.5) * 3.0) / 3.0;
     } else {
         cardX = round((w - cardW) * 0.5 * 3.0) / 3.0;
-        // In Apple Music @ 390x844, card spans screenY = 354.00 .. 502.33 pt (height 148.33 pt)
-        CGPoint originInHost = [self convertPoint:CGPointMake(0.0, 300.0) toView:hostView];
-        cardY = round(originInHost.y * 3.0) / 3.0;
+        cardY = round(((hostBounds.size.height - cardH) * 0.5) * 3.0) / 3.0;
         cardY = MAX(16.0, MIN(hostBounds.size.height - cardH - 16.0, cardY));
     }
     CGRect cardRect = CGRectMake(cardX, cardY, cardW, cardH);
@@ -6570,17 +6556,6 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 }
 
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
-    for (NSUInteger i = 0; i < 4; i++) {
-        if (interaction.view == _pillButtons[i]) {
-            if (_isPodcastMode || _pillButtons[i].showsMenuAsPrimaryAction) return nil;
-            NSUInteger slot = i;
-            __weak typeof(self) weakSelf = self;
-            return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu * _Nullable(__unused NSArray<UIMenuElement *> *suggested) {
-                return [weakSelf customizeMenuForPillSlot:slot];
-            }];
-        }
-    }
-
     if (interaction.view == _nowPlayingCard) {
         CGPoint ptInDetails = [_nowPlayingCard convertPoint:location toView:_npDetailsView];
         if (CGRectContainsPoint(CGRectInset(_npMoreButton.frame, -10.0, -10.0), ptInDetails)) {
