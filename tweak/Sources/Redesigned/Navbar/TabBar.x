@@ -390,13 +390,14 @@ static UIView *platterIn(UIView *bar) {
     UIView *source = self.sources[index];
     BOOL again = item == self.shown;
     self.shown = item;
-    // On the minimized bar the leading circle brings the whole bar back, as the Music app's does; tapping the
-    // trailing Search circle while already on Search does the same, and tapping it from another tab switches to
-    // Search and unsandwiches. Passed on when already active, the tap would take Spotify's stack to its root.
-    BOOL leading = self.stockBar && objc_getAssociatedObject(self.stockBar, &kBarKey) == self;
+    // On the minimized bar, tapping a tab that is already active (or the lone circle if unsplit) brings the
+    // whole bar back without repassing the tap to Spotify's stack (which would pop to root). Tapping an inactive
+    // tab (e.g. tapping Home while on Search, or Search while on Home) forwards the tap and unsandwiches.
+    SGRSystemTabBar *apartBar = self.stockBar ? objc_getAssociatedObject(self.stockBar, &kApartBarKey) : nil;
+    BOOL hasApart = apartBar && !apartBar.hidden && apartBar.sources.count > 0;
     UIView *lit = SGRNavbarLitTab();
     BOOL active = (lit && source == lit) || (!lit && isActive(source));
-    if (sg_minimized && (again || leading || active)) {
+    if (sg_minimized && (again || active || !hasApart)) {
         SGRSetTabBarMinimized(NO, YES);
         return;
     }
@@ -637,7 +638,7 @@ static void selectActive(SGRSystemTabBar *bar, UIView *active, BOOL minimized) {
     UITabBarItem *item = index == NSNotFound ? nil : bar.items[index];
     UITabBarItem *selected = minimized ? nil : item;
     if (active && bar.selectedItem != selected) bar.selectedItem = selected;
-    if (active && item) bar.shown = item;
+    if (active) bar.shown = item;
 }
 
 // The tab a bar shows selected, when Spotify paints none: a tab of the mod's own.

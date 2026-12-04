@@ -2037,14 +2037,30 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         lead.accessibilityLabel = leadIndex < sources.count ? labelIn(sources[leadIndex]).text : nil;
         if (!lead.onTap) {
             __weak SGRLegacyCircle *weakLead = lead;
-            // As the Music app's circle and TabBar.x's do: a tap on the minimized bar's tab brings the whole bar back and
-            // opens nothing (passed on, the tap would take Spotify's stack to its root).
+            // As the Music app's circle and TabBar.x's do: tapping the minimized bar's active tab brings the
+            // whole bar back without popping Spotify's stack. Tapping an inactive tab switches to it and unsandwiches.
             lead.onTap = ^{
-                if (sg_minimized) {
+                UIView *stock = weakStock;
+                SGRLegacyTabBar *legacy = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
+                SGRLegacyCircle *circle = weakLead;
+                if (sg_minimized && legacy) {
+                    NSUInteger idx = circle.item ? [legacy.items indexOfObject:circle.item] : NSNotFound;
+                    UIView *leadSource = idx != NSNotFound && idx < legacy.sources.count ? legacy.sources[idx] : nil;
+                    UIView *lit = SGRNavbarLitTab();
+                    BOOL hasApart = legacy.apartSource != nil;
+                    BOOL alreadyActive = !legacy.apartSelected && legacy.selectedItem == circle.item;
+                    if (!alreadyActive && leadSource) {
+                        alreadyActive = (lit && leadSource == lit) || (!lit && isActive(leadSource));
+                    }
+                    if (alreadyActive || !hasApart) {
+                        SGRSetTabBarMinimized(NO, YES);
+                        return;
+                    }
+                    tapItem(stock, circle.item);
                     SGRSetTabBarMinimized(NO, YES);
                     return;
                 }
-                tapItem(weakStock, weakLead.item);
+                tapItem(stock, circle.item);
             };
         }
     }
