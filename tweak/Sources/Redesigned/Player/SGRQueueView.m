@@ -3736,7 +3736,7 @@ static inline BOOL SGRIsDJSession(void) {
     CGFloat tbH = 40.0;
     CGFloat bottomPad = _landscapeMode
         ? MAX(16.0, self.safeAreaInsets.bottom + 6.0)
-        : MAX(28.0, self.safeAreaInsets.bottom + 6.0);
+        : 14.0;
     CGFloat tbY = h - tbH - bottomPad;
     _editToolbarView.bounds = CGRectMake(0.0, 0.0, tbW, tbH);
     _editToolbarView.center = CGPointMake(margin + tbW * 0.5, tbY + tbH * 0.5);
@@ -4191,6 +4191,7 @@ static inline BOOL SGRIsDJSession(void) {
     }
 
     [self updateNowPlayingCardWithItem:np subtitle:session.contextSubtitle];
+    [self updatePlaybackPillsWithState:SGPlayerState()];
     [self reconcileTrackRowsAnimated:animateReorder];
     [self setNeedsLayout];
     if (!animateReorder) {

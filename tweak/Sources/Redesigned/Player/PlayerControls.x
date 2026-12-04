@@ -139,10 +139,12 @@ static char kQuietKey, kMovedKey, kHiddenSlotKey;
 
 static void ensureOuterSlotHook(UIView *slot) {
     if (!slot) return;
+    Class cls = slot.class;
+    if (cls == UIView.class || ![[NSBundle bundleForClass:cls].bundlePath hasPrefix:NSBundle.mainBundle.bundlePath]) return;
     static BOOL hooked;
     if (hooked) return;
     hooked = YES;
-    %init(SGRPlayerOuterSlotHooks, SGRPlayerOuterSlot = slot.class);
+    %init(SGRPlayerOuterSlotHooks, SGRPlayerOuterSlot = cls);
 }
 
 static void setSlotHidden(UIView *slot, BOOL hide) {
@@ -151,10 +153,8 @@ static void setSlotHidden(UIView *slot, BOOL hide) {
         ensureOuterSlotHook(slot);
         objc_setAssociatedObject(slot, &kHiddenSlotKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGRPlayerVanish(slot);
-    } else {
-        if (objc_getAssociatedObject(slot, &kHiddenSlotKey)) {
-            objc_setAssociatedObject(slot, &kHiddenSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
+    } else if (objc_getAssociatedObject(slot, &kHiddenSlotKey)) {
+        objc_setAssociatedObject(slot, &kHiddenSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         slot.alpha = 1.0;
         slot.userInteractionEnabled = YES;
         slot.accessibilityElementsHidden = NO;
@@ -224,7 +224,16 @@ void SGRPlayerTriggerPodcastSpeed(void) {
     if (!host) return;
     UIStackView *row = (UIStackView *)SGFindRemembered(host, &kRowKey, ^BOOL(UIView *v) { return SGIsRow(v); });
     UIView *firstSlot = row.arrangedSubviews.firstObject;
-    if (firstSlot) SGRActivate(firstSlot);
+    if (!firstSlot) return;
+    __block UIView *accessibleTarget = nil;
+    SGForEachView(firstSlot, ^(UIView *v) {
+        if (!accessibleTarget && v != firstSlot && v.isAccessibilityElement) accessibleTarget = v;
+    });
+    UIView *target = accessibleTarget ?: (firstSlot.subviews.firstObject ?: firstSlot);
+    BOOL wasA11yHidden = firstSlot.accessibilityElementsHidden;
+    if (wasA11yHidden) firstSlot.accessibilityElementsHidden = NO;
+    SGRActivate(target);
+    if (wasA11yHidden) firstSlot.accessibilityElementsHidden = YES;
 }
 
 #pragma mark - play
@@ -333,6 +342,10 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     // The first state can land after the controls laid out, which left the disc for want of one.
     if (!sg_playGlyph) [sg_controlsHost setNeedsLayout];
     refreshPlayGlyph(YES);
+    if (sg_hideOuter && sg_buttonsHost) {
+        UIStackView *row = (UIStackView *)SGFindRemembered(sg_buttonsHost, &kRowKey, ^BOOL(UIView *v) { return SGIsRow(v); });
+        if (row) hideOuterControls(sg_buttonsHost, row);
+    }
     // Spotify raises its spinner a moment after a state says loading, and drops it a moment after.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSpinnerCheck * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ refreshPlayGlyph(YES); });
 }
