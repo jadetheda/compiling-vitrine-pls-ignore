@@ -162,18 +162,18 @@ static const CGFloat kPortraitDefaultSideMargin = 24.0;     // Spotify portrait 
 static const CGFloat kNowPlayingDocY = 0.0;                 // Landscape Now Playing card origin
 static const CGFloat kNowPlayingHeight = 87.0;              // 72pt thumbnail + 15pt gap below to pills (Landscape)
 static const CGFloat kContinueHeaderDocY = 87.0;            // Landscape Now Playing ends at 87.0
-static const CGFloat kPillsBarHeight = 38.0;                // 4-pill bar height (screenY = 167.0..205.0)
-static const CGFloat kFirstSectionHeaderOffset = 55.0;      // 38pt pills + 17pt gap to first section header (docY = 142.0, screenY = 222.0)
-static const CGFloat kUserQueueHeaderHeight = 43.33;        // Queue header height (docY = 142.0..185.33, Row 0 at screenY = 265.33)
+static const CGFloat kPillsBarHeight = 38.0;                // Quick-action pill bar height
+static const CGFloat kFirstSectionHeaderOffset = 55.0;      // 38pt pills + 17pt gap to first section header
+static const CGFloat kUserQueueHeaderHeight = 43.33;        // Queue header height
 static const CGFloat kAddSongsRowHeight = 48.0;             // "+ Add Songs to Queue" control row height
 static const CGFloat kUserQueueToContinueGap = 26.0;        // Gap between "+ Add Songs to Queue" bottom and "Continue Playing" header
-static const CGFloat kContinueSectionHeaderHeight = 52.0;   // Continue Playing header height when Queue is empty (Row 0 at screenY = 274.0)
-static const CGFloat kContinueAfterQueueHeaderHeight = 52.33; // Continue Playing header height below Queue (Row 0 at screenY = 447.67)
+static const CGFloat kContinueSectionHeaderHeight = 52.0;   // Continue Playing header height when Queue is empty
+static const CGFloat kContinueAfterQueueHeaderHeight = 52.33; // Continue Playing header height below Queue
 static const CGFloat kQueueRowPitch = 56.0;                 // 48pt art + 8pt vertical gap (shared across History, Queue, and Continue Playing)
 static const CGFloat kHistoryHeaderHeight = 43.33;          // Matches kUserQueueHeaderHeight (43.33 pt from header top to first row)
 static const CGFloat kHistoryHeaderClipOffset = 43.33;      // Clips scrolling History rows cleanly at the top edge of Row 0 below "History / Clear"
-static const CGFloat kHistoryRowPitch = 56.0;               // 48pt art + 8pt vertical gap matching Apple Music History rows
-static const CGFloat kHistoryBottomGap = 26.0;              // 26.0 pt gap below last History row to Now Playing card
+static const CGFloat kHistoryRowPitch = 56.0;               // 48pt art + 8pt vertical gap matching History rows
+static const CGFloat kHistoryBottomGap = 26.0;              // 26.0 pt gap below last History row
 static const CGFloat kPortraitHistoryHeaderPinOffset = 0.0; // Portrait pins at top of Queue viewport
 static const CGFloat kHistoryHeaderPushOffDocY = -43.33;    // Rises off-screen as scrollY travels back to 0 pt
 
@@ -3376,7 +3376,7 @@ static inline BOOL SGRIsDJSession(void) {
     _scrollView.backgroundColor = UIColor.clearColor;
     [_viewportClipView addSubview:_scrollView];
 
-    // 3. Section 0: History Rows Clipping Plane (clips at screenY = 110 pt) & Transparent Sticky Header (pins at screenY = 79.0 pt)
+    // 3. Section 0: History Rows Clipping Plane & Transparent Sticky Header
     _historyRowsClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _historyRowsClipView.clipsToBounds = YES;
     _historyRowsClipView.backgroundColor = UIColor.clearColor;
@@ -5693,9 +5693,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
         cardY = round(((hostBounds.size.height - cardH) * 0.5) * 3.0) / 3.0;
     } else {
         cardX = round((w - cardW) * 0.5 * 3.0) / 3.0;
-        // In Apple Music @ 390x844, card spans screenY = 354.00 .. 502.33 pt (height 148.33 pt)
-        CGPoint originInHost = [self convertPoint:CGPointMake(0.0, 300.0) toView:hostView];
-        cardY = round(originInHost.y * 3.0) / 3.0;
+        cardY = round(((hostBounds.size.height - cardH) * 0.5) * 3.0) / 3.0;
         cardY = MAX(16.0, MIN(hostBounds.size.height - cardH - 16.0, cardY));
     }
     CGRect cardRect = CGRectMake(cardX, cardY, cardW, cardH);
