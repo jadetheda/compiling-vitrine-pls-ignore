@@ -142,6 +142,8 @@ void SGRPlayerTriggerPodcastSpeed(void);
 
 // Live context title displayed at the top of Now Playing (HeaderElementsUnit), nil/empty when unavailable.
 NSString *SGRPlayerHeaderContextTitle(void);
+// Syncs whether the center context label in HeaderElementsUnit is hidden while Continue Playing visibly shows it.
+void SGRPlayerSyncHeaderForQueue(BOOL animated);
 // Minimizes the fullscreen Now Playing sheet so an entity page opened beneath it is visible.
 void SGRPlayerMinimizeIfOpen(void);
 

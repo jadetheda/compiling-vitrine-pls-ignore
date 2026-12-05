@@ -5138,6 +5138,21 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     }
 }
 
+- (BOOL)isContextSubtitleVisibleInContinuePlaying {
+    if (_landscapeMode || self.hidden || !SGRPlayerQueueSeparateSections()) return NO;
+    if (_futureItems.count == 0 || _continueHeaderView.hidden || _continueSubtitleLabel.hidden) return NO;
+    if (_activeAutoplayToggleAnimation && _animatingAutoplayFadeOut) return NO;
+    NSString *sub = _continueSubtitleLabel.text;
+    if (!sub.length || ![sub hasPrefix:@"From "]) return NO;
+    CGFloat viewportH = _viewportClipView.bounds.size.height;
+    CGFloat contHdrH = _continueHeaderView.bounds.size.height;
+    if (viewportH < 40.0 || contHdrH < 10.0) return NO;
+    CGFloat contHdrDocY = _continueHeaderView.center.y - contHdrH * 0.5;
+    CGFloat subTopInViewport = (contHdrDocY + CGRectGetMinY(_continueSubtitleLabel.frame)) - _scrollView.contentOffset.y;
+    CGFloat subBotInViewport = subTopInViewport + CGRectGetHeight(_continueSubtitleLabel.frame);
+    return (subBotInViewport >= 6.0 && subTopInViewport <= viewportH - 18.0);
+}
+
 - (void)updateStickyHeadersAndClipping {
     CGFloat w = self.bounds.size.width;
     CGFloat scrollY = _scrollView.contentOffset.y;
@@ -5245,6 +5260,9 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     } else {
         _historyHeaderView.hidden = YES;
         _historyRowsClipView.hidden = YES;
+    }
+    if (!_landscapeMode && self.window != nil) {
+        SGRPlayerSyncHeaderForQueue(YES);
     }
 }
 
