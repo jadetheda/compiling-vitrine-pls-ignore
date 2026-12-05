@@ -556,7 +556,7 @@ static void placeTitleRow(SGRLyricsLayout l) {
     UIView *info = sg_info.viewIfLoaded;
     if (!info) return;
     if (!sg_moving) {
-        info.alpha = (sg_inlineMode == SGRPlayerInlineModeQueue) ? 0.0 : 1.0;
+        info.alpha = (sg_inlineMode == SGRPlayerInlineModeQueue || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
     }
     [SGRowIn(info) layoutIfNeeded];
     CGFloat lift = isStageOpen() ? l.lift : 0, shift = isStageOpen() ? l.shift : 0;
