@@ -55,3 +55,12 @@ void SGRObservePlayerTransition(id owner, void (^began)(id owner), void (^ended)
 void SGRSetCoveringWindow(UIWindow *window);
 BOOL SGRCoveredByWindow(UIView *view);
 extern NSNotificationName const SGRCoveringWindowDidChangeNotification;
+
+#pragma mark - collection (ArtistFollow.x)
+
+// Adds or removes a Spotify entity URL (e.g. spotify:track:...) in the user's collection (Liked Songs),
+// returning YES if Spotify's collection platform was reached.
+BOOL SGRCollectionAddURL(NSURL *url, BOOL showConfirmation);
+BOOL SGRCollectionRemoveURL(NSURL *url, BOOL showConfirmation);
+// One-shot query of whether `url` is currently saved in the user's collection; invokes `completion` on the main queue.
+void SGRCollectionCheckSaved(NSURL *url, void (^completion)(BOOL known, BOOL saved));

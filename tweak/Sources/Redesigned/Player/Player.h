@@ -113,6 +113,60 @@ void SGRPlayerLyricsChanged(void);
 // SGRPlayerLyricsChanged, which is the footer on screen: each layout of a footer asks again.
 @class SGRGlyphButton;
 SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host);
+
+#pragma mark - the queue in the player (PlayerLyrics.x / PlayerFooter.x)
+
+// Whether the player is showing the inline Up Next queue.
+BOOL SGRPlayerQueueOpen(void);
+
+// Toggles the inline queue on and off; transitions directly between lyrics and queue when lyrics are open.
+void SGRPlayerToggleQueue(void);
+
+// Whether the inline queue is open or pending immediate expansion on a rising player.
+BOOL SGRPlayerQueueOpening(void);
+// Expands the player if minimized and opens the inline Up Next queue directly.
+void SGRPlayerOpenQueue(void);
+
+// Notifies footer and visual components that queue state changed.
+void SGRPlayerQueueChanged(void);
+
+
+// The queue glyph of the footer, made on first ask in `host`.
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host);
+// Renders the 38x38 active knockout circle icon for the queue glyph.
+UIImage *SGRPlayerQueueActiveIcon(CGSize size);
+// Triggers Spotify's Connect output switcher sheet from custom surfaces (such as the landscape queue footer).
+void SGRPlayerTriggerConnect(void);
+// Triggers Spotify's native podcast playback speed control popup from custom surfaces.
+void SGRPlayerTriggerPodcastSpeed(void);
+
+// Live context title displayed at the top of Now Playing (HeaderElementsUnit), nil/empty when unavailable.
+NSString *SGRPlayerHeaderContextTitle(void);
+// Minimizes the fullscreen Now Playing sheet so an entity page opened beneath it is visible.
+void SGRPlayerMinimizeIfOpen(void);
+
+
+// Option to enable or opt out of the inline Apple Music style queue inside Now Playing (on by default).
+#define SGRKeyQueueInline @"spotifyglass.redesign.queue.inline"
+static inline BOOL SGRPlayerQueueInlineEnabled(void) {
+    return SGFlag(SGRKeyQueueInline, YES);
+}
+
+// Setting to divide queue into 'Queue' and 'Continue Playing' (on by default) or unify all into 'Queue'.
+#define SGRKeyQueueSeparateSections @"spotifyglass.redesign.queue.separateSections"
+static inline BOOL SGRPlayerQueueSeparateSections(void) {
+    return SGFlag(SGRKeyQueueSeparateSections, YES);
+}
+
+// Choice for upper section in queue: Listening history or previous context tracks.
+#define SGRKeyQueueHistoryMode @"spotifyglass.redesign.queue.historyMode"
+typedef NS_ENUM(NSInteger, SGRQueueHistoryMode) {
+    SGRQueueHistoryModeListeningHistory = 0,
+    SGRQueueHistoryModePreviousTracks = 1,
+};
+static inline SGRQueueHistoryMode SGRPlayerQueueHistoryMode(void) {
+    return (SGRQueueHistoryMode)SGInt(SGRKeyQueueHistoryMode, SGRQueueHistoryModeListeningHistory);
+}
 // An Endless_DJMusicImpl class of the AI DJ's player by its Swift name, under the mangled spelling or the
 // dotted one the trees print; nil when the app has neither.
 static inline Class SGRDJClass(NSString *name) {
@@ -153,16 +207,20 @@ BOOL SGRPlayerConnectVolumeActive(void);
 // Off until switched on, read at launch. The cover's color (a gray one gives the accent back), and a paint of Spotify's
 // bottom stack, which the footer's layout asks for.
 #define SGRKeyPlayerFollowsCover @"spotifyglass.redesign.player.followsCover"
+#define SGRPlayerCoverAccentDidChangeNotification @"SGRPlayerCoverAccentDidChangeNotification"
 BOOL SGRPlayerFollowsCover(void);
+UIColor *SGRPlayerCurrentAccent(void);
 void SGRPlayerSetCoverAccent(UIColor *cover);
 void SGRPlayerPaintCover(UIView *stack);
 
-// Shuffle and repeat left out of the controls (PlayerControls.x), each on its own switch under Hide on the player, the
-// way the Music app keeps them off its main controls. Off until switched on, read at launch. The buttons go by alpha
-// and keep their slots. With one gone, previous, play and next stay where they are, centered; with both gone,
-// previous and next move out a quarter of the row either side of play, as the Music app spaces them (issue #162).
-#define SGRKeyPlayerHideShuffle @"spotifyglass.redesign.player.hideShuffle"
-#define SGRKeyPlayerHideRepeat @"spotifyglass.redesign.player.hideRepeat"
+// Hides the outer player controls (Shuffle & Repeat for music; Sleep Timer & Speed for podcasts) in the
+// bottom player bar across main player, lyrics, and queue, splaying skip controls outward and keeping those
+// controls in the queue header pill bar instead. Applies live.
+#define SGRKeyPlayerHideOuterControls @"spotifyglass.redesign.player.hideOuterControls"
+#define SGRPlayerOuterControlsVisibilityDidChangeNotification @"SGRPlayerOuterControlsVisibilityDidChangeNotification"
+static inline BOOL SGRPlayerHideOuterControlsEnabled(void) {
+    return SGHidden(SGRKeyPlayerHideOuterControls);
+}
 
 // Spotify's icons in the footer row (PlayerFooter.x, DJPlayer.x): Connect and the queue keep Spotify's own glyphs
 // instead of the Music app's, Lyrics and the AI DJ's Queue draw Spotify's Encore glyphs, and the AI DJ's button keeps
@@ -179,15 +237,31 @@ void SGRPlayerRefreshConnect(void);
 // symbol, which is hidden; kept on the button, so a second call hands back the same view. Nil if Spotify has none.
 UIView *SGRPlayerEncoreGlyphIn(SGRGlyphButton *button, NSString *name);
 
-// The lyrics turn sideways with the phone onto a landscape screen of their own (PlayerLandscape.x). On
+// The lyrics or the queue turn sideways with the phone onto a landscape screen of their own (PlayerLandscape.x). On
 // until switched off. Shown or put away by hand for the harness.
 #define SGRKeyLyricsLandscape @"spotifyglass.redesign.lyrics.landscape"
+<<<<<<< HEAD
 // The screen stays on while the lyrics are open and a song plays (PlayerLyrics.x). On until switched off. Applies when the
 // lyrics next open or the player next changes.
 #define SGRKeyLyricsKeepAwake @"spotifyglass.redesign.lyrics.keepAwake"
+=======
+#define SGRKeyQueueLandscape @"spotifyglass.redesign.queue.landscape"
+>>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
 void SGRPlayerShowLandscape(BOOL show);
 // The playing track's lines came in, or turned out to be none: the landscape screen lays out for it.
 void SGRPlayerLandscapeLinesChanged(void);
+// Notifies the landscape screen when inline Lyrics or Queue mode changes.
+void SGRPlayerLandscapeModeChanged(void);
+// Reads or restores the inline Queue's vertical scroll offset across Portrait <-> Landscape rotation.
+CGFloat SGRPlayerQueueScrollOffset(void);
+void SGRPlayerSetQueueScrollOffset(CGFloat offset);
+// Snapshots the portrait Queue bottom transport chrome (progress bar, playback controls, volume slider) for rotation.
+UIView *SGRPlayerSnapshotQueueTransport(void);
+// AI DJ availability and activation across portrait and landscape screens.
+BOOL SGRPlayerDJAvailable(void);
+void SGRPlayerTriggerDJ(void);
+UIView *SGRPlayerFooterRow(void);
+UIView *SGRPlayerHost(void);
 
 // The animated artwork follows the lyrics: blurred behind them (PlayerMotion.x).
 void SGRPlayerMotionLyricsChanged(void);
@@ -278,3 +352,11 @@ void SGRPlayerMenuWatch(UIView *button);
 void SGRPlayerLyricsMenuWatch(UIView *button);
 // The same for the AI DJ's player, whose sheet has rows of its own.
 void SGRDJPlayerMenuWatch(UIView *button);
+// Watches a proxy ⋯ button (Queue's Now Playing mini-card ⋯) so tapping it opens the exact same system menu.
+void SGRPlayerMenuWatchProxy(UIView *button);
+// Opens the Lyrics Source popover anchored to `from`.
+void SGRPlayerShowLyricsSourcePanel(UIView *from);
+// Current Sleep Timer status summary ("Off", "15 min left", "End of Track"...) and whether a timer is active.
+NSString *SGRPlayerSleepTimerSummary(BOOL *activeOut);
+// Builds the Sleep Timer UIMenu (with optional submenu title and post-selection callback).
+UIMenu *SGRPlayerSleepTimerMenu(NSString *title, void (^onChange)(void));
