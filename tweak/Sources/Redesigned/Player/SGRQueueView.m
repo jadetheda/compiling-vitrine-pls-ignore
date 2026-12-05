@@ -3148,7 +3148,7 @@ static inline BOOL SGRIsDJSession(void) {
 }
 @end
 
-static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRemoveDimKey;
+static char kClearPromptDimKey;
 
 @implementation SGRQueueView {
     UIView *_viewportClipView;
@@ -3196,9 +3196,12 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
 
     // Unified Clear Confirmation Prompt Overlay ("Are you sure you want to clear your queue/history?")
     UIControl *_clearPromptOverlay;
-    CAShapeLayer *_clearPromptDimLayer;
+    UIView *_clearPromptDimView;
+    UIView *_clearPromptShadowView;
+    CAShapeLayer *_clearPromptShadowMask;
     UIView *_clearPromptCard;
-    UIVisualEffectView *_clearPromptGlass;
+    UIView *_clearPromptGlass;
+    NSInteger _clearPromptGlassKind;
     UILabel *_clearPromptTitleLabel;
     UIControl *_clearPromptCancelControl;
     UIControl *_clearPromptConfirmControl;
@@ -3787,6 +3790,52 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     btn.backgroundColor = UIColor.clearColor;
     btn.clipsToBounds = NO;
     btn.accessibilityLabel = title;
+    btn.layer.shadowColor = UIColor.blackColor.CGColor;
+    btn.layer.shadowOpacity = 0.28;
+    btn.layer.shadowRadius = 14.0;
+    btn.layer.shadowOffset = CGSizeMake(0.0, 5.0);
+
+    // Translucent frosted glass capsule matching Vitrine clear-prompt translucent glass style
+    UIView *backdrop = nil;
+    if (SGRReduceTransparency()) {
+        backdrop = [[UIView alloc] initWithFrame:CGRectZero];
+        backdrop.backgroundColor = [UIColor colorWithRed:(36.0 / 255.0) green:(36.0 / 255.0) blue:(38.0 / 255.0) alpha:1.0];
+    } else {
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+        UIView *glassLift = [[UIView alloc] initWithFrame:blur.bounds];
+        glassLift.tag = 8892;
+        glassLift.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
+        glassLift.layer.compositingFilter = @"plusL";
+        glassLift.layer.cornerRadius = 22.0;
+        glassLift.layer.cornerCurve = kCACornerCurveContinuous;
+        glassLift.clipsToBounds = YES;
+        glassLift.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        glassLift.userInteractionEnabled = NO;
+        [blur.contentView addSubview:glassLift];
+        backdrop = blur;
+    }
+    backdrop.tag = 8890;
+    backdrop.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    backdrop.layer.cornerRadius = 22.0;
+    backdrop.layer.cornerCurve = kCACornerCurveContinuous;
+    backdrop.layer.borderWidth = 0.50;
+    backdrop.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+    backdrop.clipsToBounds = YES;
+    backdrop.userInteractionEnabled = NO;
+    backdrop.accessibilityElementsHidden = YES;
+    [btn addSubview:backdrop];
+
+    UIView *pressHighlight = [[UIView alloc] initWithFrame:CGRectZero];
+    pressHighlight.tag = 8891;
+    pressHighlight.backgroundColor = UIColor.clearColor;
+    pressHighlight.layer.compositingFilter = @"plusL";
+    pressHighlight.layer.cornerRadius = 22.0;
+    pressHighlight.layer.cornerCurve = kCACornerCurveContinuous;
+    pressHighlight.clipsToBounds = YES;
+    pressHighlight.userInteractionEnabled = NO;
+    pressHighlight.accessibilityElementsHidden = YES;
+    [btn addSubview:pressHighlight];
+
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
     UIImage *icon = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
@@ -3819,7 +3868,25 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
 
     if (outContent) *outContent = stack;
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [btn addTarget:self action:@selector(handleEditPillTouchDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [btn addTarget:self action:@selector(handleEditPillTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     return btn;
+}
+
+- (void)handleEditPillTouchDown:(UIButton *)sender {
+    UIView *hl = [sender viewWithTag:8891];
+    [UIView animateWithDuration:0.10 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        sender.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    } completion:nil];
+}
+
+- (void)handleEditPillTouchUp:(UIButton *)sender {
+    UIView *hl = [sender viewWithTag:8891];
+    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.3 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        sender.transform = CGAffineTransformIdentity;
+        if (hl) hl.backgroundColor = UIColor.clearColor;
+    } completion:nil];
 }
 
 - (UILabel *)createSectionTitleLabelWithText:(NSString *)text {
@@ -3922,10 +3989,26 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _editRemoveButton.bounds = CGRectMake(0.0, 0.0, removeW, tbH);
     _editRemoveButton.center = CGPointMake(moveW + gap + removeW * 0.5, tbH * 0.5);
 
-    UIView *moveGlass = SGRGlassCapsuleInside(_editMoveUpButton, &kEditMoveUpGlassKey, CGSizeMake(moveW, tbH), NO);
-    SGRDarkenGlass(moveGlass, &kEditMoveUpDimKey, tbH * 0.5, SGRBarDim);
-    UIView *removeGlass = SGRGlassCapsuleInside(_editRemoveButton, &kEditRemoveGlassKey, CGSizeMake(removeW, tbH), NO);
-    SGRDarkenGlass(removeGlass, &kEditRemoveDimKey, tbH * 0.5, SGRBarDim);
+    for (UIButton *pill in @[_editMoveUpButton, _editRemoveButton]) {
+        CGFloat r = tbH * 0.5;
+        CGRect b = pill.bounds;
+        pill.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
+        UIView *backdrop = [pill viewWithTag:8890];
+        if (backdrop) {
+            backdrop.frame = b;
+            backdrop.layer.cornerRadius = r;
+            UIView *lift = [backdrop viewWithTag:8892];
+            if (lift) {
+                lift.frame = backdrop.bounds;
+                lift.layer.cornerRadius = r;
+            }
+        }
+        UIView *hl = [pill viewWithTag:8891];
+        if (hl) {
+            hl.frame = b;
+            hl.layer.cornerRadius = r;
+        }
+    }
 }
 
 - (void)handleToggleEditModeTap {
@@ -3988,6 +4071,10 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     CGFloat targetAlpha = hasSelection ? 1.0 : 0.38;
     _editMoveUpButton.enabled = hasSelection;
     _editRemoveButton.enabled = hasSelection;
+    if (!hasSelection) {
+        [self handleEditPillTouchUp:_editMoveUpButton];
+        [self handleEditPillTouchUp:_editRemoveButton];
+    }
     _editMoveUpButton.alpha = 1.0;
     _editRemoveButton.alpha = 1.0;
     void (^apply)(void) = ^{
@@ -4394,10 +4481,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     if (!newWindow) {
         if (_isEditMode) [self setEditMode:NO animated:NO];
         [self resetAutoplayToggleAnimationState];
-        if (_clearPromptOverlay) {
-            _clearPromptOverlay.hidden = YES;
-            [_clearPromptOverlay removeFromSuperview];
-        }
+        [self hideClearPromptImmediately];
         if (_draggingRow || _dragSnapshotView) {
             _draggingRow.alpha = 1.0;
             _draggingRow = nil;
@@ -4412,8 +4496,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _transitionArtHidden = hidden;
     _npArtView.alpha = hidden ? 0.0 : 1.0;
     if (hidden && _clearPromptOverlay && !_clearPromptOverlay.hidden) {
-        _clearPromptOverlay.hidden = YES;
-        [_clearPromptOverlay removeFromSuperview];
+        [self hideClearPromptImmediately];
     }
 }
 
@@ -6174,7 +6257,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
                                           action:(SEL)action
                                         outLabel:(UILabel * __strong *)outLabel {
     UIControl *ctrl = [[UIControl alloc] initWithFrame:frame];
-    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
+    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
     ctrl.layer.cornerRadius = frame.size.height * 0.5;
     ctrl.layer.cornerCurve = kCACornerCurveContinuous;
     ctrl.clipsToBounds = YES;
@@ -6213,7 +6296,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
 - (void)handlePromptCapsuleTouchDown:(UIControl *)sender {
     UIView *hl = [sender viewWithTag:8881];
     [UIView animateWithDuration:0.08 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     } completion:nil];
 }
 
@@ -6239,9 +6322,61 @@ static UIColor *SGRQueueClearCoralColor(void) {
     if (!ctrl) return;
     ctrl.transform = CGAffineTransformIdentity;
     ctrl.alpha = 1.0;
-    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
+    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
     UIView *hl = [ctrl viewWithTag:8881];
     if (hl) hl.backgroundColor = UIColor.clearColor;
+}
+
+- (void)ensureClearPromptGlassMaterial {
+    if (!_clearPromptCard) return;
+    NSInteger targetKind = SGRReduceTransparency() ? 2 : (SGUseLegacyGlass() ? 1 : 0);
+    if (_clearPromptGlass && _clearPromptGlassKind == targetKind) {
+        if (_clearPromptGlass.superview != _clearPromptCard || _clearPromptCard.subviews.firstObject != _clearPromptGlass) {
+            [_clearPromptCard insertSubview:_clearPromptGlass atIndex:0];
+        }
+        return;
+    }
+    if (_clearPromptGlass) {
+        [_clearPromptGlass removeFromSuperview];
+        _clearPromptGlass = nil;
+    }
+    _clearPromptGlassKind = targetKind;
+    if (targetKind == 2) {
+        UIView *solid = [[UIView alloc] initWithFrame:_clearPromptCard.bounds];
+        solid.backgroundColor = [UIColor colorWithRed:(36.0 / 255.0) green:(36.0 / 255.0) blue:(38.0 / 255.0) alpha:1.0];
+        _clearPromptGlass = solid;
+    } else if (targetKind == 1) {
+        SGLegacyGlassView *legacy = [[SGLegacyGlassView alloc] initWithFrame:_clearPromptCard.bounds];
+        legacy.blurRadius = 10.0;
+        _clearPromptGlass = legacy;
+    } else {
+        // Real iOS 26 Liquid Glass (UIGlassEffectStyleRegular via SGGlassEffect()), matching Apple Music's clear prompt
+        _clearPromptGlass = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
+    }
+    _clearPromptGlass.frame = _clearPromptCard.bounds;
+    _clearPromptGlass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _clearPromptGlass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    _clearPromptGlass.userInteractionEnabled = NO;
+    _clearPromptGlass.accessibilityElementsHidden = YES;
+    [_clearPromptCard insertSubview:_clearPromptGlass atIndex:0];
+    SGShapeGlass(_clearPromptGlass, 32.0, NO);
+    SGRDarkenGlass(_clearPromptGlass, &kClearPromptDimKey, 32.0, SGRBarDim);
+}
+
+- (void)hideClearPromptImmediately {
+    if (!_clearPromptOverlay) return;
+    _clearPromptGeneration++;
+    _clearPromptOverlay.userInteractionEnabled = NO;
+    _clearPromptOverlay.hidden = YES;
+    _clearPromptCard.transform = CGAffineTransformIdentity;
+    _clearPromptShadowView.transform = CGAffineTransformIdentity;
+    SGRShowGlass(_clearPromptGlass, NO);
+    _clearPromptDimView.alpha = 0.0;
+    _clearPromptShadowView.alpha = 0.0;
+    _clearPromptTitleLabel.alpha = 0.0;
+    _clearPromptCancelControl.alpha = 0.0;
+    _clearPromptConfirmControl.alpha = 0.0;
+    [_clearPromptOverlay removeFromSuperview];
 }
 
 - (void)layoutClearPromptOverlay {
@@ -6266,20 +6401,35 @@ static UIColor *SGRQueueClearCoralColor(void) {
     }
     CGRect cardRect = CGRectMake(cardX, cardY, cardW, cardH);
 
-    if (_clearPromptDimLayer) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _clearPromptDimLayer.frame = hostBounds;
-        _clearPromptDimLayer.path = [UIBezierPath bezierPathWithRect:hostBounds].CGPath;
-        [CATransaction commit];
+    if (_clearPromptDimView) {
+        _clearPromptDimView.frame = hostBounds;
+    }
+    if (_clearPromptShadowView) {
+        CGAffineTransform savedShadowTx = _clearPromptShadowView.transform;
+        _clearPromptShadowView.transform = CGAffineTransformIdentity;
+        _clearPromptShadowView.frame = cardRect;
+        CGRect sb = _clearPromptShadowView.bounds;
+        UIBezierPath *cardPath = [UIBezierPath bezierPathWithRoundedRect:sb cornerRadius:32.0];
+        _clearPromptShadowView.layer.shadowPath = cardPath.CGPath;
+        if (_clearPromptShadowMask) {
+            UIBezierPath *maskPath = [UIBezierPath bezierPathWithRect:CGRectInset(sb, -72.0, -72.0)];
+            [maskPath appendPath:cardPath];
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            _clearPromptShadowMask.frame = sb;
+            _clearPromptShadowMask.path = maskPath.CGPath;
+            [CATransaction commit];
+        }
+        _clearPromptShadowView.transform = savedShadowTx;
     }
 
     CGAffineTransform savedTx = _clearPromptCard.transform;
     _clearPromptCard.transform = CGAffineTransformIdentity;
     _clearPromptCard.frame = cardRect;
-    _clearPromptCard.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_clearPromptCard.bounds cornerRadius:32.0].CGPath;
     if (_clearPromptGlass) {
         _clearPromptGlass.frame = _clearPromptCard.bounds;
+        SGShapeGlass(_clearPromptGlass, 32.0, NO);
+        SGRDarkenGlass(_clearPromptGlass, &kClearPromptDimKey, 32.0, SGRBarDim);
     }
     _clearPromptTitleLabel.frame = CGRectMake(28.0, 24.0, cardW - 56.0, 46.0);
     [self layoutClearPromptButtonsForCardWidth:cardW];
@@ -6296,46 +6446,37 @@ static UIColor *SGRQueueClearCoralColor(void) {
     CGFloat cardH = 146.0;
 
     if (!_clearPromptOverlay) {
+        _clearPromptGlassKind = -1;
         _clearPromptOverlay = [[UIControl alloc] initWithFrame:hostView.bounds];
         _clearPromptOverlay.backgroundColor = UIColor.clearColor;
         _clearPromptOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [_clearPromptOverlay addTarget:self action:@selector(handleCancelClearPromptTap) forControlEvents:UIControlEventTouchUpInside];
 
         // Soft uniform dim backdrop preserving vibrant cover translucency
-        _clearPromptDimLayer = [CAShapeLayer layer];
-        _clearPromptDimLayer.fillColor = [UIColor colorWithWhite:0.0 alpha:0.28].CGColor;
-        [_clearPromptOverlay.layer addSublayer:_clearPromptDimLayer];
+        _clearPromptDimView = [[UIView alloc] initWithFrame:hostView.bounds];
+        _clearPromptDimView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
+        _clearPromptDimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _clearPromptDimView.userInteractionEnabled = NO;
+        [_clearPromptOverlay addSubview:_clearPromptDimView];
+
+        _clearPromptShadowView = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, cardW, cardH)];
+        _clearPromptShadowView.backgroundColor = UIColor.clearColor;
+        _clearPromptShadowView.clipsToBounds = NO;
+        _clearPromptShadowView.userInteractionEnabled = NO;
+        _clearPromptShadowView.layer.shadowColor = UIColor.blackColor.CGColor;
+        _clearPromptShadowView.layer.shadowOpacity = 0.24;
+        _clearPromptShadowView.layer.shadowRadius = 22.0;
+        _clearPromptShadowView.layer.shadowOffset = CGSizeMake(0.0, 8.0);
+        _clearPromptShadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_clearPromptShadowView.bounds cornerRadius:32.0].CGPath;
+        _clearPromptShadowMask = [CAShapeLayer layer];
+        _clearPromptShadowMask.fillRule = kCAFillRuleEvenOdd;
+        _clearPromptShadowView.layer.mask = _clearPromptShadowMask;
+        [_clearPromptOverlay addSubview:_clearPromptShadowView];
 
         _clearPromptCard = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, cardW, cardH)];
         _clearPromptCard.backgroundColor = UIColor.clearColor;
         _clearPromptCard.clipsToBounds = NO;
         _clearPromptCard.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        _clearPromptCard.layer.shadowColor = UIColor.blackColor.CGColor;
-        _clearPromptCard.layer.shadowOpacity = 0.40;
-        _clearPromptCard.layer.shadowRadius = 28.0;
-        _clearPromptCard.layer.shadowOffset = CGSizeMake(0.0, 12.0);
-        _clearPromptCard.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_clearPromptCard.bounds cornerRadius:32.0].CGPath;
-
-        // Rich dark blur matching Apple Music alert card material without harsh white borders or plusL film
-        UIVisualEffect *cardEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark];
-        _clearPromptGlass = [[UIVisualEffectView alloc] initWithEffect:cardEffect];
-        _clearPromptGlass.frame = _clearPromptCard.bounds;
-        _clearPromptGlass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        _clearPromptGlass.layer.cornerRadius = 32.0;
-        _clearPromptGlass.layer.cornerCurve = kCACornerCurveContinuous;
-        _clearPromptGlass.layer.borderWidth = 0.0;
-        _clearPromptGlass.clipsToBounds = YES;
-        _clearPromptGlass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        [_clearPromptCard addSubview:_clearPromptGlass];
-
-        UIView *cardTintOverlay = [[UIView alloc] initWithFrame:_clearPromptCard.bounds];
-        cardTintOverlay.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.25];
-        cardTintOverlay.layer.cornerRadius = 32.0;
-        cardTintOverlay.layer.cornerCurve = kCACornerCurveContinuous;
-        cardTintOverlay.clipsToBounds = YES;
-        cardTintOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        cardTintOverlay.userInteractionEnabled = NO;
-        [_clearPromptGlass.contentView addSubview:cardTintOverlay];
 
         _clearPromptTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(28.0, 24.0, cardW - 56.0, 46.0)];
         _clearPromptTitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -6371,6 +6512,8 @@ static UIColor *SGRQueueClearCoralColor(void) {
         [_clearPromptOverlay addSubview:_clearPromptCard];
     }
 
+    [self ensureClearPromptGlassMaterial];
+
     NSString *promptText = isHistory ? @"Are you sure you want to clear\nyour history?"
                                      : @"Are you sure you want to clear\nyour queue?";
     NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
@@ -6399,20 +6542,37 @@ static UIColor *SGRQueueClearCoralColor(void) {
         [hostView addSubview:_clearPromptOverlay];
     }
     _clearPromptCard.transform = CGAffineTransformIdentity;
+    _clearPromptShadowView.transform = CGAffineTransformIdentity;
     [self layoutClearPromptOverlay];
     _clearPromptOverlay.userInteractionEnabled = YES;
     _clearPromptOverlay.hidden = NO;
-    _clearPromptOverlay.alpha = 0.0;
+    _clearPromptOverlay.alpha = 1.0;
+
+    // Fade UIGlassEffect via SGRShowGlass (effect nil -> SGGlassEffect) rather than parent alpha
+    SGRShowGlass(_clearPromptGlass, NO);
+    _clearPromptDimView.alpha = 0.0;
+    _clearPromptShadowView.alpha = 0.0;
+    _clearPromptTitleLabel.alpha = 0.0;
+    _clearPromptCancelControl.alpha = 0.0;
+    _clearPromptConfirmControl.alpha = 0.0;
     // Matches Apple Music's exact 1.09x -> 1.00x alert entrance scale
-    _clearPromptCard.transform = CGAffineTransformMakeScale(1.09, 1.09);
+    CGAffineTransform enterScale = CGAffineTransformMakeScale(1.09, 1.09);
+    _clearPromptCard.transform = enterScale;
+    _clearPromptShadowView.transform = enterScale;
     [hostView bringSubviewToFront:_clearPromptOverlay];
 
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [gen impactOccurred];
 
     [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut animations:^{
-        self->_clearPromptOverlay.alpha = 1.0;
+        SGRShowGlass(self->_clearPromptGlass, YES);
+        self->_clearPromptDimView.alpha = 1.0;
+        self->_clearPromptShadowView.alpha = 1.0;
+        self->_clearPromptTitleLabel.alpha = 1.0;
+        self->_clearPromptCancelControl.alpha = 1.0;
+        self->_clearPromptConfirmControl.alpha = 1.0;
         self->_clearPromptCard.transform = CGAffineTransformIdentity;
+        self->_clearPromptShadowView.transform = CGAffineTransformIdentity;
     } completion:nil];
 }
 
@@ -6433,11 +6593,17 @@ static UIColor *SGRQueueClearCoralColor(void) {
     NSUInteger gen = ++_clearPromptGeneration;
     // Matches Apple Music's exact 1.00x pure fade-out dismissal over 0.20s (no scale shrinking)
     [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-        self->_clearPromptOverlay.alpha = 0.0;
+        SGRShowGlass(self->_clearPromptGlass, NO);
+        self->_clearPromptDimView.alpha = 0.0;
+        self->_clearPromptShadowView.alpha = 0.0;
+        self->_clearPromptTitleLabel.alpha = 0.0;
+        self->_clearPromptCancelControl.alpha = 0.0;
+        self->_clearPromptConfirmControl.alpha = 0.0;
     } completion:^(__unused BOOL finished) {
         if (self->_clearPromptGeneration == gen) {
             self->_clearPromptOverlay.hidden = YES;
             self->_clearPromptCard.transform = CGAffineTransformIdentity;
+            self->_clearPromptShadowView.transform = CGAffineTransformIdentity;
             [self->_clearPromptOverlay removeFromSuperview];
         }
         if (completion) completion();
