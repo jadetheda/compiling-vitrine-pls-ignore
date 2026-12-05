@@ -49,8 +49,8 @@ static const CGFloat kLyricsGlyphSize = 20;
 static const CGFloat kSpotifyQuoteVisualScale = 0.875;
 // Filled and at full strength while the lyrics are up, the way the Music app marks the control that is on.
 static NSString *const kLyricsSymbol = @"quote.bubble", *const kLyricsSymbolOpen = @"quote.bubble.fill";
-// Where the three glyphs sit, as parts of the footer's width.
-static const CGFloat kLeading = 0.2, kMiddle = 0.5, kTrailing = 0.8;
+// Where the three glyphs sit, as parts of the footer's width (matching Apple Music's ~80.7 pt inset from edges).
+static const CGFloat kLeading = 0.207, kMiddle = 0.5, kTrailing = 0.793;
 static const CGFloat kGlyphMaxWidth = 30;
 
 // Issue #54: Spotify ends its bottom stack 61pt above the screen's bottom (01.txt:127, 576.67 + 236 of
@@ -73,8 +73,10 @@ static NSString *const kConnectSymbol = @"airplayaudio", *const kQueueSymbol = @
 static NSString *const kSharedAudioSymbol = @"person.2.fill";
 
 static char kEncoreKey, kEncoreNameKey;
-static char kConnectKey, kShareKey, kTrimmerKey, kSharedByKey, kQueueKey, kQueueIconKey, kLyricsGlyphKey, kReachKey, kRowKey;
+static char kConnectKey, kShareKey, kTrimmerKey, kSharedByKey, kQueueKey, kLyricsGlyphKey, kQueueGlyphKey, kReachKey, kRowKey;
 static __weak SGRGlyphButton *sg_lyricsGlyph;
+static __weak SGRGlyphButton *sg_queueGlyph;
+static __weak UIView *sg_footerRow;
 
 // The view the footer's stack view arranges around `view`.
 static UIView *arrangedAround(UIView *view, UIView *host) {
@@ -168,10 +170,12 @@ void SGRPlayerLyricsChanged(void) {
     void (^mark)(void) = ^{
         glyph.enabled = enabled;
         glyph.glyph.tintColor = open ? SGRPrimary() : SGRSecondary();
-        // The Spotify symbols are opt-in. With the preference off, keep the
-        // original Apple quote.bubble / quote.bubble.fill glyph visible.
         if (SGRPlayerSpotifyIcons())
             SGRPlayerEncoreGlyphIn(glyph, open ? @"quoteActive" : @"quote");
+        glyph.backgroundColor = open ? [UIColor colorWithWhite:1.0 alpha:0.18] : UIColor.clearColor;
+        glyph.layer.cornerRadius = glyph.bounds.size.height > 0 ? glyph.bounds.size.height / 2.0 : 22.0;
+        glyph.clipsToBounds = YES;
+        ((SPTEncoreIconView *)objc_getAssociatedObject(glyph, &kEncoreKey)).foregroundColor = glyph.glyph.tintColor;
     };
     if (animated) SGRAnimate(SGRMotionFade, mark, nil);
     else mark();
@@ -203,9 +207,126 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
     return glyph;
 }
 
+#pragma mark - queue
+
+static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size) {
+    static UIImage *cached = nil;
+    static CGSize cachedSize = {0, 0};
+    if (cached && CGSizeEqualToSize(cachedSize, size)) return cached;
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef cg = ctx.CGContext;
+        CGRect rect = CGRectMake(0, 0, size.width, size.height);
+        UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:rect];
+        [[UIColor colorWithWhite:1.0 alpha:0.65] setFill];
+        [circle fill];
+
+        // Knockout SF Symbol list.bullet via transparency layer so UIImage's internal draw doesn't override DestinationOut with Normal.
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.8 weight:UIImageSymbolWeightMedium];
+        UIImage *sym = [[UIImage systemImageNamed:@"list.bullet" withConfiguration:cfg] imageWithTintColor:UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (sym) {
+            CGSize symSize = sym.size;
+            CGRect symRect = CGRectMake((size.width - symSize.width) * 0.5, (size.height - symSize.height) * 0.5, symSize.width, symSize.height);
+            CGContextSaveGState(cg);
+            CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
+            CGContextBeginTransparencyLayer(cg, NULL);
+            [sym drawInRect:symRect blendMode:kCGBlendModeNormal alpha:1.0];
+            CGContextEndTransparencyLayer(cg);
+            CGContextRestoreGState(cg);
+        }
+    }];
+    cached = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    cachedSize = size;
+    return cached;
+}
+
+UIImage *SGRPlayerQueueActiveIcon(CGSize size) {
+    return SGRQueueActiveKnockoutIconImage(size);
+}
+
+UIView *SGRPlayerFooterRow(void) {
+    return sg_footerRow;
+}
+
+void SGRPlayerTriggerConnect(void) {
+    UIView *row = sg_footerRow;
+    if (!row) return;
+    UIView *connect = SGRFindByIdentifier(row, @"Components.ConnectButtonOutputSwitcher", &kConnectKey);
+    if (connect) SGRActivate(connect);
+}
+
+static char kQueueWasOpenKey;
+
+void SGRPlayerQueueChanged(void) {
+    SGRPlayerMotionLyricsChanged();
+    SGRPlayerVisualiserUpdate();
+    SGRGlyphButton *glyph = sg_queueGlyph;
+    if (!glyph) return;
+    BOOL open = SGRPlayerQueueOpen();
+    SPTEncoreIconView *encore = objc_getAssociatedObject(glyph, &kEncoreKey);
+    NSNumber *wasOpen = objc_getAssociatedObject(glyph, &kQueueWasOpenKey);
+    if (wasOpen && wasOpen.boolValue == open) {
+        if (encore) {
+            encore.hidden = open;
+            glyph.glyph.hidden = !open;
+        }
+        return;
+    }
+    objc_setAssociatedObject(glyph, &kQueueWasOpenKey, @(open), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL animated = glyph.window && !SGRPlayerIsTransitioning();
+    void (^mark)(void) = ^{
+        glyph.opaque = NO;
+        glyph.layer.opaque = NO;
+        glyph.glyph.opaque = NO;
+        glyph.glyph.layer.opaque = NO;
+        if (open) {
+            if (encore) encore.hidden = YES;
+            glyph.glyph.hidden = NO;
+            glyph.glyph.image = SGRQueueActiveKnockoutIconImage(CGSizeMake(38.0, 38.0));
+            glyph.glyph.tintColor = nil;
+            glyph.backgroundColor = UIColor.clearColor;
+            glyph.layer.compositingFilter = nil;
+        } else if (encore) {
+            encore.hidden = NO;
+            encore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+            glyph.glyph.hidden = YES;
+            glyph.backgroundColor = UIColor.clearColor;
+            glyph.layer.compositingFilter = nil;
+        } else {
+            glyph.glyph.hidden = NO;
+            glyph.glyph.image = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
+            glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+            glyph.backgroundColor = UIColor.clearColor;
+            glyph.layer.compositingFilter = nil;
+        }
+        glyph.layer.cornerRadius = 19.0;
+        glyph.layer.cornerCurve = kCACornerCurveContinuous;
+        glyph.clipsToBounds = YES;
+        [glyph setNeedsLayout];
+        [glyph layoutIfNeeded];
+    };
+    if (animated) SGRAnimate(SGRMotionFade, mark, nil);
+    else mark();
+}
+
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host) {
+    SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kQueueGlyphKey);
+    if (!glyph) {
+        glyph = [SGRGlyphButton buttonWithSymbol:kQueueSymbol pointSize:kLyricsGlyphSize title:@"Queue"];
+        glyph.onTap = ^{ SGRPlayerToggleQueue(); };
+        objc_setAssociatedObject(host, &kQueueGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (glyph.superview != host) [host addSubview:glyph];
+    sg_queueGlyph = glyph;
+    return glyph;
+}
+
 #pragma mark - the Music app's glyphs
 
-static char kStandInKey, kClearKey, kQueueActiveColorKey, kConnectLitKey, kConnectShownLitKey, kConnectInkKey, kConnectNameKey;
+static char kStandInKey, kClearKey, kConnectLitKey, kConnectShownLitKey, kConnectInkKey, kConnectNameKey;
 
 // The Kit's glyph centered inside `drawn`: it takes `drawn`'s hidden, alpha and animations with it.
 static SGRGlyphView *standIn(UIView *drawn, NSString *symbol) {
@@ -215,7 +336,7 @@ static SGRGlyphView *standIn(UIView *drawn, NSString *symbol) {
         glyph = [[SGRGlyphView alloc] initWithSymbol:symbol pointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular];
         glyph.userInteractionEnabled = NO;
         glyph.isAccessibilityElement = NO;
-        glyph.tintColor = SGRSecondary();   // at rest, as the Lyrics glyph while it is off
+        glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];   // neutral translucent white matching lyrics
         // Kept centered when Spotify resizes the view between the footer's passes (a new Connect image of another size).
         glyph.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin
                                | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
@@ -522,47 +643,6 @@ static void standInForConnect(UIImageView *drawn, NSString *connectName) {
     }
 }
 
-// The queue's state as Spotify sets it, for the stand-in; Spotify's own glyph is drawn in clear.
-static void tintQueueStandIn(SPTEncoreIconView *icon) {
-    SGRGlyphView *glyph = objc_getAssociatedObject(icon, &kStandInKey);
-    // Lit by Spotify's own state, not by a color a cover could make look gray. Lit, it is drawn in the color, as Connect
-    // is, so Follow the cover finds it by its pixels and repaints it.
-    UIColor *active = objc_getAssociatedObject(icon, &kQueueActiveColorKey);
-    UIImage *symbol = [UIImage systemImageNamed:glyph.symbol withConfiguration:glyph.preferredSymbolConfiguration];
-    BOOL lit = icon.isActive && active;
-    glyph.image = lit ? litImage(glyph, symbol, active) : symbol;
-    if (lit) SGRPlayerPaintCover(glyph);
-}
-
-static void standInForQueue(SPTEncoreIconView *icon) {
-    if (SGRPlayerSpotifyIcons()) return;
-    if (![icon isKindOfClass:%c(SPTEncoreIconView)]) return;
-    BOOL made = objc_getAssociatedObject(icon, &kStandInKey) != nil;
-    if (!standIn(icon, kQueueSymbol) || made) return;
-    UIColor *color = icon.foregroundColor, *active = icon.activeForegroundColor;
-    // Through the setters below, which now keep each color and hand Spotify's drawing clear.
-    if (color) icon.foregroundColor = color;
-    if (active) icon.activeForegroundColor = active;
-    tintQueueStandIn(icon);
-}
-
-%hook SPTEncoreIconView
-// The stand-in does not take the color at rest, only the active one.
-- (void)setForegroundColor:(UIColor *)color {
-    %orig(objc_getAssociatedObject(self, &kStandInKey) ? UIColor.clearColor : color);
-}
-- (void)setActiveForegroundColor:(UIColor *)color {
-    BOOL ours = objc_getAssociatedObject(self, &kStandInKey) != nil;
-    if (ours) objc_setAssociatedObject(self, &kQueueActiveColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    %orig(ours ? UIColor.clearColor : color);
-    if (ours) tintQueueStandIn(self);
-}
-- (void)setIsActive:(BOOL)active {
-    %orig;
-    if (objc_getAssociatedObject(self, &kStandInKey)) tintQueueStandIn(self);
-}
-%end
-
 #pragma mark - the row
 
 static UIView *connectGlyphIn(UIView *holder) {
@@ -696,12 +776,13 @@ static UIView *rowAbove(UIView *row) {
 
 void SGRPlayerLowerRow(UIView *row) {
     UIView *stack = row.superview, *player = stack.superview;
-    UIWindow *window = row.window;
-    if (![stack isKindOfClass:UIStackView.class] || !player || !window) return;
+    UIWindow *window = row.window ?: player.window;
+    if (![stack isKindOfClass:UIStackView.class] || !player) return;
+    sg_footerRow = row;
     // Where the stack put the row, the row's own transform left out, and where it belongs.
     CGFloat middle = [stack convertPoint:row.center toView:player].y;
     CGFloat height = player.bounds.size.height;
-    CGFloat target = height - MAX(window.safeAreaInsets.bottom + kRowAboveSafeArea, kRowMinBottom);
+    CGFloat target = height - MAX((window ? window.safeAreaInsets.bottom : 34.0) + kRowAboveSafeArea, kRowMinBottom);
     CGFloat move = MAX(0, round(target - middle));
     CGAffineTransform down = CGAffineTransformMakeTranslation(0, move);
     if (!CGAffineTransformEqualToTransform(row.transform, down)) row.transform = down;
@@ -711,18 +792,18 @@ void SGRPlayerLowerRow(UIView *row) {
     // The ordinary player's controls unit, or the AI DJ's head unit (DJPlayer.x), which holds the same buttons.
     Class unit = unitOf(above).class;
     BOOL controls = SGClassNamed(unit, @"PlaybackControlsElementsUnit") || SGClassNamed(unit, @"DJMHeadUnitViewController");
+    BOOL volume = controls && SGRPlayerVolumeOn();
+    CGFloat share = volume ? 0 : kControlsShare, lift = volume ? kVolumeLift : 0;
     // With the volume row, the controls stay where Spotify put them and the row takes the room the footer leaves.
     // The volume row is placed against the controls where they would stand for it; one that does not show leaves them
     // following the footer as they do without it.
-    BOOL volume = SGRPlayerVolumeOn() && controls;
-    CGFloat share = volume ? 0 : kControlsShare, lift = volume ? kVolumeLift : 0;
     CGAffineTransform follow = CGAffineTransformMakeTranslation(0, controls ? round(move * share) - lift : 0);
     if (above && controls && !CGAffineTransformEqualToTransform(above.transform, follow)) above.transform = follow;
     SGRPlayerPaintCover(stack);
     if (volume && !SGRPlayerPlaceVolume(stack, above, row, kVolumeMargin)) {
         share = kControlsShare;
         follow = CGAffineTransformMakeTranslation(0, round(move * share));
-        if (!CGAffineTransformEqualToTransform(above.transform, follow)) above.transform = follow;
+        if (above && controls && !CGAffineTransformEqualToTransform(above.transform, follow)) above.transform = follow;
     } else if (!volume) {
         SGRPlayerPlaceVolume(stack, nil, row, kVolumeMargin);
     }
@@ -777,8 +858,16 @@ void SGRPlayerLowerRow(UIView *row) {
     CGFloat connectFrom = glyph ? SGRPlayerTranslateArranged(arrangedAround(connect, host), glyph, CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds)), host, round(width * kMiddle)) : -1;
 
     UIView *queue = SGRFindByIdentifier(host, @"QueueButtonNowPlaying", &kQueueKey);
-    standInForQueue((SPTEncoreIconView *)SGRFindByIdentifier(queue, @"Encore.IconView", &kQueueIconKey));
-    CGFloat queueFrom = SGRPlayerTranslateArranged(arrangedAround(queue, host), queue, CGPointMake(CGRectGetMidX(queue.bounds), CGRectGetMidY(queue.bounds)), host, round(width * (rtl ? kLeading : kTrailing)));
+    SGRPlayerVanish(queue);
+    SGRPlayerVanish(arrangedAround(queue, host));
+
+    SGRGlyphButton *queueButton = SGRPlayerQueueGlyphIn(host);
+    queueButton.bounds = CGRectMake(0, 0, 38, 38);
+    queueButton.center = CGPointMake(round(width * (rtl ? kLeading : kTrailing)), middleY);
+    if (SGRPlayerSpotifyIcons()) {
+        SGRPlayerEncoreGlyphIn(queueButton, @"queue").transform = CGAffineTransformMakeScale(0.85, 0.85);
+    }
+    SGRPlayerQueueChanged();
 
     // Lyrics on the line of Spotify's own glyphs, not the unit's middle: with Spotify's AI prompt bar on the player
     // (Labs > Agent button) the unit is taller than the row and its middle falls on the bar. The queue's arranged view
@@ -795,7 +884,7 @@ void SGRPlayerLowerRow(UIView *row) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SGLog(@"redesign player: footer lyrics at %.0f,%.0f (unit middle %.0f), connect %.0f (%@) to %.0f, queue %.0f to %.0f, share %@", lyrics.center.x, lyrics.center.y, middleY,
-              connectFrom, glyph ? @"glyph" : @"button", round(width * kMiddle), queueFrom, round(width * (rtl ? kLeading : kTrailing)), share ? @"gone" : @"not found");
+              connectFrom, glyph ? @"glyph" : @"button", round(width * kMiddle), queueButton.center.x, round(width * (rtl ? kLeading : kTrailing)), share ? @"gone" : @"not found");
     });
 }
 %end
