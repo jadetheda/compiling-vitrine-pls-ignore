@@ -4875,7 +4875,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     }
 }
 
-#pragma mark - Layout, Dual Sticky Headers & Sharp Clipping Planes
+#pragma mark - Layout, Sticky Headers & Feathered Clipping Planes
 
 - (void)configureEmptyQueuePromptForAutoplay:(BOOL)autoplayOn {
     NSInteger mode = autoplayOn ? 1 : 0;
@@ -4947,8 +4947,12 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 - (void)updateTopFadeMask:(CAGradientLayer *)mask forBounds:(CGRect)bounds fadeHeight:(CGFloat)fadeH {
     if (!mask) return;
     CGFloat h = bounds.size.height;
-    if (CGRectEqualToRect(mask.frame, bounds) && mask.locations.count == 5) return;
     CGFloat fade = (h > 0.5) ? MIN(1.0, fadeH / h) : 1.0;
+    if (CGRectEqualToRect(mask.frame, bounds) &&
+        mask.locations.count == 5 &&
+        fabs([mask.locations[3] doubleValue] - fade) < 0.001) {
+        return;
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     mask.frame = bounds;
@@ -5372,7 +5376,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _nowPlayingClipView.hidden = (npClipH <= 0.5);
     _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
 
-    // 4. Section 0: History Sticky Header & Sharp Row Clip
+    // 4. Section 0: History Sticky Header & Feathered Row Clip
     if (histH > 0.0 && scrollY < -0.5) {
         _historyHeaderView.hidden = NO;
         _historyRowsClipView.hidden = NO;
