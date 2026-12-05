@@ -3148,8 +3148,6 @@ static inline BOOL SGRIsDJSession(void) {
 }
 @end
 
-static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRemoveDimKey;
-
 @implementation SGRQueueView {
     UIView *_viewportClipView;
     CAGradientLayer *_bottomFadeMask;
@@ -3787,6 +3785,52 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     btn.backgroundColor = UIColor.clearColor;
     btn.clipsToBounds = NO;
     btn.accessibilityLabel = title;
+    btn.layer.shadowColor = UIColor.blackColor.CGColor;
+    btn.layer.shadowOpacity = 0.28;
+    btn.layer.shadowRadius = 14.0;
+    btn.layer.shadowOffset = CGSizeMake(0.0, 5.0);
+
+    // Translucent frosted glass capsule matching Vitrine clear-prompt translucent glass style
+    UIView *backdrop = nil;
+    if (SGRReduceTransparency()) {
+        backdrop = [[UIView alloc] initWithFrame:CGRectZero];
+        backdrop.backgroundColor = [UIColor colorWithRed:(36.0 / 255.0) green:(36.0 / 255.0) blue:(38.0 / 255.0) alpha:1.0];
+    } else {
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+        UIView *glassLift = [[UIView alloc] initWithFrame:blur.bounds];
+        glassLift.tag = 8892;
+        glassLift.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
+        glassLift.layer.compositingFilter = @"plusL";
+        glassLift.layer.cornerRadius = 22.0;
+        glassLift.layer.cornerCurve = kCACornerCurveContinuous;
+        glassLift.clipsToBounds = YES;
+        glassLift.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        glassLift.userInteractionEnabled = NO;
+        [blur.contentView addSubview:glassLift];
+        backdrop = blur;
+    }
+    backdrop.tag = 8890;
+    backdrop.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    backdrop.layer.cornerRadius = 22.0;
+    backdrop.layer.cornerCurve = kCACornerCurveContinuous;
+    backdrop.layer.borderWidth = 0.50;
+    backdrop.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+    backdrop.clipsToBounds = YES;
+    backdrop.userInteractionEnabled = NO;
+    backdrop.accessibilityElementsHidden = YES;
+    [btn addSubview:backdrop];
+
+    UIView *pressHighlight = [[UIView alloc] initWithFrame:CGRectZero];
+    pressHighlight.tag = 8891;
+    pressHighlight.backgroundColor = UIColor.clearColor;
+    pressHighlight.layer.compositingFilter = @"plusL";
+    pressHighlight.layer.cornerRadius = 22.0;
+    pressHighlight.layer.cornerCurve = kCACornerCurveContinuous;
+    pressHighlight.clipsToBounds = YES;
+    pressHighlight.userInteractionEnabled = NO;
+    pressHighlight.accessibilityElementsHidden = YES;
+    [btn addSubview:pressHighlight];
+
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
     UIImage *icon = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
@@ -3819,7 +3863,25 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
 
     if (outContent) *outContent = stack;
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [btn addTarget:self action:@selector(handleEditPillTouchDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [btn addTarget:self action:@selector(handleEditPillTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     return btn;
+}
+
+- (void)handleEditPillTouchDown:(UIButton *)sender {
+    UIView *hl = [sender viewWithTag:8891];
+    [UIView animateWithDuration:0.10 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        sender.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    } completion:nil];
+}
+
+- (void)handleEditPillTouchUp:(UIButton *)sender {
+    UIView *hl = [sender viewWithTag:8891];
+    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.3 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        sender.transform = CGAffineTransformIdentity;
+        if (hl) hl.backgroundColor = UIColor.clearColor;
+    } completion:nil];
 }
 
 - (UILabel *)createSectionTitleLabelWithText:(NSString *)text {
@@ -3922,10 +3984,26 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _editRemoveButton.bounds = CGRectMake(0.0, 0.0, removeW, tbH);
     _editRemoveButton.center = CGPointMake(moveW + gap + removeW * 0.5, tbH * 0.5);
 
-    UIView *moveGlass = SGRGlassCapsuleInside(_editMoveUpButton, &kEditMoveUpGlassKey, CGSizeMake(moveW, tbH), NO);
-    SGRDarkenGlass(moveGlass, &kEditMoveUpDimKey, tbH * 0.5, SGRBarDim);
-    UIView *removeGlass = SGRGlassCapsuleInside(_editRemoveButton, &kEditRemoveGlassKey, CGSizeMake(removeW, tbH), NO);
-    SGRDarkenGlass(removeGlass, &kEditRemoveDimKey, tbH * 0.5, SGRBarDim);
+    for (UIButton *pill in @[_editMoveUpButton, _editRemoveButton]) {
+        CGFloat r = tbH * 0.5;
+        CGRect b = pill.bounds;
+        pill.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
+        UIView *backdrop = [pill viewWithTag:8890];
+        if (backdrop) {
+            backdrop.frame = b;
+            backdrop.layer.cornerRadius = r;
+            UIView *lift = [backdrop viewWithTag:8892];
+            if (lift) {
+                lift.frame = backdrop.bounds;
+                lift.layer.cornerRadius = r;
+            }
+        }
+        UIView *hl = [pill viewWithTag:8891];
+        if (hl) {
+            hl.frame = b;
+            hl.layer.cornerRadius = r;
+        }
+    }
 }
 
 - (void)handleToggleEditModeTap {
