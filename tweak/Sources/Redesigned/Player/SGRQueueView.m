@@ -1,5 +1,6 @@
 #import "SGRQueueView.h"
 #import "Core/SGCore.h"
+#import "Core/SGLegacyGlassRim.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/AdBlock/Protobuf.h"
 #import "Shared/ArtistBlock/ArtistBlock.h"
@@ -572,6 +573,20 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 // SGRQueueSession: Persistent Chronological History & Full Context Resolver
 // ============================================================================
 
+static inline BOOL SGRIsEpisodeURI(NSString *uri) {
+    return [uri hasPrefix:@"spotify:episode:"];
+}
+
+static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, NSString *activeCtxURI) {
+    NSString *trackURI = state ? SGURIString(state.track.URI) : nil;
+    if (!trackURI.length) trackURI = currentItem.uri;
+    if (SGRIsEpisodeURI(trackURI)) return YES;
+    NSString *ctxURI = state ? SGURIString(state.contextURI) : nil;
+    if (!ctxURI.length) ctxURI = activeCtxURI;
+    if ([ctxURI hasPrefix:@"spotify:show:"]) return YES;
+    return NO;
+}
+
 @interface SGRContextTrackEntry : NSObject
 @property (nonatomic, copy) NSString *uri;
 @property (nonatomic, copy) NSString *uid;
@@ -612,10 +627,12 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 - (BOOL)isTrackSaved:(NSString *)uri;
 - (void)querySavedIfNeededForURI:(NSString *)uri;
 - (void)setTrackURI:(NSString *)uri saved:(BOOL)saved;
+- (SPTPlayerTrack *)liveReverseTrackForItem:(SGRQueueItem *)item state:(SPTPlayerState *)state;
 @end
 
 @implementation SGRQueueSession {
     NSMutableArray<SGRQueueItem *> *_historyItems;
+    NSMutableArray<SGRQueueItem *> *_podcastHistoryItems;
     NSMutableArray<SGRQueueItem *> *_previousContextItems;
     NSMutableArray<SGRQueueItem *> *_userQueuedItems;
     NSMutableArray<SGRQueueItem *> *_continuePlayingItems;
@@ -663,6 +680,7 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _historyItems = [NSMutableArray array];
+    _podcastHistoryItems = [NSMutableArray array];
     _previousContextItems = [NSMutableArray array];
     _userQueuedItems = [NSMutableArray array];
     _continuePlayingItems = [NSMutableArray array];
@@ -685,10 +703,17 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 }
 
 - (NSArray<SGRQueueItem *> *)historyItems {
+    BOOL podcastMode = SGRIsPodcastState(SGPlayerState(), _nowPlayingItem, _activeContextURI);
     if (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks) {
-        return [_previousContextItems copy];
+        NSMutableArray<SGRQueueItem *> *filtered = [NSMutableArray arrayWithCapacity:_previousContextItems.count];
+        for (SGRQueueItem *it in _previousContextItems) {
+            if (SGRIsEpisodeURI(it.uri) == podcastMode) {
+                [filtered addObject:it];
+            }
+        }
+        return [filtered copy];
     }
-    return [_historyItems copy];
+    return [(podcastMode ? _podcastHistoryItems : _historyItems) copy];
 }
 
 - (NSArray<SGRQueueItem *> *)userQueuedItems {
@@ -855,8 +880,44 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 }
 
 - (void)clearHistory {
-    [_historyItems removeAllObjects];
+    if (SGRIsPodcastState(SGPlayerState(), _nowPlayingItem, _activeContextURI)) {
+        [_podcastHistoryItems removeAllObjects];
+    } else {
+        [_historyItems removeAllObjects];
+    }
     [self notifyObservers];
+}
+
+- (SPTPlayerTrack *)liveReverseTrackForItem:(SGRQueueItem *)item state:(SPTPlayerState *)state {
+    if (!item.uri.length) return nil;
+    NSString *curURI = SGURIString(state.track.URI);
+    if (!curURI.length) curURI = _nowPlayingItem.uri;
+    NSArray *stateRev = (state && [state respondsToSelector:@selector(reverse)] && [state.reverse isKindOfClass:NSArray.class]) ? state.reverse : @[];
+    NSArray *uncappedRev = (_uncappedState && curURI.length &&
+                            [SGURIString(_uncappedState.track.URI) isEqualToString:curURI] &&
+                            [_uncappedState respondsToSelector:@selector(reverse)] &&
+                            [_uncappedState.reverse isKindOfClass:NSArray.class])
+                           ? _uncappedState.reverse : @[];
+    NSArray *lists[2] = { stateRev, uncappedRev };
+    if (item.uid.length) {
+        for (NSUInteger li = 0; li < 2; li++) {
+            for (id cand in lists[li]) {
+                if ([cand respondsToSelector:@selector(URI)] && [cand respondsToSelector:@selector(UID)] &&
+                    [((SPTPlayerTrack *)cand).UID isEqualToString:item.uid] &&
+                    [SGURIString(((SPTPlayerTrack *)cand).URI) isEqualToString:item.uri]) {
+                    return (SPTPlayerTrack *)cand;
+                }
+            }
+        }
+    }
+    for (NSUInteger li = 0; li < 2; li++) {
+        for (id cand in lists[li]) {
+            if ([cand respondsToSelector:@selector(URI)] && [SGURIString(((SPTPlayerTrack *)cand).URI) isEqualToString:item.uri]) {
+                return (SPTPlayerTrack *)cand;
+            }
+        }
+    }
+    return nil;
 }
 
 - (void)clearUserQueue {
@@ -1446,18 +1507,22 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     }
 
     // Update independent chronological History ONLY on genuine played-track transitions.
-    // Never pre-seed unplayed context or reverse tracks, and toggling Shuffle never mutates _historyItems.
+    // Keep music tracks and podcast episodes in separate buckets so neither leaks across media types.
     if (!prevURI.length && newURI.length) {
         _nowPlayingItem = incomingNP;
     } else if (newURI.length && ![newURI isEqualToString:prevURI]) {
-        if (_historyItems.count > 0 && [_historyItems.lastObject.uri isEqualToString:newURI]) {
+        BOOL prevWasEpisode = SGRIsEpisodeURI(_nowPlayingItem.uri);
+        BOOL nextIsEpisode = SGRIsEpisodeURI(newURI);
+        NSMutableArray<SGRQueueItem *> *prevBucket = prevWasEpisode ? _podcastHistoryItems : _historyItems;
+        NSMutableArray<SGRQueueItem *> *nextBucket = nextIsEpisode ? _podcastHistoryItems : _historyItems;
+        if (prevWasEpisode == nextIsEpisode && nextBucket.count > 0 && [nextBucket.lastObject.uri isEqualToString:newURI]) {
             // User skipped backward into the most recent History item: pop it cleanly
-            [_historyItems removeLastObject];
+            [nextBucket removeLastObject];
         } else if (_nowPlayingItem) {
-            // Track advanced: append previously playing track chronologically to History
-            [_historyItems addObject:_nowPlayingItem];
-            if (_historyItems.count > 100) {
-                [_historyItems removeObjectsInRange:NSMakeRange(0, _historyItems.count - 100)];
+            // Track/episode advanced: append previously playing item chronologically to its media bucket
+            [prevBucket addObject:_nowPlayingItem];
+            if (prevBucket.count > 100) {
+                [prevBucket removeObjectsInRange:NSMakeRange(0, prevBucket.count - 100)];
             }
         }
         _nowPlayingItem = incomingNP;
@@ -1475,6 +1540,7 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     }
 
     for (SGRQueueItem *h in _historyItems) [self enrichQueueItem:h];
+    for (SGRQueueItem *h in _podcastHistoryItems) [self enrichQueueItem:h];
 
     [self rebuildContinuePlayingWithState:state shuffleJustTurnedOn:(shuffleChanged && _isShuffling)];
     [self requestUncappedStateForState:state];
@@ -1737,12 +1803,13 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *revByUID = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *revByURI = [NSMutableDictionary dictionary];
     NSMutableArray<SGRQueueItem *> *revFallback = [NSMutableArray array];
+    BOOL podcastMode = SGRIsPodcastState(state, _nowPlayingItem, _activeContextURI);
     NSUInteger revOcc = 0;
     for (id obj in rawReverse) {
         if (![obj respondsToSelector:@selector(URI)]) continue;
         SPTPlayerTrack *t = (SPTPlayerTrack *)obj;
         NSString *u = SGURIString(t.URI);
-        if (!u.length || [u hasPrefix:@"spotify:ad:"]) continue;
+        if (!u.length || [u hasPrefix:@"spotify:ad:"] || SGRIsEpisodeURI(u) != podcastMode) continue;
         SGRQueueItem *it = [SGRQueueItem itemFromPlayerTrack:t fallbackContextURI:_activeContextURI occurrence:revOcc++];
         if (!it) continue;
         [self enrichQueueItem:it];
@@ -2044,6 +2111,7 @@ static NSString *SGRNormalizedContextURIForResolve(NSString *contextURI) {
                         s->_metadataRevision++;
                         [s->_metadataCache addEntriesFromDictionary:parsed];
                         for (SGRQueueItem *h in s->_historyItems) [s enrichQueueItem:h];
+                        for (SGRQueueItem *h in s->_podcastHistoryItems) [s enrichQueueItem:h];
                         for (SGRQueueItem *q in s->_userQueuedItems) [s enrichQueueItem:q];
                         for (SGRQueueItem *oq in s->_optimisticUserQueuedItems) [s enrichQueueItem:oq];
                         if (s->_nowPlayingItem) [s enrichQueueItem:s->_nowPlayingItem];
@@ -2292,6 +2360,8 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
 - (UIViewController *)queueRowPreviewControllerForRow:(SGRQueueRowView *)row;
 - (void)queueRowDidCommitPreviewActionForRow:(SGRQueueRowView *)row animator:(id<UIContextMenuInteractionCommitAnimating>)animator;
 - (void)queueRowDidToggleSelection:(SGRQueueRowView *)row;
+@optional
+- (BOOL)queueRowCanTap:(SGRQueueRowView *)row;
 @end
 
 @interface SGRQueueRowView : UIView <UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate>
@@ -2837,6 +2907,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
         [self closeSwipeAnimated:YES];
         return;
     }
+    if ([self.delegate respondsToSelector:@selector(queueRowCanTap:)] && ![self.delegate queueRowCanTap:self]) {
+        return;
+    }
     _highlightBand.alpha = 1.0;
     [UIView animateWithDuration:0.25 animations:^{
         self->_highlightBand.alpha = 0.0;
@@ -2955,6 +3028,46 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
     [self.view addSubview:art];
 
+    // Thin directional Liquid Glass rim over the artwork (artwork-reactive via plusL) matching Apple Music's preview card
+    CALayer *rimOverlay = [CALayer layer];
+    rimOverlay.frame = art.frame;
+    rimOverlay.cornerRadius = 16.0;
+    rimOverlay.cornerCurve = kCACornerCurveContinuous;
+    rimOverlay.masksToBounds = YES;
+    rimOverlay.compositingFilter = @"plusL";
+
+    CAGradientLayer *glare = [CAGradientLayer layer];
+    CAShapeLayer *glareMask = [CAShapeLayer layer];
+    CAShapeLayer *perimeter = [CAShapeLayer layer];
+    CAGradientLayer *specular = [CAGradientLayer layer];
+    CAShapeLayer *specularMask = [CAShapeLayer layer];
+    SGLegacyConfigureDirectionalRim(glare, glareMask, perimeter, specular, specularMask);
+    SGLegacyLayoutDirectionalRim(art.bounds, 16.0, glare, glareMask, perimeter, specular, specularMask);
+
+    CAGradientLayer *glow = [CAGradientLayer layer];
+    glow.startPoint = CGPointMake(0.0, 0.0);
+    glow.endPoint = CGPointMake(1.0, 1.0);
+    glow.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
+                    (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                    (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                    (id)[UIColor colorWithWhite:1.0 alpha:0.16].CGColor];
+    glow.locations = @[@0.0, @0.40, @0.60, @1.0];
+    glow.frame = art.bounds;
+    CAShapeLayer *glowMask = [CAShapeLayer layer];
+    glowMask.fillColor = nil;
+    glowMask.strokeColor = UIColor.whiteColor.CGColor;
+    glowMask.lineWidth = 1.6;
+    CGRect glowRect = CGRectInset(art.bounds, 0.80, 0.80);
+    glowMask.frame = glow.bounds;
+    glowMask.path = [UIBezierPath bezierPathWithRoundedRect:glowRect cornerRadius:MAX(0.0, 16.0 - 0.80)].CGPath;
+    glow.mask = glowMask;
+
+    [rimOverlay addSublayer:glow];
+    [rimOverlay addSublayer:perimeter];
+    [rimOverlay addSublayer:glare];
+    [rimOverlay addSublayer:specular];
+    [self.view.layer addSublayer:rimOverlay];
+
     // Apple Music chevron: pointSize 20.0 yields full 8.0x14.33pt glyph at 13.5pt right margin
     UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold];
     UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
@@ -3012,16 +3125,6 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 // SGRQueueView: Main Inline Apple Music Queue View
 // ============================================================================
 
-static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, NSString *activeCtxURI) {
-    NSString *trackURI = state ? SGURIString(state.track.URI) : nil;
-    if (!trackURI.length) trackURI = currentItem.uri;
-    if ([trackURI hasPrefix:@"spotify:episode:"]) return YES;
-    NSString *ctxURI = state ? SGURIString(state.contextURI) : nil;
-    if (!ctxURI.length) ctxURI = activeCtxURI;
-    if ([ctxURI hasPrefix:@"spotify:show:"]) return YES;
-    return NO;
-}
-
 static inline BOOL SGRIsDJSession(void) {
     if (SGRPlayerDJAvailable()) return YES;
     SGRQueueSession *session = [SGRQueueSession shared];
@@ -3032,6 +3135,18 @@ static inline BOOL SGRIsDJSession(void) {
 
 @interface SGRQueueView () <UIScrollViewDelegate, SGRQueueRowViewDelegate, UIContextMenuInteractionDelegate>
 @end
+
+@interface SGRQueuePassThroughView : UIView
+@end
+
+@implementation SGRQueuePassThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return (hit == self) ? nil : hit;
+}
+@end
+
+static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRemoveDimKey;
 
 @implementation SGRQueueView {
     UIView *_viewportClipView;
@@ -3133,6 +3248,8 @@ static inline BOOL SGRIsDJSession(void) {
     UIView *_editToolbarView;
     UIButton *_editMoveUpButton;
     UIButton *_editRemoveButton;
+    UIView *_editMoveUpContent;
+    UIView *_editRemoveContent;
 
     // Cached Pill Slots & Prompt Generation
     NSArray<NSNumber *> *_cachedActivePillSlots;
@@ -3384,8 +3501,8 @@ static inline BOOL SGRIsDJSession(void) {
     _bottomFadeMask.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.67].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.35].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.22].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
     _viewportClipView.layer.mask = _bottomFadeMask;
@@ -3433,10 +3550,10 @@ static inline BOOL SGRIsDJSession(void) {
     [_nowPlayingCard addInteraction:npCardMenu];
     [_nowPlayingClipView addSubview:_nowPlayingCard];
 
-    _npArtView = [[UIImageView alloc] initWithFrame:CGRectMake(kSideMargin, 6.0, 72.0, 72.0)];
+    _npArtView = [[UIImageView alloc] initWithFrame:CGRectMake(kSideMargin, 0.0, 72.0, 72.0)];
     _npArtView.contentMode = UIViewContentModeScaleAspectFill;
     _npArtView.clipsToBounds = YES;
-    _npArtView.layer.cornerRadius = 11.0;
+    _npArtView.layer.cornerRadius = SGRRadiusCover;
     _npArtView.layer.cornerCurve = kCACornerCurveContinuous;
     _npArtView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     _npArtView.userInteractionEnabled = YES;
@@ -3618,38 +3735,76 @@ static inline BOOL SGRIsDJSession(void) {
     [_scrollView addSubview:_emptyQueuePromptLabel];
 
     // Floating Edit Mode Bottom Toolbar (Move up, Remove)
-    _editToolbarView = [[UIView alloc] initWithFrame:CGRectZero];
+    _editToolbarView = [[SGRQueuePassThroughView alloc] initWithFrame:CGRectZero];
     _editToolbarView.backgroundColor = UIColor.clearColor;
+    _editToolbarView.clipsToBounds = NO;
     _editToolbarView.userInteractionEnabled = YES;
     _editToolbarView.alpha = 0.0;
     _editToolbarView.hidden = YES;
     [self addSubview:_editToolbarView];
 
-    _editMoveUpButton = [self createEditToolbarPillWithTitle:@"Move up" action:@selector(handleEditBatchMoveUpTap)];
+    UIView *moveContent = nil;
+    _editMoveUpButton = [self createEditToolbarPillWithTitle:@"Move up"
+                                                      symbol:@"arrow.up"
+                                                   tintColor:UIColor.whiteColor
+                                                      action:@selector(handleEditBatchMoveUpTap)
+                                                  outContent:&moveContent];
+    _editMoveUpContent = moveContent;
     [_editToolbarView addSubview:_editMoveUpButton];
 
-    _editRemoveButton = [self createEditToolbarPillWithTitle:@"Remove" action:@selector(handleEditBatchRemoveTap)];
+    UIView *removeContent = nil;
+    _editRemoveButton = [self createEditToolbarPillWithTitle:@"Remove"
+                                                      symbol:@"trash"
+                                                   tintColor:SGRQueueClearCoralColor()
+                                                      action:@selector(handleEditBatchRemoveTap)
+                                                  outContent:&removeContent];
+    _editRemoveContent = removeContent;
     [_editToolbarView addSubview:_editRemoveButton];
 
     [self updatePlaybackPillsWithState:SGPlayerState()];
 }
 
-- (UIButton *)createEditToolbarPillWithTitle:(NSString *)title action:(SEL)action {
+- (UIButton *)createEditToolbarPillWithTitle:(NSString *)title
+                                      symbol:(NSString *)symbol
+                                   tintColor:(UIColor *)tintColor
+                                      action:(SEL)action
+                                  outContent:(UIView * __strong *)outContent {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-    btn.backgroundColor = [UIColor colorWithWhite:0.22 alpha:0.92];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    btn.adjustsImageWhenHighlighted = NO;
-#pragma clang diagnostic pop
-    btn.layer.cornerRadius = 20.0;
-    btn.layer.cornerCurve = kCACornerCurveContinuous;
-    btn.clipsToBounds = YES;
-    btn.titleLabel.font = SGRQueueFont(14.5, UIFontWeightSemibold);
-    [btn setTitle:title forState:UIControlStateNormal];
-    [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    btn.backgroundColor = UIColor.clearColor;
+    btn.clipsToBounds = NO;
+    btn.accessibilityLabel = title;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
+    UIImage *icon = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
+    iconView.tintColor = tintColor;
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.userInteractionEnabled = NO;
+    [iconView setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
+    label.font = SGRQueueFont(15.5, UIFontWeightSemibold);
+    label.textColor = tintColor;
+    label.text = title;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.userInteractionEnabled = NO;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[iconView, label]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 6.0;
+    stack.userInteractionEnabled = NO;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    [btn addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:btn.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:btn.centerYAnchor],
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:btn.widthAnchor constant:-20.0],
+    ]];
+
+    if (outContent) *outContent = stack;
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [btn addTarget:self action:@selector(handlePillTouchDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
-    [btn addTarget:self action:@selector(handlePillTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     return btn;
 }
 
@@ -3736,22 +3891,27 @@ static inline BOOL SGRIsDJSession(void) {
     CGFloat h = self.bounds.size.height;
     if (w < 100.0 || h < 100.0 || !_editToolbarView) return;
     CGFloat margin = [self sideMargin];
-    CGFloat gap = 10.0;
-    CGFloat tbW = MIN(220.0, w - margin * 2.0);
-    CGFloat tbH = 40.0;
+    CGFloat gap = 12.0;
+    CGFloat tbW = MIN(380.0, w - margin * 2.0);
+    CGFloat tbH = 44.0;
     CGFloat bottomPad = _landscapeMode
         ? MAX(16.0, self.safeAreaInsets.bottom + 6.0)
         : 14.0;
     CGFloat tbY = h - tbH - bottomPad;
     _editToolbarView.bounds = CGRectMake(0.0, 0.0, tbW, tbH);
     _editToolbarView.center = CGPointMake(w * 0.5, tbY + tbH * 0.5);
-    CGFloat btnAreaW = MAX(120.0, tbW - gap);
-    CGFloat moveW = round(btnAreaW * 0.5);
+    CGFloat btnAreaW = MAX(140.0, tbW - gap);
+    CGFloat moveW = floor((btnAreaW * 0.5) * 4.0) * 0.25;
     CGFloat removeW = btnAreaW - moveW;
     _editMoveUpButton.bounds = CGRectMake(0.0, 0.0, moveW, tbH);
     _editMoveUpButton.center = CGPointMake(moveW * 0.5, tbH * 0.5);
     _editRemoveButton.bounds = CGRectMake(0.0, 0.0, removeW, tbH);
     _editRemoveButton.center = CGPointMake(moveW + gap + removeW * 0.5, tbH * 0.5);
+
+    UIView *moveGlass = SGRGlassCapsuleInside(_editMoveUpButton, &kEditMoveUpGlassKey, CGSizeMake(moveW, tbH), NO);
+    SGRDarkenGlass(moveGlass, &kEditMoveUpDimKey, tbH * 0.5, SGRBarDim);
+    UIView *removeGlass = SGRGlassCapsuleInside(_editRemoveButton, &kEditRemoveGlassKey, CGSizeMake(removeW, tbH), NO);
+    SGRDarkenGlass(removeGlass, &kEditRemoveDimKey, tbH * 0.5, SGRBarDim);
 }
 
 - (void)handleToggleEditModeTap {
@@ -3809,15 +3969,26 @@ static inline BOOL SGRIsDJSession(void) {
     }
 }
 
-- (void)updateEditToolbarState {
+- (void)updateEditToolbarStateAnimated:(BOOL)animated {
     BOOL hasSelection = (_selectedItemKeys.count > 0);
-    CGFloat targetAlpha = hasSelection ? 1.0 : 0.40;
+    CGFloat targetAlpha = hasSelection ? 1.0 : 0.38;
     _editMoveUpButton.enabled = hasSelection;
     _editRemoveButton.enabled = hasSelection;
-    [UIView animateWithDuration:0.20 animations:^{
-        self->_editMoveUpButton.alpha = targetAlpha;
-        self->_editRemoveButton.alpha = targetAlpha;
-    }];
+    _editMoveUpButton.alpha = 1.0;
+    _editRemoveButton.alpha = 1.0;
+    void (^apply)(void) = ^{
+        self->_editMoveUpContent.alpha = targetAlpha;
+        self->_editRemoveContent.alpha = targetAlpha;
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.20 animations:apply];
+    } else {
+        apply();
+    }
+}
+
+- (void)updateEditToolbarState {
+    [self updateEditToolbarStateAnimated:YES];
 }
 
 - (void)setEditMode:(BOOL)editMode animated:(BOOL)animated {
@@ -3856,7 +4027,7 @@ static inline BOOL SGRIsDJSession(void) {
         _editToolbarView.transform = CGAffineTransformIdentity;
         [self layoutEditToolbar];
         _editToolbarView.hidden = NO;
-        [self updateEditToolbarState];
+        [self updateEditToolbarStateAnimated:NO];
         if (animated && !SGRReduceMotion()) {
             _editToolbarView.alpha = 0.0;
             _editToolbarView.transform = hiddenToolbarTransform;
@@ -4025,7 +4196,7 @@ static inline BOOL SGRIsDJSession(void) {
             CGFloat slideDelta = MAX(0.0, curClip.origin.y - targetRowsTop);
             _queueRowsClipView.frame = CGRectMake(curClip.origin.x, curClip.origin.y, curClip.size.width, curClip.size.height + slideDelta);
         }
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueSubtitleLabel.alpha = 0.0;
     }
 
@@ -4080,7 +4251,7 @@ static inline BOOL SGRIsDJSession(void) {
             s->_continueHeaderView.alpha = 0.0;
             s->_queueRowsClipView.alpha = 0.0;
         }
-        if (!hasUserQueue && hasContinue) {
+        if (!hasUserQueue && hasContinue && SGRPlayerQueueSeparateSections()) {
             s->_continueSubtitleLabel.alpha = 1.0;
         }
         if (queueEmpty) {
@@ -4253,9 +4424,31 @@ static inline BOOL SGRIsDJSession(void) {
     _historyRowsClipView.alpha = listOpacity;
 }
 
+- (void)setHeaderOpacity:(CGFloat)headerOpacity {
+    _npDetailsView.alpha = headerOpacity;
+}
+
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity {
+    [self setHeaderOpacity:opacity];
     [self setListSlideOffset:offsetY];
     [self setListOpacity:opacity];
+}
+
+- (BOOL)isNowPlayingArtworkFullyVisible {
+    if (_landscapeMode || !_npArtView || _nowPlayingClipView.hidden) return NO;
+    if (_scrollView.contentOffset.y > 1.0 || _nowPlayingClipView.frame.size.height < 71.0) return NO;
+    CGRect artInViewport = [_npArtView convertRect:_npArtView.bounds toView:_viewportClipView];
+    return CGRectGetMinY(artInViewport) >= -1.0 && CGRectGetMaxY(artInViewport) <= _viewportClipView.bounds.size.height + 1.0;
+}
+
+- (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView {
+    if (!_landscapeMode && _npArtView && !_nowPlayingClipView.hidden) {
+        CGRect rect = [_npArtView convertRect:_npArtView.bounds toView:targetView ?: self];
+        if (rect.size.width >= 40.0 && rect.size.height >= 40.0) return rect;
+    }
+    CGFloat margin = [self sideMargin];
+    CGRect localArt = CGRectMake(margin, kNowPlayingDocY, 72.0, 72.0);
+    return targetView ? [self convertRect:localArt toView:targetView] : localArt;
 }
 
 #pragma mark - State Synchronization & Spring Row Reordering
@@ -4286,9 +4479,10 @@ static inline BOOL SGRIsDJSession(void) {
     NSArray<SGRQueueItem *> *uq   = session.userQueuedItems;
     NSArray<SGRQueueItem *> *next = session.continuePlayingItems;
 
-    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|",
+    BOOL podcastMode = SGRIsPodcastState(SGPlayerState(), np, session.activeContextURI);
+    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|P:%d|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|",
                            np.uri ?: @"", np.title ?: @"", (unsigned long)session.metadataRevision,
-                           (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
+                           podcastMode ? 1 : 0, (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
                            session.isShuffling ? 1 : 0, SGFlag(SGRKeyQueueAutoplay, YES) ? 1 : 0,
                            (long)SGRPlayerQueueHistoryMode(), SGRPlayerQueueSeparateSections() ? 1 : 0];
     for (NSUInteger i = 0; i < MIN((NSUInteger)40, uq.count); i++) {
@@ -4426,9 +4620,13 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _continueTitleLabel.attributedText = nil;
     _continueTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
     _continueTitleLabel.textColor = UIColor.whiteColor;
-    _continueTitleLabel.text = SGRPlayerQueueSeparateSections() ? @"Continue Playing" : @"Queue";
+    BOOL separateSections = SGRPlayerQueueSeparateSections();
+    _continueTitleLabel.text = separateSections ? @"Continue Playing" : @"Queue";
 
-    if (isAutoplaySection) {
+    if (!separateSections) {
+        _continueSubtitleLabel.text = @"";
+        _continueSubtitleLabel.hidden = YES;
+    } else if (isAutoplaySection) {
         _continueSubtitleLabel.text = @"AutoPlaying similar music";
     } else {
         _continueSubtitleLabel.text = [SGRQueueSession shared].contextSubtitle ?: @"";
@@ -4722,6 +4920,9 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (CGFloat)continueSectionHeaderHeight {
+    if (!SGRPlayerQueueSeparateSections()) {
+        return kUserQueueHeaderHeight;
+    }
     return _landscapeMode ? 48.0 : kContinueSectionHeaderHeight;
 }
 
@@ -4764,11 +4965,12 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _bottomFadeMask.frame = _viewportClipView.bounds;
-    // Linear ramp matching Apple Music's exact bottom row alpha profile
-    CGFloat locStart   = MAX(0.0, MIN(1.0, (viewportH - 68.0) / viewportH));
-    CGFloat locRow5Top = MAX(0.0, MIN(1.0, (viewportH - 48.0) / viewportH));
-    CGFloat locRow5Mid = MAX(0.0, MIN(1.0, (viewportH - 24.0) / viewportH));
-    _bottomFadeMask.locations = @[@0.0, @(locStart), @(locRow5Top), @(locRow5Mid), @1.0];
+    // Tight transition fade ending cleanly at the progress bar track top (Apple Music parity)
+    CGFloat fadeH      = _landscapeMode ? 44.0 : 38.0;
+    CGFloat locStart   = MAX(0.0, MIN(1.0, (viewportH - fadeH) / viewportH));
+    CGFloat locMid     = MAX(0.0, MIN(1.0, (viewportH - fadeH * 0.52) / viewportH));
+    CGFloat locEnd     = MAX(0.0, MIN(1.0, (viewportH - fadeH * 0.18) / viewportH));
+    _bottomFadeMask.locations = @[@0.0, @(locStart), @(locMid), @(locEnd), @1.0];
     [CATransaction commit];
 
     CGFloat targetScrollOffset = _hasPendingScrollOffset ? _pendingScrollOffset : [self currentScrollOffset];
@@ -4777,7 +4979,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _scrollView.frame = _viewportClipView.bounds;
     _scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, _landscapeMode ? 18.0 : 0.0);
 
-    // Section 1: Now Playing Card subviews (Landscape right column only; Portrait uses the Lyrics header)
+    // Section 1: Now Playing Card subviews (Portrait shows artwork + save button; Landscape puts artwork in left column + ... button)
     _npArtView.hidden = _landscapeMode;
     _npArtView.frame = CGRectMake(margin, 0.0, 72.0, 72.0);
     _npDetailsView.bounds = CGRectMake(0.0, 0.0, w, 72.0);
@@ -4785,15 +4987,16 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat moreW = 44.0;
     CGFloat starW = 44.0;
     CGFloat moreCenterX = w - margin - 17.0;
-    CGFloat starCenterX = w - margin - 64.67;
+    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (w - margin - 14.0);
     CGFloat npBtnCenterY = _landscapeMode ? 22.83 : 36.0;
+    _npMoreButton.hidden = !_landscapeMode;
     _npMoreButton.bounds = CGRectMake(0.0, 0.0, moreW, moreW);
     _npMoreButton.center = CGPointMake(moreCenterX, npBtnCenterY);
     _npStarButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
     _npStarButton.center = CGPointMake(starCenterX, npBtnCenterY);
 
-    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 12.0);
-    CGFloat npMaxRight = (starCenterX - 11.0) - 6.0;
+    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 16.0);
+    CGFloat npMaxRight = starCenterX - (_landscapeMode ? 17.0 : 18.0);
     CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
     CGFloat titleY = _landscapeMode ? 1.2 : 17.2;
     CGFloat titleH = _landscapeMode ? 21.0 : 20.33;
@@ -4826,6 +5029,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
     BOOL hasUserQueue = (_userQueueItems.count > 0);
     BOOL hasContinue  = (_futureItems.count > 0);
+    BOOL separateSections = SGRPlayerQueueSeparateSections();
     BOOL autoplayOn   = SGFlag(SGRKeyQueueAutoplay, YES);
     BOOL queueEmpty   = (!hasUserQueue && !hasContinue);
     [self configureEmptyQueuePromptForAutoplay:autoplayOn];
@@ -4833,7 +5037,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _emptyQueuePromptLabel.hidden = !queueEmpty;
         _continueHeaderView.hidden    = (!hasContinue || queueEmpty);
         _continueTitleLabel.hidden    = (!hasContinue || queueEmpty);
-        _continueSubtitleLabel.hidden = (!hasContinue || queueEmpty);
+        _continueSubtitleLabel.hidden = (!separateSections || !hasContinue || queueEmpty);
         _queueRowsClipView.hidden     = !hasContinue;
         _userQueueHeaderView.hidden   = !hasUserQueue;
         _userQueueRowsClipView.hidden = !hasUserQueue;
@@ -4881,10 +5085,10 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat continueRightReserve = hasUserQueue
         ? (showContinueFallbackDone ? (doneW + 8.0) : 0.0)
         : (_isEditMode ? (doneW + 8.0 + clearW + 8.0) : (isDJ ? 180.0 : 60.0));
-    _continueTitleLabel.frame = CGRectMake(margin, 0.0, MAX(80.0, w - margin * 2.0 - continueRightReserve), 21.0);
+    _continueTitleLabel.frame = CGRectMake(margin, separateSections ? 0.0 : 3.0, MAX(80.0, w - margin * 2.0 - continueRightReserve), separateSections ? 21.0 : 22.0);
     _continueSubtitleLabel.frame = CGRectMake(margin, 20.2, w - margin * 2.0, 17.0);
     if (!_activeAutoplayToggleAnimation && _activeDeleteAnimations == 0) {
-        _continueSubtitleLabel.hidden = (_isEditMode && !hasUserQueue) || (!hasContinue || queueEmpty);
+        _continueSubtitleLabel.hidden = !separateSections || (_isEditMode && !hasUserQueue) || (!hasContinue || queueEmpty);
     }
 
     if (hasContinue) {
@@ -4980,7 +5184,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (CGFloat)pillsBarTopDocY {
-    return _landscapeMode ? kContinueHeaderDocY : 0.0;
+    return kContinueHeaderDocY;
 }
 
 - (CGFloat)firstSectionHeaderOffset {
@@ -5023,6 +5227,21 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     for (SGRQueueRowView *row in _queueRowViews) {
         if (row != excludedRow && row.isSwipeParked) [row closeSwipeAnimated:animated];
     }
+}
+
+- (BOOL)isContextSubtitleVisibleInContinuePlaying {
+    if (_landscapeMode || self.hidden || !SGRPlayerQueueSeparateSections()) return NO;
+    if (_futureItems.count == 0 || _continueHeaderView.hidden || _continueSubtitleLabel.hidden) return NO;
+    if (_activeAutoplayToggleAnimation && _animatingAutoplayFadeOut) return NO;
+    NSString *sub = _continueSubtitleLabel.text;
+    if (!sub.length || ![sub hasPrefix:@"From "]) return NO;
+    CGFloat viewportH = _viewportClipView.bounds.size.height;
+    CGFloat contHdrH = _continueHeaderView.bounds.size.height;
+    if (viewportH < 40.0 || contHdrH < 10.0) return NO;
+    CGFloat contHdrDocY = _continueHeaderView.center.y - contHdrH * 0.5;
+    CGFloat subTopInViewport = (contHdrDocY + CGRectGetMinY(_continueSubtitleLabel.frame)) - _scrollView.contentOffset.y;
+    CGFloat subBotInViewport = subTopInViewport + CGRectGetHeight(_continueSubtitleLabel.frame);
+    return (subBotInViewport >= 6.0 && subTopInViewport <= viewportH - 18.0);
 }
 
 - (void)updateStickyHeadersAndClipping {
@@ -5099,19 +5318,14 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, rowCountForClip * kQueueRowPitch);
     }
 
-    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising pill bar / header (Landscape only)
+    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising pill bar / header
     CGFloat topPinnedBoundary = hasPills ? pillsPinDocY : subHeaderPinTop;
-    if (_landscapeMode) {
-        CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
-        CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
-        CGFloat npClipH = MAX(0.0, npClipBottomDocY - npClipTopDocY);
-        _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
-        _nowPlayingClipView.hidden = (npClipH <= 0.5);
-        _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
-    } else {
-        _nowPlayingClipView.hidden = YES;
-        _nowPlayingClipView.frame = CGRectZero;
-    }
+    CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
+    CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
+    CGFloat npClipH = MAX(0.0, npClipBottomDocY - npClipTopDocY);
+    _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
+    _nowPlayingClipView.hidden = (npClipH <= 0.5);
+    _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
 
     // 4. Section 0: History Sticky Header & Sharp Row Clip
     if (histH > 0.0 && scrollY < -0.5) {
@@ -5123,7 +5337,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _historyHeaderView.frame = CGRectMake(0.0, histHeaderDocY, w, kHistoryHeaderHeight);
 
         CGFloat histClipTopDocY = histHeaderDocY + kHistoryHeaderClipOffset;
-        CGFloat histClipBottomDocY = _landscapeMode ? MIN(kNowPlayingDocY - 4.0, topPinnedBoundary) : (topPinnedBoundary - 4.0);
+        CGFloat histClipBottomDocY = MIN(kNowPlayingDocY - 4.0, topPinnedBoundary);
         CGFloat clipH = MAX(0.0, histClipBottomDocY - histClipTopDocY);
         _historyRowsClipView.frame = CGRectMake(0.0, histClipTopDocY, w, clipH);
 
@@ -5132,6 +5346,9 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     } else {
         _historyHeaderView.hidden = YES;
         _historyRowsClipView.hidden = YES;
+    }
+    if (!_landscapeMode && self.window != nil) {
+        SGRPlayerSyncHeaderForQueue(YES);
     }
 }
 
@@ -5590,7 +5807,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
         _continueHeaderView.hidden = NO;
         _continueTitleLabel.hidden = NO;
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueHeaderView.clipsToBounds = YES;
         _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, 0.0);
         _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY);
@@ -5637,7 +5854,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         // scrollOffset glides back into range if needed, and empty prompt fades in (0.06s delay, 0.22s).
         _continueHeaderView.hidden = NO;
         _continueTitleLabel.hidden = NO;
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueHeaderView.clipsToBounds = NO;
         _queueRowsClipView.hidden = NO;
         _queueRowsClipView.alpha = 1.0;
@@ -5727,7 +5944,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         // 4. Context tracks remain + tail Autoplay rows added or removed
         _continueHeaderView.hidden = NO;
         _continueTitleLabel.hidden = NO;
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueHeaderView.alpha = 1.0;
         _queueRowsClipView.hidden = NO;
         _queueRowsClipView.alpha = 1.0;
@@ -6312,10 +6529,20 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     }
 }
 
+- (BOOL)queueRowCanTap:(SGRQueueRowView *)row {
+    SGRQueueItem *item = row.item;
+    if (!item.uri.length || [item.uri hasPrefix:@"spotify:ad:"]) return NO;
+    if (_isPodcastMode && !SGRIsEpisodeURI(item.uri)) return NO;
+    if (row.isHistory && [item.uri hasPrefix:@"spotify:local:"]) {
+        return ([[SGRQueueSession shared] liveReverseTrackForItem:item state:SGPlayerState()] != nil);
+    }
+    return YES;
+}
+
 - (void)queueRowDidTap:(SGRQueueRowView *)row {
     [self closeParkedSwipeRowsExcept:nil animated:YES];
+    if (![self queueRowCanTap:row]) return;
     SGRQueueItem *item = row.item;
-    if (!item.uri.length) return;
     id<SPTPlayer> player = (id<SPTPlayer>)SGPlayer();
     SPTPlayerState *state = SGPlayerState();
 
@@ -6364,16 +6591,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 
         [self playQueueItemViaQueueAndSkip:item];
     } else {
-        SPTPlayerTrack *liveReverseTrack = item.playerTrack;
-        if (!liveReverseTrack) {
-            NSArray *reverse = ([state respondsToSelector:@selector(reverse)] && [state.reverse isKindOfClass:NSArray.class]) ? state.reverse : @[];
-            for (id cand in reverse) {
-                if ([cand respondsToSelector:@selector(URI)] && [SGURIString(((SPTPlayerTrack *)cand).URI) isEqualToString:item.uri]) {
-                    liveReverseTrack = (SPTPlayerTrack *)cand;
-                    break;
-                }
-            }
-        }
+        SPTPlayerTrack *liveReverseTrack = [[SGRQueueSession shared] liveReverseTrackForItem:item state:state];
 
         @try {
             if (liveReverseTrack && [player respondsToSelector:@selector(skipToPreviousTrackWithOptions:track:)]) {
@@ -6835,7 +7053,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     if (interaction.view == _nowPlayingCard) {
         CGPoint ptInDetails = [_nowPlayingCard convertPoint:location toView:_npDetailsView];
-        if (CGRectContainsPoint(CGRectInset(_npMoreButton.frame, -10.0, -10.0), ptInDetails)) {
+        if (!_npMoreButton.hidden && CGRectContainsPoint(CGRectInset(_npMoreButton.frame, -10.0, -10.0), ptInDetails)) {
             return nil;
         }
         if (!_currentItem) return nil;

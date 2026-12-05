@@ -209,10 +209,56 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
 
 #pragma mark - queue
 
-static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size) {
-    static UIImage *cached = nil;
-    static CGSize cachedSize = {0, 0};
-    if (cached && CGSizeEqualToSize(cachedSize, size)) return cached;
+static UIImage *SGRQueueSpotifyGlyphImage(CGSize *targetSizeOut) {
+    Class icons = NSClassFromString(@"SPTEncoreIcon");
+    Class viewClass = NSClassFromString(@"SPTEncoreIconView");
+    if (!icons || !viewClass) return nil;
+    id icon = nil;
+    SEL activeQueueSel = NSSelectorFromString(@"queueActive");
+    SEL queueSel = NSSelectorFromString(@"queue");
+    if ([icons respondsToSelector:activeQueueSel]) {
+        icon = ((id (*)(id, SEL))objc_msgSend)(icons, activeQueueSel);
+    }
+    if (!icon && [icons respondsToSelector:queueSel]) {
+        icon = ((id (*)(id, SEL))objc_msgSend)(icons, queueSel);
+        SEL activeSel = NSSelectorFromString(@"active");
+        if (icon && [icon respondsToSelector:activeSel]) {
+            id variant = ((id (*)(id, SEL))objc_msgSend)(icon, activeSel);
+            if (variant && [variant isKindOfClass:[icon class]]) icon = variant;
+        }
+    }
+    if (!icon) return nil;
+    SPTEncoreIconView *view = [[viewClass alloc] initWithIcon:icon];
+    if (!view) return nil;
+    CGSize intrinsic = view.intrinsicContentSize;
+    CGSize natural = CGSizeMake(intrinsic.width > 0 ? intrinsic.width : 24.0,
+                                intrinsic.height > 0 ? intrinsic.height : 24.0);
+    view.frame = (CGRect){CGPointZero, natural};
+    view.opaque = NO;
+    view.backgroundColor = UIColor.clearColor;
+    [view setForegroundColor:UIColor.blackColor];
+    if ([view respondsToSelector:@selector(setActiveForegroundColor:)]) [view setActiveForegroundColor:UIColor.blackColor];
+    if ([view respondsToSelector:@selector(setIsActive:)]) [view setIsActive:YES];
+    [view layoutIfNeeded];
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.opaque = NO;
+    UIImage *rendered = [[[UIGraphicsImageRenderer alloc] initWithSize:natural format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [view.layer renderInContext:ctx.CGContext];
+    }];
+    if (targetSizeOut) *targetSizeOut = CGSizeMake(natural.width * 0.85, natural.height * 0.85);
+    return rendered;
+}
+
+static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size, BOOL spotifyIcons) {
+    static UIImage *cachedApple = nil, *cachedSpotify = nil;
+    static CGSize cachedAppleSize = {0, 0}, cachedSpotifySize = {0, 0};
+    if (spotifyIcons && cachedSpotify && CGSizeEqualToSize(cachedSpotifySize, size)) return cachedSpotify;
+    if (!spotifyIcons && cachedApple && CGSizeEqualToSize(cachedAppleSize, size)) return cachedApple;
+
+    __block BOOL usedSpotify = NO;
+    CGSize spotifySymSize = CGSizeZero;
+    UIImage *spotifySym = spotifyIcons ? SGRQueueSpotifyGlyphImage(&spotifySymSize) : nil;
 
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
     fmt.opaque = NO;
@@ -224,14 +270,18 @@ static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size) {
         [[UIColor colorWithWhite:1.0 alpha:0.65] setFill];
         [circle fill];
 
-        // Knockout SF Symbol list.bullet via transparency layer so UIImage's internal draw doesn't override DestinationOut with Normal.
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.8 weight:UIImageSymbolWeightMedium];
-        UIImage *sym = [[UIImage systemImageNamed:kQueueSymbol withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        UIImage *sym = spotifySym;
+        CGSize symSize = spotifySymSize;
+        if (sym && symSize.width > 0 && symSize.height > 0) {
+            usedSpotify = YES;
+        } else {
+            // Knockout SF Symbol list.bullet via transparency layer so UIImage's internal draw doesn't override DestinationOut with Normal.
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.8 weight:UIImageSymbolWeightMedium];
+            sym = [[UIImage systemImageNamed:kQueueSymbol withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+            symSize = sym.size;
+        }
         if (sym) {
-            CGRect symRect = CGRectMake((size.width - sym.size.width) * 0.5,
-                                        (size.height - sym.size.height) * 0.5,
-                                        sym.size.width,
-                                        sym.size.height);
+            CGRect symRect = CGRectMake((size.width - symSize.width) * 0.5, (size.height - symSize.height) * 0.5, symSize.width, symSize.height);
             CGContextSaveGState(cg);
             CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
             CGContextBeginTransparencyLayer(cg, NULL);
@@ -240,13 +290,19 @@ static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size) {
             CGContextRestoreGState(cg);
         }
     }];
-    cached = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    cachedSize = size;
-    return cached;
+    img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (spotifyIcons && usedSpotify) {
+        cachedSpotify = img;
+        cachedSpotifySize = size;
+    } else if (!spotifyIcons) {
+        cachedApple = img;
+        cachedAppleSize = size;
+    }
+    return img;
 }
 
 UIImage *SGRPlayerQueueActiveIcon(CGSize size) {
-    return SGRQueueActiveKnockoutIconImage(size);
+    return SGRQueueActiveKnockoutIconImage(size, SGRPlayerSpotifyIcons());
 }
 
 UIView *SGRPlayerFooterRow(void) {
@@ -260,7 +316,7 @@ void SGRPlayerTriggerConnect(void) {
     if (connect) SGRActivate(connect);
 }
 
-static char kQueueWasOpenKey;
+static char kQueueWasOpenKey, kQueueWasSpotifyKey;
 
 void SGRPlayerQueueChanged(void) {
     SGRPlayerMotionLyricsChanged();
@@ -268,36 +324,51 @@ void SGRPlayerQueueChanged(void) {
     SGRGlyphButton *glyph = sg_queueGlyph;
     if (!glyph) return;
     BOOL open = SGRPlayerQueueOpen();
+    BOOL spotify = SGRPlayerSpotifyIcons();
     SPTEncoreIconView *encore = objc_getAssociatedObject(glyph, &kEncoreKey);
     NSNumber *wasOpen = objc_getAssociatedObject(glyph, &kQueueWasOpenKey);
-    if (wasOpen && wasOpen.boolValue == open) {
+    NSNumber *wasSpotify = objc_getAssociatedObject(glyph, &kQueueWasSpotifyKey);
+    if (wasOpen && wasOpen.boolValue == open && wasSpotify && wasSpotify.boolValue == spotify) {
         if (encore) {
-            encore.hidden = open;
-            glyph.glyph.hidden = !open;
+            encore.hidden = open || !spotify;
+            glyph.glyph.hidden = !open && spotify;
         }
         return;
     }
     objc_setAssociatedObject(glyph, &kQueueWasOpenKey, @(open), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(glyph, &kQueueWasSpotifyKey, @(spotify), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     BOOL animated = glyph.window && !SGRPlayerIsTransitioning();
     void (^mark)(void) = ^{
         glyph.opaque = NO;
         glyph.layer.opaque = NO;
         glyph.glyph.opaque = NO;
         glyph.glyph.layer.opaque = NO;
+        SPTEncoreIconView *activeEncore = objc_getAssociatedObject(glyph, &kEncoreKey);
         if (open) {
-            if (encore) encore.hidden = YES;
+            if (activeEncore) activeEncore.hidden = YES;
             glyph.glyph.hidden = NO;
-            glyph.glyph.image = SGRQueueActiveKnockoutIconImage(CGSizeMake(38.0, 38.0));
+            glyph.glyph.image = SGRQueueActiveKnockoutIconImage(CGSizeMake(38.0, 38.0), spotify);
             glyph.glyph.tintColor = nil;
             glyph.backgroundColor = UIColor.clearColor;
             glyph.layer.compositingFilter = nil;
-        } else if (encore) {
-            encore.hidden = NO;
-            encore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
-            glyph.glyph.hidden = YES;
+        } else if (spotify) {
+            if (!activeEncore) {
+                activeEncore = SGRPlayerEncoreGlyphIn(glyph, @"queue");
+                if (activeEncore) activeEncore.transform = CGAffineTransformMakeScale(0.85, 0.85);
+            }
+            if (activeEncore) {
+                activeEncore.hidden = NO;
+                activeEncore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+                glyph.glyph.hidden = YES;
+            } else {
+                glyph.glyph.hidden = NO;
+                glyph.glyph.image = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
+                glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+            }
             glyph.backgroundColor = UIColor.clearColor;
             glyph.layer.compositingFilter = nil;
         } else {
+            if (activeEncore) activeEncore.hidden = YES;
             glyph.glyph.hidden = NO;
             glyph.glyph.image = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
             glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
@@ -322,6 +393,15 @@ SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host) {
         objc_setAssociatedObject(host, &kQueueGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (glyph.superview != host) [host addSubview:glyph];
+    if (!SGRPlayerSpotifyIcons()) {
+        UIView *encore = objc_getAssociatedObject(glyph, &kEncoreKey);
+        if (encore) {
+            [encore removeFromSuperview];
+            objc_setAssociatedObject(glyph, &kEncoreKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(glyph, &kEncoreNameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        glyph.glyph.hidden = NO;
+    }
     sg_queueGlyph = glyph;
     return glyph;
 }
