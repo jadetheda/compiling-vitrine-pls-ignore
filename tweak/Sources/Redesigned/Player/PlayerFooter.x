@@ -968,6 +968,9 @@ static char kGlyphSeenKey;
 }
 %end
 
+%end
+
+%group RemoteVolumePopup
 %hook _TtC20Connect_VolumeUXImpl27RemoteVolumePopupController
 - (void)remoteMediaSessionVolumeDidChangeToValue:(double)volume {
     if (SGRPlayerConnectVolumeActive()) return;
@@ -992,13 +995,15 @@ static char kGlyphSeenKey;
     %init;
     if (SGRPlayerVolumeOn()) {
         %init(VolumeSlider);
+        if (NSClassFromString(@"_TtC20Connect_VolumeUXImpl27RemoteVolumePopupController")) {
+            %init(RemoteVolumePopup);
+        }
         SGRPlayerConnectVolumeInit();
         SGRequireClasses(@[
             @"_TtC18Connect_VolumeImpl10VolumeImpl",
             @"_TtC18Connect_VolumeImpl17VolumeServiceImpl",
             @"_TtC18Connect_VolumeImpl21AggregatorEventSource",
             @"_TtC20Connect_VolumeUXImpl21VolumeUXPresenterImpl",
-            @"_TtC20Connect_VolumeUXImpl27RemoteVolumePopupController",
             @"_TtC20Connect_VolumeUXImpl28SmartControlVolumeController",
             @"_TtC22Connect_AggregatorImpl24ConnectAggregatorService",
         ]);
