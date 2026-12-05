@@ -37,6 +37,8 @@ static const CGFloat kFillRest = 0.65, kFillHeld = 1, kEmpty = 0.24, kGlyphRest 
 static NSString *const kSavedVolumeKey = @"SGRConnectSavedSystemVolume";
 static NSString *const kSavedRouteKey = @"SGRConnectSavedSystemRoute";
 static NSString *const kSavedMirrorKey = @"SGRConnectSavedMirroredVolume";
+static NSString *const kSavedTimestampKey = @"SGRConnectSavedTimestamp";
+static const NSTimeInterval kSavedRecoveryMaxAge = 300.0;
 
 static char kSessionContext;
 static atomic_bool s_connectActive;
@@ -144,6 +146,7 @@ static BOOL isAppBackgrounded(void) {
     NSString *_savedLocalRouteKey;
     CGFloat _lastPersistedMirror;
     CGFloat _pendingRecoveredMirror;
+    NSTimeInterval _lastPersistedTimestamp;
 
     CGFloat _priorSystemVolume;
     CFTimeInterval _priorSystemVolumeTime;
@@ -196,10 +199,14 @@ static BOOL isAppBackgrounded(void) {
                                        options:NSKeyValueObservingOptionNew
                                        context:&kSessionContext];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(appWillResignActive)
+               name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(appDidEnterBackground)
                name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(appDidBecomeActive)
                name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(appWillTerminate)
+               name:UIApplicationWillTerminateNotification object:nil];
     [nc addObserver:self selector:@selector(routeChanged:)
                name:AVAudioSessionRouteChangeNotification object:nil];
 
@@ -230,6 +237,7 @@ static BOOL isAppBackgrounded(void) {
     [defaults removeObjectForKey:kSavedVolumeKey];
     [defaults removeObjectForKey:kSavedRouteKey];
     [defaults removeObjectForKey:kSavedMirrorKey];
+    [defaults removeObjectForKey:kSavedTimestampKey];
 }
 
 - (void)clearSavedLocalVolume {
@@ -238,6 +246,7 @@ static BOOL isAppBackgrounded(void) {
     _didSyncSystemForConnect = NO;
     _lastPersistedMirror = -1;
     _pendingRecoveredMirror = -1;
+    _lastPersistedTimestamp = 0;
     [self clearSavedDefaults];
 }
 
@@ -252,7 +261,14 @@ static BOOL isAppBackgrounded(void) {
     NSNumber *savedNum = [defaults objectForKey:kSavedVolumeKey];
     NSString *savedRoute = [defaults stringForKey:kSavedRouteKey];
     NSNumber *mirroredNum = [defaults objectForKey:kSavedMirrorKey];
-    if (!savedNum || !mirroredNum || !isfinite(savedNum.floatValue) || !isfinite(mirroredNum.floatValue)) {
+    NSNumber *tsNum = [defaults objectForKey:kSavedTimestampKey];
+    if (!savedNum || !mirroredNum || !tsNum ||
+        !isfinite(savedNum.floatValue) || !isfinite(mirroredNum.floatValue) || !isfinite(tsNum.doubleValue)) {
+        [self clearSavedDefaults];
+        return;
+    }
+    NSTimeInterval age = NSDate.date.timeIntervalSince1970 - tsNum.doubleValue;
+    if (age < 0 || age > kSavedRecoveryMaxAge) {
         [self clearSavedDefaults];
         return;
     }
@@ -271,6 +287,7 @@ static BOOL isAppBackgrounded(void) {
     _didSyncSystemForConnect = YES;
     _lastPersistedMirror = mirroredVol;
     _pendingRecoveredMirror = mirroredVol;
+    _lastPersistedTimestamp = tsNum.doubleValue;
 }
 
 - (void)recoverInterruptedSavedVolumeIfNeeded {
@@ -281,11 +298,13 @@ static BOOL isAppBackgrounded(void) {
         // Connect is already active again at launch: keep the pre-Connect saved phone volume intact.
         return;
     }
+    NSTimeInterval age = NSDate.date.timeIntervalSince1970 - _lastPersistedTimestamp;
+    BOOL fresh = (_lastPersistedTimestamp > 0 && age >= 0 && age <= kSavedRecoveryMaxAge);
     NSString *nowRoute = currentOutputRouteKey();
     CGFloat sysNow = AVAudioSession.sharedInstance.outputVolume;
     BOOL sameRoute = (!_savedLocalRouteKey.length || !nowRoute.length || [_savedLocalRouteKey isEqualToString:nowRoute]);
     BOOL undisturbed = (fabs(sysNow - mirroredVol) <= 0.04);
-    if (sameRoute && undisturbed) {
+    if (fresh && sameRoute && undisturbed) {
         [self restoreSavedLocalVolume];
     } else {
         [self clearSavedLocalVolume];
@@ -295,24 +314,33 @@ static BOOL isAppBackgrounded(void) {
 - (void)snapshotLocalVolumeWithBaseline:(CGFloat)baseline mirrored:(CGFloat)mirrored {
     if (_wasBackgrounded || isAppBackgrounded()) return;
     CGFloat clampedMirror = isfinite(mirrored) ? MIN(1, MAX(0, mirrored)) : -1;
+    NSTimeInterval wallNow = NSDate.date.timeIntervalSince1970;
     if (_savedLocalVolume < 0) {
         CGFloat base = (baseline >= 0 && isfinite(baseline)) ? baseline : AVAudioSession.sharedInstance.outputVolume;
         _savedLocalVolume = MIN(1, MAX(0, base));
         _savedLocalRouteKey = [currentOutputRouteKey() copy];
         _didSyncSystemForConnect = YES;
+        _lastPersistedTimestamp = wallNow;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         [defaults setObject:@(_savedLocalVolume) forKey:kSavedVolumeKey];
         [defaults setObject:(_savedLocalRouteKey ?: @"") forKey:kSavedRouteKey];
+        [defaults setObject:@(wallNow) forKey:kSavedTimestampKey];
         if (clampedMirror >= 0) {
             [defaults setObject:@(clampedMirror) forKey:kSavedMirrorKey];
             _lastPersistedMirror = clampedMirror;
         }
         return;
     }
-    if (_didSyncSystemForConnect && clampedMirror >= 0 &&
-        (_lastPersistedMirror < 0 || fabs(clampedMirror - _lastPersistedMirror) > 0.015)) {
-        [NSUserDefaults.standardUserDefaults setObject:@(clampedMirror) forKey:kSavedMirrorKey];
-        _lastPersistedMirror = clampedMirror;
+    if (_didSyncSystemForConnect) {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        if (clampedMirror >= 0 && (_lastPersistedMirror < 0 || fabs(clampedMirror - _lastPersistedMirror) > 0.015)) {
+            [defaults setObject:@(clampedMirror) forKey:kSavedMirrorKey];
+            _lastPersistedMirror = clampedMirror;
+        }
+        if (_lastPersistedTimestamp == 0 || fabs(wallNow - _lastPersistedTimestamp) > 15.0) {
+            [defaults setObject:@(wallNow) forKey:kSavedTimestampKey];
+            _lastPersistedTimestamp = wallNow;
+        }
     }
 }
 
@@ -719,6 +747,25 @@ static BOOL isAppBackgrounded(void) {
 }
 
 #pragma mark - Notifications & KVO
+
+- (void)appWillResignActive {
+    onMain(^{
+        if (self->_didSyncSystemForConnect && self->_savedLocalVolume >= 0 &&
+            !self->_wasBackgrounded && !isAppBackgrounded()) {
+            NSTimeInterval wallNow = NSDate.date.timeIntervalSince1970;
+            [NSUserDefaults.standardUserDefaults setObject:@(wallNow) forKey:kSavedTimestampKey];
+            self->_lastPersistedTimestamp = wallNow;
+        }
+    });
+}
+
+- (void)appWillTerminate {
+    onMain(^{
+        if (self->_didSyncSystemForConnect && self->_savedLocalVolume >= 0) {
+            [self restoreSavedLocalVolume];
+        }
+    });
+}
 
 - (void)appDidEnterBackground {
     onMain(^{
