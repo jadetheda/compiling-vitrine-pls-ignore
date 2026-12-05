@@ -3136,6 +3136,18 @@ static inline BOOL SGRIsDJSession(void) {
 @interface SGRQueueView () <UIScrollViewDelegate, SGRQueueRowViewDelegate, UIContextMenuInteractionDelegate>
 @end
 
+@interface SGRQueuePassThroughView : UIView
+@end
+
+@implementation SGRQueuePassThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return (hit == self) ? nil : hit;
+}
+@end
+
+static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRemoveDimKey;
+
 @implementation SGRQueueView {
     UIView *_viewportClipView;
     CAGradientLayer *_bottomFadeMask;
@@ -3236,6 +3248,8 @@ static inline BOOL SGRIsDJSession(void) {
     UIView *_editToolbarView;
     UIButton *_editMoveUpButton;
     UIButton *_editRemoveButton;
+    UIView *_editMoveUpContent;
+    UIView *_editRemoveContent;
 
     // Cached Pill Slots & Prompt Generation
     NSArray<NSNumber *> *_cachedActivePillSlots;
@@ -3721,38 +3735,76 @@ static inline BOOL SGRIsDJSession(void) {
     [_scrollView addSubview:_emptyQueuePromptLabel];
 
     // Floating Edit Mode Bottom Toolbar (Move up, Remove)
-    _editToolbarView = [[UIView alloc] initWithFrame:CGRectZero];
+    _editToolbarView = [[SGRQueuePassThroughView alloc] initWithFrame:CGRectZero];
     _editToolbarView.backgroundColor = UIColor.clearColor;
+    _editToolbarView.clipsToBounds = NO;
     _editToolbarView.userInteractionEnabled = YES;
     _editToolbarView.alpha = 0.0;
     _editToolbarView.hidden = YES;
     [self addSubview:_editToolbarView];
 
-    _editMoveUpButton = [self createEditToolbarPillWithTitle:@"Move up" action:@selector(handleEditBatchMoveUpTap)];
+    UIView *moveContent = nil;
+    _editMoveUpButton = [self createEditToolbarPillWithTitle:@"Move up"
+                                                      symbol:@"arrow.up"
+                                                   tintColor:UIColor.whiteColor
+                                                      action:@selector(handleEditBatchMoveUpTap)
+                                                  outContent:&moveContent];
+    _editMoveUpContent = moveContent;
     [_editToolbarView addSubview:_editMoveUpButton];
 
-    _editRemoveButton = [self createEditToolbarPillWithTitle:@"Remove" action:@selector(handleEditBatchRemoveTap)];
+    UIView *removeContent = nil;
+    _editRemoveButton = [self createEditToolbarPillWithTitle:@"Remove"
+                                                      symbol:@"trash"
+                                                   tintColor:SGRQueueClearCoralColor()
+                                                      action:@selector(handleEditBatchRemoveTap)
+                                                  outContent:&removeContent];
+    _editRemoveContent = removeContent;
     [_editToolbarView addSubview:_editRemoveButton];
 
     [self updatePlaybackPillsWithState:SGPlayerState()];
 }
 
-- (UIButton *)createEditToolbarPillWithTitle:(NSString *)title action:(SEL)action {
+- (UIButton *)createEditToolbarPillWithTitle:(NSString *)title
+                                      symbol:(NSString *)symbol
+                                   tintColor:(UIColor *)tintColor
+                                      action:(SEL)action
+                                  outContent:(UIView * __strong *)outContent {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-    btn.backgroundColor = [UIColor colorWithWhite:0.22 alpha:0.92];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    btn.adjustsImageWhenHighlighted = NO;
-#pragma clang diagnostic pop
-    btn.layer.cornerRadius = 20.0;
-    btn.layer.cornerCurve = kCACornerCurveContinuous;
-    btn.clipsToBounds = YES;
-    btn.titleLabel.font = SGRQueueFont(14.5, UIFontWeightSemibold);
-    [btn setTitle:title forState:UIControlStateNormal];
-    [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    btn.backgroundColor = UIColor.clearColor;
+    btn.clipsToBounds = NO;
+    btn.accessibilityLabel = title;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightSemibold];
+    UIImage *icon = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
+    iconView.tintColor = tintColor;
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.userInteractionEnabled = NO;
+    [iconView setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
+    label.font = SGRQueueFont(15.5, UIFontWeightSemibold);
+    label.textColor = tintColor;
+    label.text = title;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.userInteractionEnabled = NO;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[iconView, label]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 6.0;
+    stack.userInteractionEnabled = NO;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    [btn addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:btn.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:btn.centerYAnchor],
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:btn.widthAnchor constant:-20.0],
+    ]];
+
+    if (outContent) *outContent = stack;
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [btn addTarget:self action:@selector(handlePillTouchDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
-    [btn addTarget:self action:@selector(handlePillTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     return btn;
 }
 
@@ -3839,22 +3891,27 @@ static inline BOOL SGRIsDJSession(void) {
     CGFloat h = self.bounds.size.height;
     if (w < 100.0 || h < 100.0 || !_editToolbarView) return;
     CGFloat margin = [self sideMargin];
-    CGFloat gap = 10.0;
-    CGFloat tbW = MIN(220.0, w - margin * 2.0);
-    CGFloat tbH = 40.0;
+    CGFloat gap = 12.0;
+    CGFloat tbW = MIN(380.0, w - margin * 2.0);
+    CGFloat tbH = 44.0;
     CGFloat bottomPad = _landscapeMode
         ? MAX(16.0, self.safeAreaInsets.bottom + 6.0)
         : 14.0;
     CGFloat tbY = h - tbH - bottomPad;
     _editToolbarView.bounds = CGRectMake(0.0, 0.0, tbW, tbH);
     _editToolbarView.center = CGPointMake(w * 0.5, tbY + tbH * 0.5);
-    CGFloat btnAreaW = MAX(120.0, tbW - gap);
-    CGFloat moveW = round(btnAreaW * 0.5);
+    CGFloat btnAreaW = MAX(140.0, tbW - gap);
+    CGFloat moveW = floor((btnAreaW * 0.5) * 4.0) * 0.25;
     CGFloat removeW = btnAreaW - moveW;
     _editMoveUpButton.bounds = CGRectMake(0.0, 0.0, moveW, tbH);
     _editMoveUpButton.center = CGPointMake(moveW * 0.5, tbH * 0.5);
     _editRemoveButton.bounds = CGRectMake(0.0, 0.0, removeW, tbH);
     _editRemoveButton.center = CGPointMake(moveW + gap + removeW * 0.5, tbH * 0.5);
+
+    UIView *moveGlass = SGRGlassCapsuleInside(_editMoveUpButton, &kEditMoveUpGlassKey, CGSizeMake(moveW, tbH), NO);
+    SGRDarkenGlass(moveGlass, &kEditMoveUpDimKey, tbH * 0.5, SGRBarDim);
+    UIView *removeGlass = SGRGlassCapsuleInside(_editRemoveButton, &kEditRemoveGlassKey, CGSizeMake(removeW, tbH), NO);
+    SGRDarkenGlass(removeGlass, &kEditRemoveDimKey, tbH * 0.5, SGRBarDim);
 }
 
 - (void)handleToggleEditModeTap {
@@ -3914,12 +3971,14 @@ static inline BOOL SGRIsDJSession(void) {
 
 - (void)updateEditToolbarState {
     BOOL hasSelection = (_selectedItemKeys.count > 0);
-    CGFloat targetAlpha = hasSelection ? 1.0 : 0.40;
+    CGFloat targetAlpha = hasSelection ? 1.0 : 0.38;
     _editMoveUpButton.enabled = hasSelection;
     _editRemoveButton.enabled = hasSelection;
+    _editMoveUpButton.alpha = 1.0;
+    _editRemoveButton.alpha = 1.0;
     [UIView animateWithDuration:0.20 animations:^{
-        self->_editMoveUpButton.alpha = targetAlpha;
-        self->_editRemoveButton.alpha = targetAlpha;
+        self->_editMoveUpContent.alpha = targetAlpha;
+        self->_editRemoveContent.alpha = targetAlpha;
     }];
 }
 
