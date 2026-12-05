@@ -35,6 +35,9 @@
 @property (nonatomic, assign) CGFloat portraitSideMargin;
 // Configures the queue view for the right-hand column of the full-screen Landscape Queue layout.
 @property (nonatomic, assign) BOOL landscapeMode;
+// Whether Continue Playing visibly displays the playing album/playlist context ("From ...") in the viewport.
+- (BOOL)isContextSubtitleVisibleInContinuePlaying;
+
 // Reads or restores the vertical scroll offset (e.g. when rotating between Portrait and Landscape).
 @property (nonatomic, assign) CGFloat currentScrollOffset;
 
