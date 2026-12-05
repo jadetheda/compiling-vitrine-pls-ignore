@@ -6165,7 +6165,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 static UIColor *SGRQueueClearCoralColor(void) {
-    return [UIColor colorWithRed:238.0/255.0 green:120.0/255.0 blue:121.0/255.0 alpha:1.0];
+    return [UIColor colorWithRed:(255.0 / 255.0) green:(115.0 / 255.0) blue:(120.0 / 255.0) alpha:1.0];
 }
 
 - (UIControl *)createClearPromptCapsuleWithFrame:(CGRect)frame
@@ -6173,10 +6173,8 @@ static UIColor *SGRQueueClearCoralColor(void) {
                                            color:(UIColor *)color
                                           action:(SEL)action
                                         outLabel:(UILabel * __strong *)outLabel {
-    // Built as a custom UIControl + UILabel with flat translucent fill so global UIButton hooks never re-tint "Cancel"
     UIControl *ctrl = [[UIControl alloc] initWithFrame:frame];
-    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
-    ctrl.layer.compositingFilter = @"plusL";
+    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
     ctrl.layer.cornerRadius = frame.size.height * 0.5;
     ctrl.layer.cornerCurve = kCACornerCurveContinuous;
     ctrl.clipsToBounds = YES;
@@ -6190,8 +6188,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
 
     UIView *highlightView = [[UIView alloc] initWithFrame:ctrl.bounds];
     highlightView.tag = 8881;
-    highlightView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.0];
-    highlightView.layer.compositingFilter = @"plusL";
+    highlightView.backgroundColor = UIColor.clearColor;
     highlightView.layer.cornerRadius = frame.size.height * 0.5;
     highlightView.layer.cornerCurve = kCACornerCurveContinuous;
     highlightView.clipsToBounds = YES;
@@ -6204,7 +6201,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
     lbl.textAlignment = NSTextAlignmentCenter;
     lbl.userInteractionEnabled = NO;
     lbl.attributedText = [[NSAttributedString alloc] initWithString:title attributes:@{
-        NSFontAttributeName: SGRQueueFont(17.0, UIFontWeightSemibold),
+        NSFontAttributeName: SGRQueueDisplayFont(17.0, UIFontWeightSemibold),
         NSForegroundColorAttributeName: color,
         NSKernAttributeName: @(-0.35),
     }];
@@ -6216,25 +6213,24 @@ static UIColor *SGRQueueClearCoralColor(void) {
 - (void)handlePromptCapsuleTouchDown:(UIControl *)sender {
     UIView *hl = [sender viewWithTag:8881];
     [UIView animateWithDuration:0.08 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-        // Subtle +17 RGB press lift matching Apple Music's capsule button highlight
-        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.068];
+        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
     } completion:nil];
 }
 
 - (void)handlePromptCapsuleTouchUp:(UIControl *)sender {
     UIView *hl = [sender viewWithTag:8881];
     [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.0];
+        if (hl) hl.backgroundColor = UIColor.clearColor;
     } completion:nil];
 }
 
 - (void)layoutClearPromptButtonsForCardWidth:(CGFloat)cardW {
     if (!_clearPromptCancelControl || !_clearPromptConfirmControl) return;
     CGFloat sideMargin = 16.0;
-    CGFloat gap = 8.33;
+    CGFloat gap = 24.0;
     CGFloat btnW = (cardW - (sideMargin * 2.0) - gap) * 0.5;
-    CGFloat btnH = 48.0;
-    CGFloat btnY = 84.33;
+    CGFloat btnH = 46.0;
+    CGFloat btnY = 84.0;
     _clearPromptCancelControl.frame = CGRectMake(sideMargin, btnY, btnW, btnH);
     _clearPromptConfirmControl.frame = CGRectMake(sideMargin + btnW + gap, btnY, btnW, btnH);
 }
@@ -6243,9 +6239,9 @@ static UIColor *SGRQueueClearCoralColor(void) {
     if (!ctrl) return;
     ctrl.transform = CGAffineTransformIdentity;
     ctrl.alpha = 1.0;
-    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    ctrl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
     UIView *hl = [ctrl viewWithTag:8881];
-    if (hl) hl.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.0];
+    if (hl) hl.backgroundColor = UIColor.clearColor;
 }
 
 - (void)layoutClearPromptOverlay {
@@ -6255,8 +6251,8 @@ static UIColor *SGRQueueClearCoralColor(void) {
     _clearPromptOverlay.frame = hostBounds;
 
     CGFloat w = hostBounds.size.width;
-    CGFloat cardW = MIN(320.67, w - 69.33);
-    CGFloat cardH = 148.33;
+    CGFloat cardW = MIN(320.0, w - 70.0);
+    CGFloat cardH = 146.0;
     CGFloat cardX, cardY;
     if (_landscapeMode || hostBounds.size.width > hostBounds.size.height) {
         CGPoint queueCenterInHost = [self convertPoint:CGPointMake(self.bounds.size.width * 0.5, self.bounds.size.height * 0.5) toView:hostView];
@@ -6285,7 +6281,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
     if (_clearPromptGlass) {
         _clearPromptGlass.frame = _clearPromptCard.bounds;
     }
-    _clearPromptTitleLabel.frame = CGRectMake(30.67, 21.0, cardW - 60.0, 48.0);
+    _clearPromptTitleLabel.frame = CGRectMake(28.0, 24.0, cardW - 56.0, 46.0);
     [self layoutClearPromptButtonsForCardWidth:cardW];
     _clearPromptCard.transform = savedTx;
 }
@@ -6296,8 +6292,8 @@ static UIColor *SGRQueueClearCoralColor(void) {
 
     UIView *hostView = self.window ?: (self.superview ?: self);
     CGFloat w = hostView.bounds.size.width;
-    CGFloat cardW = MIN(320.67, w - 69.33);
-    CGFloat cardH = 148.33;
+    CGFloat cardW = MIN(320.0, w - 70.0);
+    CGFloat cardH = 146.0;
 
     if (!_clearPromptOverlay) {
         _clearPromptOverlay = [[UIControl alloc] initWithFrame:hostView.bounds];
@@ -6305,9 +6301,9 @@ static UIColor *SGRQueueClearCoralColor(void) {
         _clearPromptOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [_clearPromptOverlay addTarget:self action:@selector(handleCancelClearPromptTap) forControlEvents:UIControlEventTouchUpInside];
 
-        // Full-screen uniform dim backdrop so the confirmation card has Apple Music's deep dark charcoal base
+        // Soft uniform dim backdrop preserving vibrant cover translucency
         _clearPromptDimLayer = [CAShapeLayer layer];
-        _clearPromptDimLayer.fillColor = [UIColor colorWithWhite:0.0 alpha:0.45].CGColor;
+        _clearPromptDimLayer.fillColor = [UIColor colorWithWhite:0.0 alpha:0.28].CGColor;
         [_clearPromptOverlay.layer addSublayer:_clearPromptDimLayer];
 
         _clearPromptCard = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, cardW, cardH)];
@@ -6315,45 +6311,44 @@ static UIColor *SGRQueueClearCoralColor(void) {
         _clearPromptCard.clipsToBounds = NO;
         _clearPromptCard.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         _clearPromptCard.layer.shadowColor = UIColor.blackColor.CGColor;
-        _clearPromptCard.layer.shadowOpacity = 0.35;
-        _clearPromptCard.layer.shadowRadius = 24.0;
-        _clearPromptCard.layer.shadowOffset = CGSizeMake(0.0, 10.0);
+        _clearPromptCard.layer.shadowOpacity = 0.40;
+        _clearPromptCard.layer.shadowRadius = 28.0;
+        _clearPromptCard.layer.shadowOffset = CGSizeMake(0.0, 12.0);
         _clearPromptCard.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_clearPromptCard.bounds cornerRadius:32.0].CGPath;
 
-        // Heavily diffused dark Gaussian blur matching Apple Music's alert card material
-        UIVisualEffect *cardEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
+        // Rich dark blur matching Apple Music alert card material without harsh white borders or plusL film
+        UIVisualEffect *cardEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark];
         _clearPromptGlass = [[UIVisualEffectView alloc] initWithEffect:cardEffect];
         _clearPromptGlass.frame = _clearPromptCard.bounds;
         _clearPromptGlass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _clearPromptGlass.layer.cornerRadius = 32.0;
         _clearPromptGlass.layer.cornerCurve = kCACornerCurveContinuous;
-        _clearPromptGlass.layer.borderWidth = 0.50;
-        _clearPromptGlass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+        _clearPromptGlass.layer.borderWidth = 0.0;
         _clearPromptGlass.clipsToBounds = YES;
         _clearPromptGlass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         [_clearPromptCard addSubview:_clearPromptGlass];
 
-        UIView *glassLiftOverlay = [[UIView alloc] initWithFrame:_clearPromptCard.bounds];
-        glassLiftOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
-        glassLiftOverlay.layer.compositingFilter = @"plusL";
-        glassLiftOverlay.layer.cornerRadius = 32.0;
-        glassLiftOverlay.layer.cornerCurve = kCACornerCurveContinuous;
-        glassLiftOverlay.clipsToBounds = YES;
-        glassLiftOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        glassLiftOverlay.userInteractionEnabled = NO;
-        [_clearPromptGlass.contentView addSubview:glassLiftOverlay];
+        UIView *cardTintOverlay = [[UIView alloc] initWithFrame:_clearPromptCard.bounds];
+        cardTintOverlay.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.25];
+        cardTintOverlay.layer.cornerRadius = 32.0;
+        cardTintOverlay.layer.cornerCurve = kCACornerCurveContinuous;
+        cardTintOverlay.clipsToBounds = YES;
+        cardTintOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        cardTintOverlay.userInteractionEnabled = NO;
+        [_clearPromptGlass.contentView addSubview:cardTintOverlay];
 
-        _clearPromptTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(30.67, 21.0, cardW - 60.0, 48.0)];
+        _clearPromptTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(28.0, 24.0, cardW - 56.0, 46.0)];
         _clearPromptTitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         _clearPromptTitleLabel.numberOfLines = 2;
         _clearPromptTitleLabel.userInteractionEnabled = NO;
         [_clearPromptCard addSubview:_clearPromptTitleLabel];
 
         CGFloat sideMargin = 16.0;
-        CGFloat gap = 8.33;
+        CGFloat gap = 24.0;
         CGFloat btnW = (cardW - (sideMargin * 2.0) - gap) * 0.5;
-        CGFloat btnH = 48.0;
-        CGFloat btnY = 84.33;
+        CGFloat btnH = 46.0;
+        CGFloat btnY = 84.0;
+
         _clearPromptCancelControl = [self createClearPromptCapsuleWithFrame:CGRectMake(sideMargin, btnY, btnW, btnH)
                                                                       title:@"Cancel"
                                                                       color:UIColor.whiteColor
@@ -6379,19 +6374,19 @@ static UIColor *SGRQueueClearCoralColor(void) {
     NSString *promptText = isHistory ? @"Are you sure you want to clear\nyour history?"
                                      : @"Are you sure you want to clear\nyour queue?";
     NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
-    pStyle.lineSpacing = 1.67;
+    pStyle.lineSpacing = 2.0;
     pStyle.alignment = NSTextAlignmentLeft;
     _clearPromptTitleLabel.attributedText = [[NSAttributedString alloc] initWithString:promptText attributes:@{
-        NSFontAttributeName: SGRQueueFont(17.0, UIFontWeightSemibold),
+        NSFontAttributeName: SGRQueueDisplayFont(17.0, UIFontWeightSemibold),
         NSForegroundColorAttributeName: UIColor.whiteColor,
         NSKernAttributeName: @(-0.43),
         NSParagraphStyleAttributeName: pStyle,
     }];
 
-    NSString *confirmTitle = isHistory ? @"Clear" : @"Clear Queue";
-    _clearPromptConfirmControl.accessibilityLabel = confirmTitle;
+    NSString *confirmTitle = @"Clear";
+    _clearPromptConfirmControl.accessibilityLabel = isHistory ? @"Clear History" : @"Clear Queue";
     _clearPromptConfirmLabel.attributedText = [[NSAttributedString alloc] initWithString:confirmTitle attributes:@{
-        NSFontAttributeName: SGRQueueFont(17.0, UIFontWeightSemibold),
+        NSFontAttributeName: SGRQueueDisplayFont(17.0, UIFontWeightSemibold),
         NSForegroundColorAttributeName: SGRQueueClearCoralColor(),
         NSKernAttributeName: @(-0.35),
     }];
