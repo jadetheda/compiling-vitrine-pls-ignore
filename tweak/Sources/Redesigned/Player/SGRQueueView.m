@@ -3158,6 +3158,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     UILabel *_historyTitleLabel;
     UIButton *_historyClearButton;
     UIView *_historyRowsClipView;
+    CAGradientLayer *_historyTopFadeMask;
     UIView *_historyRowsContainerView;
     NSMutableArray<SGRQueueRowView *> *_historyRowViews;
     NSMutableDictionary<NSString *, SGRQueueRowView *> *_historyRowsByKey;
@@ -3181,6 +3182,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     UILabel *_userQueueTitleLabel;
     UIButton *_userQueueClearButton;
     UIView *_userQueueRowsClipView;
+    CAGradientLayer *_userQueueTopFadeMask;
     UIView *_userQueueRowsContainerView;
     UIControl *_addSongsRowControl;
     UIView *_addSongsPlusBox;
@@ -3207,6 +3209,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     UILabel *_emptyQueuePromptLabel;
 
     UIView *_queueRowsClipView;
+    CAGradientLayer *_queueTopFadeMask;
     UIView *_queueRowsContainerView;
     NSMutableArray<SGRQueueRowView *> *_queueRowViews;
     NSMutableDictionary<NSString *, SGRQueueRowView *> *_queueRowsByKey;
@@ -3521,6 +3524,8 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _historyRowsClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _historyRowsClipView.clipsToBounds = YES;
     _historyRowsClipView.backgroundColor = UIColor.clearColor;
+    _historyTopFadeMask = [self createSectionTopFadeMask];
+    _historyRowsClipView.layer.mask = _historyTopFadeMask;
     [_scrollView addSubview:_historyRowsClipView];
 
     _historyRowsContainerView = [[UIView alloc] initWithFrame:CGRectZero];
@@ -3595,6 +3600,8 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _userQueueRowsClipView.clipsToBounds = YES;
     _userQueueRowsClipView.backgroundColor = UIColor.clearColor;
     _userQueueRowsClipView.hidden = YES;
+    _userQueueTopFadeMask = [self createSectionTopFadeMask];
+    _userQueueRowsClipView.layer.mask = _userQueueTopFadeMask;
     [_scrollView addSubview:_userQueueRowsClipView];
 
     _userQueueRowsContainerView = [[UIView alloc] initWithFrame:CGRectZero];
@@ -3662,6 +3669,8 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _queueRowsClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _queueRowsClipView.clipsToBounds = YES;
     _queueRowsClipView.backgroundColor = UIColor.clearColor;
+    _queueTopFadeMask = [self createSectionTopFadeMask];
+    _queueRowsClipView.layer.mask = _queueTopFadeMask;
     [_scrollView addSubview:_queueRowsClipView];
 
     _queueRowsContainerView = [[UIView alloc] initWithFrame:CGRectZero];
@@ -4189,12 +4198,14 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
         _emptyQueuePromptLabel.hidden = NO;
     } else if (!hasUserQueue && hasContinue) {
         if (uqBecameEmpty) {
+            CGFloat fadeH = [self sectionTopFadeHeight];
             CGFloat contHdrH = [self continueSectionHeaderHeight];
             CGFloat targetHdrTop = [self firstSectionHeaderNaturalDocY];
-            CGFloat targetRowsTop = targetHdrTop + contHdrH;
+            CGFloat targetRowsTop = targetHdrTop + contHdrH - fadeH;
             CGRect curClip = _queueRowsClipView.frame;
             CGFloat slideDelta = MAX(0.0, curClip.origin.y - targetRowsTop);
             _queueRowsClipView.frame = CGRectMake(curClip.origin.x, curClip.origin.y, curClip.size.width, curClip.size.height + slideDelta);
+            [self updateTopFadeMask:_queueTopFadeMask forBounds:_queueRowsClipView.bounds fadeHeight:fadeH];
         }
         _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueSubtitleLabel.alpha = 0.0;
@@ -4915,6 +4926,36 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     return _landscapeMode ? 14.0 : kPortraitHistoryHeaderPinOffset;
 }
 
+- (CAGradientLayer *)createSectionTopFadeMask {
+    CAGradientLayer *mask = [CAGradientLayer layer];
+    mask.startPoint = CGPointMake(0.5, 0.0);
+    mask.endPoint = CGPointMake(0.5, 1.0);
+    mask.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.22].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor
+    ];
+    return mask;
+}
+
+- (CGFloat)sectionTopFadeHeight {
+    return _landscapeMode ? 6.5 : 8.0;
+}
+
+- (void)updateTopFadeMask:(CAGradientLayer *)mask forBounds:(CGRect)bounds fadeHeight:(CGFloat)fadeH {
+    if (!mask) return;
+    CGFloat h = bounds.size.height;
+    if (CGRectEqualToRect(mask.frame, bounds) && mask.locations.count == 5) return;
+    CGFloat fade = (h > 0.5) ? MIN(1.0, fadeH / h) : 1.0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    mask.frame = bounds;
+    mask.locations = @[@0.0, @(fade * 0.30), @(fade * 0.65), @(fade), @1.0];
+    [CATransaction commit];
+}
+
 - (CGFloat)continueHeaderPinOffset {
     return 0.0;
 }
@@ -5281,13 +5322,15 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _userQueueHeaderView.bounds = CGRectMake(0.0, 0.0, w, uqHdrH);
         _userQueueHeaderView.center = CGPointMake(w * 0.5, clampedHdrDocY + uqHdrH * 0.5);
 
+        CGFloat fadeH       = [self sectionTopFadeHeight];
         CGFloat uqRowsStart = [self userQueueRowsStartDocY];
         CGFloat uqContentH  = _userQueueRowViews.count * kQueueRowPitch + kAddSongsRowHeight;
-        CGFloat uqClipTop   = MAX(uqHdrDocY + uqHdrH, subHeaderPinTop + uqHdrH);
+        CGFloat uqClipTop   = MAX(uqHdrDocY + uqHdrH, subHeaderPinTop + uqHdrH) - fadeH;
         CGFloat uqClipBot   = hasContinue ? MIN(uqRowsStart + uqContentH + 16.0, MAX(continueNatDocY, subHeaderPinTop)) : (uqRowsStart + uqContentH + 120.0);
         CGFloat uqClipH     = MAX(0.0, uqClipBot - uqClipTop);
         _userQueueRowsClipView.bounds = CGRectMake(0.0, 0.0, w, uqClipH);
         _userQueueRowsClipView.center = CGPointMake(w * 0.5, uqClipTop + uqClipH * 0.5);
+        [self updateTopFadeMask:_userQueueTopFadeMask forBounds:_userQueueRowsClipView.bounds fadeHeight:fadeH];
         _userQueueRowsContainerView.frame = CGRectMake(0.0, uqRowsStart - uqClipTop, w, uqContentH);
     }
 
@@ -5305,7 +5348,8 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
             _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY + continueHdrH * 0.5);
         }
 
-        CGFloat contClipTop = contHdrDocY + continueHdrH;
+        CGFloat fadeH       = [self sectionTopFadeHeight];
+        CGFloat contClipTop = contHdrDocY + continueHdrH - fadeH;
         CGFloat rowsStartY  = [self continueRowsStartDocY];
         NSUInteger rowCountForClip = hasContinue ? _queueRowViews.count : _dyingContinueRowsCount;
         if (_activeAutoplayToggleAnimation && _dyingContinueRowsCount > rowCountForClip) {
@@ -5315,6 +5359,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         CGFloat contClipH   = MAX(0.0, contBotDocY - contClipTop);
         _queueRowsClipView.bounds = CGRectMake(0.0, 0.0, w, contClipH);
         _queueRowsClipView.center = CGPointMake(w * 0.5, contClipTop + contClipH * 0.5);
+        [self updateTopFadeMask:_queueTopFadeMask forBounds:_queueRowsClipView.bounds fadeHeight:fadeH];
         _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, rowCountForClip * kQueueRowPitch);
     }
 
@@ -5336,10 +5381,12 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         CGFloat histHeaderDocY = MIN(MAX(-histH + histPin, scrollY + histPin), kHistoryHeaderPushOffDocY);
         _historyHeaderView.frame = CGRectMake(0.0, histHeaderDocY, w, kHistoryHeaderHeight);
 
-        CGFloat histClipTopDocY = histHeaderDocY + kHistoryHeaderClipOffset;
+        CGFloat fadeH = [self sectionTopFadeHeight];
+        CGFloat histClipTopDocY = histHeaderDocY + kHistoryHeaderClipOffset - fadeH;
         CGFloat histClipBottomDocY = MIN(kNowPlayingDocY - 4.0, topPinnedBoundary);
         CGFloat clipH = MAX(0.0, histClipBottomDocY - histClipTopDocY);
         _historyRowsClipView.frame = CGRectMake(0.0, histClipTopDocY, w, clipH);
+        [self updateTopFadeMask:_historyTopFadeMask forBounds:_historyRowsClipView.bounds fadeHeight:fadeH];
 
         CGFloat histFirstRowDocY = -histH + histPin + kHistoryHeaderHeight;
         _historyRowsContainerView.frame = CGRectMake(0.0, histFirstRowDocY - histClipTopDocY, w, _historyRowViews.count * kHistoryRowPitch);
@@ -5859,13 +5906,15 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _queueRowsClipView.hidden = NO;
         _queueRowsClipView.alpha = 1.0;
 
-        CGFloat prevContClipTop = contHdrDocY + prevContinueHdrH;
+        CGFloat fadeH = [self sectionTopFadeHeight];
+        CGFloat prevContClipTop = contHdrDocY + prevContinueHdrH - fadeH;
         CGFloat prevContBotDocY = prevContinueRowsStartY + prevFutureCount * kQueueRowPitch + 120.0;
         CGFloat prevContClipH = MAX(0.0, prevContBotDocY - prevContClipTop);
         _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, prevContinueHdrH);
         _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY + prevContinueHdrH * 0.5);
         _queueRowsClipView.bounds = CGRectMake(0.0, 0.0, w, prevContClipH);
         _queueRowsClipView.center = CGPointMake(w * 0.5, prevContClipTop + prevContClipH * 0.5);
+        [self updateTopFadeMask:_queueTopFadeMask forBounds:_queueRowsClipView.bounds fadeHeight:fadeH];
         _queueRowsContainerView.frame = CGRectMake(0.0, prevContinueRowsStartY - prevContClipTop, w, prevFutureCount * kQueueRowPitch);
 
         CGFloat targetScrollY = scrollY;
@@ -6405,14 +6454,16 @@ static UIColor *SGRQueueClearCoralColor(void) {
             _emptyQueuePromptLabel.alpha = 0.0;
             _emptyQueuePromptLabel.hidden = NO;
         }
+        CGFloat fadeH = [self sectionTopFadeHeight];
         CGFloat contHdrH = [self continueSectionHeaderHeight];
         CGFloat targetHdrTop = [self firstSectionHeaderNaturalDocY];
-        CGFloat targetRowsTop = targetHdrTop + contHdrH;
+        CGFloat targetRowsTop = targetHdrTop + contHdrH - fadeH;
         if (!clearingContinueOnly && hasContinue) {
             // Pre-expand _queueRowsClipView downward so rows 4 and 5 slide up cleanly from beneath the bottom fade mask
             CGRect curClip = _queueRowsClipView.frame;
             CGFloat slideDelta = MAX(0.0, curClip.origin.y - targetRowsTop);
             _queueRowsClipView.frame = CGRectMake(curClip.origin.x, curClip.origin.y, curClip.size.width, curClip.size.height + slideDelta);
+            [self updateTopFadeMask:_queueTopFadeMask forBounds:_queueRowsClipView.bounds fadeHeight:fadeH];
         }
         [UIView animateKeyframesWithDuration:0.26 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
             [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.42 animations:^{
