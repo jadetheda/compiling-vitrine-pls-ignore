@@ -3536,10 +3536,10 @@ static inline BOOL SGRIsDJSession(void) {
     [_nowPlayingCard addInteraction:npCardMenu];
     [_nowPlayingClipView addSubview:_nowPlayingCard];
 
-    _npArtView = [[UIImageView alloc] initWithFrame:CGRectMake(kSideMargin, 6.0, 72.0, 72.0)];
+    _npArtView = [[UIImageView alloc] initWithFrame:CGRectMake(kSideMargin, 0.0, 72.0, 72.0)];
     _npArtView.contentMode = UIViewContentModeScaleAspectFill;
     _npArtView.clipsToBounds = YES;
-    _npArtView.layer.cornerRadius = 11.0;
+    _npArtView.layer.cornerRadius = SGRRadiusCover;
     _npArtView.layer.cornerCurve = kCACornerCurveContinuous;
     _npArtView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     _npArtView.userInteractionEnabled = YES;
@@ -4356,9 +4356,35 @@ static inline BOOL SGRIsDJSession(void) {
     _historyRowsClipView.alpha = listOpacity;
 }
 
+- (void)setHeaderOpacity:(CGFloat)headerOpacity {
+    _npDetailsView.alpha = headerOpacity;
+}
+
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity {
+    [self setHeaderOpacity:opacity];
     [self setListSlideOffset:offsetY];
     [self setListOpacity:opacity];
+}
+
+- (CGRect)nowPlayingArtworkFrameInView:(UIView *)targetView {
+    CGFloat margin = [self sideMargin];
+    CGRect localArt = CGRectMake(margin, kNowPlayingDocY, 72.0, 72.0);
+    return targetView ? [self convertRect:localArt toView:targetView] : localArt;
+}
+
+- (BOOL)isNowPlayingArtworkFullyVisible {
+    if (_landscapeMode || !_npArtView || _nowPlayingClipView.hidden) return NO;
+    if (_scrollView.contentOffset.y > 1.0 || _nowPlayingClipView.frame.size.height < 71.0) return NO;
+    CGRect artInViewport = [_npArtView convertRect:_npArtView.bounds toView:_viewportClipView];
+    return CGRectGetMinY(artInViewport) >= -1.0 && CGRectGetMaxY(artInViewport) <= _viewportClipView.bounds.size.height + 1.0;
+}
+
+- (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView {
+    if (!_landscapeMode && _npArtView && !_nowPlayingClipView.hidden) {
+        CGRect rect = [_npArtView convertRect:_npArtView.bounds toView:targetView ?: self];
+        if (rect.size.width >= 40.0 && rect.size.height >= 40.0) return rect;
+    }
+    return [self nowPlayingArtworkFrameInView:targetView];
 }
 
 #pragma mark - State Synchronization & Spring Row Reordering
@@ -4889,7 +4915,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _scrollView.frame = _viewportClipView.bounds;
     _scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, _landscapeMode ? 18.0 : 0.0);
 
-    // Section 1: Now Playing Card subviews (Landscape right column only; Portrait uses the Lyrics header)
+    // Section 1: Now Playing Card subviews (Portrait shows artwork + save button; Landscape puts artwork in left column + ... button)
     _npArtView.hidden = _landscapeMode;
     _npArtView.frame = CGRectMake(margin, 0.0, 72.0, 72.0);
     _npDetailsView.bounds = CGRectMake(0.0, 0.0, w, 72.0);
@@ -4897,15 +4923,16 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat moreW = 44.0;
     CGFloat starW = 44.0;
     CGFloat moreCenterX = w - margin - 17.0;
-    CGFloat starCenterX = w - margin - 64.67;
+    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (w - margin - 14.0);
     CGFloat npBtnCenterY = _landscapeMode ? 22.83 : 36.0;
+    _npMoreButton.hidden = !_landscapeMode;
     _npMoreButton.bounds = CGRectMake(0.0, 0.0, moreW, moreW);
     _npMoreButton.center = CGPointMake(moreCenterX, npBtnCenterY);
     _npStarButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
     _npStarButton.center = CGPointMake(starCenterX, npBtnCenterY);
 
-    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 12.0);
-    CGFloat npMaxRight = (starCenterX - 11.0) - 6.0;
+    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 16.0);
+    CGFloat npMaxRight = starCenterX - (_landscapeMode ? 17.0 : 18.0);
     CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
     CGFloat titleY = _landscapeMode ? 1.2 : 17.2;
     CGFloat titleH = _landscapeMode ? 21.0 : 20.33;
@@ -5093,7 +5120,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (CGFloat)pillsBarTopDocY {
-    return _landscapeMode ? kContinueHeaderDocY : 0.0;
+    return kContinueHeaderDocY;
 }
 
 - (CGFloat)firstSectionHeaderOffset {
@@ -5227,19 +5254,14 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, rowCountForClip * kQueueRowPitch);
     }
 
-    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising pill bar / header (Landscape only)
+    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising pill bar / header
     CGFloat topPinnedBoundary = hasPills ? pillsPinDocY : subHeaderPinTop;
-    if (_landscapeMode) {
-        CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
-        CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
-        CGFloat npClipH = MAX(0.0, npClipBottomDocY - npClipTopDocY);
-        _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
-        _nowPlayingClipView.hidden = (npClipH <= 0.5);
-        _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
-    } else {
-        _nowPlayingClipView.hidden = YES;
-        _nowPlayingClipView.frame = CGRectZero;
-    }
+    CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
+    CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
+    CGFloat npClipH = MAX(0.0, npClipBottomDocY - npClipTopDocY);
+    _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
+    _nowPlayingClipView.hidden = (npClipH <= 0.5);
+    _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
 
     // 4. Section 0: History Sticky Header & Sharp Row Clip
     if (histH > 0.0 && scrollY < -0.5) {
@@ -5251,7 +5273,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _historyHeaderView.frame = CGRectMake(0.0, histHeaderDocY, w, kHistoryHeaderHeight);
 
         CGFloat histClipTopDocY = histHeaderDocY + kHistoryHeaderClipOffset;
-        CGFloat histClipBottomDocY = _landscapeMode ? MIN(kNowPlayingDocY - 4.0, topPinnedBoundary) : (topPinnedBoundary - 4.0);
+        CGFloat histClipBottomDocY = MIN(kNowPlayingDocY - 4.0, topPinnedBoundary);
         CGFloat clipH = MAX(0.0, histClipBottomDocY - histClipTopDocY);
         _historyRowsClipView.frame = CGRectMake(0.0, histClipTopDocY, w, clipH);
 
@@ -6967,7 +6989,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     if (interaction.view == _nowPlayingCard) {
         CGPoint ptInDetails = [_nowPlayingCard convertPoint:location toView:_npDetailsView];
-        if (CGRectContainsPoint(CGRectInset(_npMoreButton.frame, -10.0, -10.0), ptInDetails)) {
+        if (!_npMoreButton.hidden && CGRectContainsPoint(CGRectInset(_npMoreButton.frame, -10.0, -10.0), ptInDetails)) {
             return nil;
         }
         if (!_currentItem) return nil;
