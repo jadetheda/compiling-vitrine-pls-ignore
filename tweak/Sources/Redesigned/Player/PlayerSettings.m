@@ -369,11 +369,13 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                            SGRKeyQueueHistoryMode, @[@"History", @"Previous in context"], SGRQueueHistoryModeListeningHistory);
     historyModeRow.choiceNotes = @[@"Songs played during this listening session",
                                    @"Earlier songs from the current album or playlist that play when pressing Previous"];
+
     NSMutableArray<SGModRow *> *queueRows = [NSMutableArray arrayWithObjects:
         SGSwitchRow(@"Inline queue", @"Show the queue inside Now Playing instead of Spotify's native sheet", SGRKeyQueueInline),
         SGSwitchRow(@"Separate Continue Playing", @"Divide into user queue and Continue Playing", SGRKeyQueueSeparateSections),
         historyModeRow,
         SGSwitchRow(@"Landscape queue", @"Turn the phone with the queue open", SGRKeyQueueLandscape), nil];
+
     NSMutableArray<SGModSection *> *sections = [NSMutableArray arrayWithObjects:
         SGSection(nil, @[sources, lowData]),
         SGNotedSection(nil, fluid, @"Brightness above 100% can make white text harder to read. A paused song holds the "
