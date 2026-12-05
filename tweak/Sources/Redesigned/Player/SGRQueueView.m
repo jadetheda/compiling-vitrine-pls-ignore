@@ -3425,8 +3425,8 @@ static inline BOOL SGRIsDJSession(void) {
     _bottomFadeMask.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.67].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.35].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.22].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
     _viewportClipView.layer.mask = _bottomFadeMask;
@@ -4812,11 +4812,12 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _bottomFadeMask.frame = _viewportClipView.bounds;
-    // Linear ramp matching Apple Music's exact bottom row alpha profile
-    CGFloat locStart   = MAX(0.0, MIN(1.0, (viewportH - 68.0) / viewportH));
-    CGFloat locRow5Top = MAX(0.0, MIN(1.0, (viewportH - 48.0) / viewportH));
-    CGFloat locRow5Mid = MAX(0.0, MIN(1.0, (viewportH - 24.0) / viewportH));
-    _bottomFadeMask.locations = @[@0.0, @(locStart), @(locRow5Top), @(locRow5Mid), @1.0];
+    // Tight transition fade ending cleanly at the progress bar track top (Apple Music parity)
+    CGFloat fadeH      = _landscapeMode ? 44.0 : 38.0;
+    CGFloat locStart   = MAX(0.0, MIN(1.0, (viewportH - fadeH) / viewportH));
+    CGFloat locMid     = MAX(0.0, MIN(1.0, (viewportH - fadeH * 0.52) / viewportH));
+    CGFloat locEnd     = MAX(0.0, MIN(1.0, (viewportH - fadeH * 0.18) / viewportH));
+    _bottomFadeMask.locations = @[@0.0, @(locStart), @(locMid), @(locEnd), @1.0];
     [CATransaction commit];
 
     CGFloat targetScrollOffset = _hasPendingScrollOffset ? _pendingScrollOffset : [self currentScrollOffset];

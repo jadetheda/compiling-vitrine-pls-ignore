@@ -59,7 +59,7 @@ static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4;
 
-static char kOverlayKey, kPlateKey, kTitleKey, kStackKey;
+static char kOverlayKey, kPlateKey, kTitleKey, kStackKey, kDurationSliderKey;
 typedef NS_ENUM(NSInteger, SGRPlayerInlineMode) {
     SGRPlayerInlineModeNone = 0,
     SGRPlayerInlineModeLyrics,
@@ -156,7 +156,16 @@ static BOOL keepsTitle(void) {
 // row is faded then, and a tap where its add button was is the player's, which brings everything back.
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    if (hit != self) return hit;
+    if (hit != self) {
+        if (SGRPlayerQueueOpen() && _queue && hit && [hit isDescendantOfView:_queue] && ![hit isKindOfClass:UIControl.class]) {
+            UIView *dur = sg_duration.viewIfLoaded;
+            if (dur && !dur.hidden && dur.alpha > 0.01) {
+                CGPoint inDur = [dur convertPoint:point fromView:self];
+                if ([dur pointInside:inDur withEvent:event]) return nil;
+            }
+        }
+        return hit;
+    }
     UIView *row = isStageOpen() && (!sg_alone || keepsTitle()) ? sg_info.viewIfLoaded : nil;
     UIView *inRow = row ? [row hitTest:[row convertPoint:point fromView:self] withEvent:event] : nil;
     return inRow == row ? nil : inRow;
@@ -375,7 +384,20 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     CGFloat lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + stageTopGap;
     CGFloat stageLeft = (mode == SGRPlayerInlineModeQueue) ? 0.0 : CGRectGetMinX(area);
     CGFloat stageW    = (mode == SGRPlayerInlineModeQueue) ? host.bounds.size.width : area.size.width;
-    CGFloat stageBottom = (mode == SGRPlayerInlineModeQueue) ? CGRectGetMinY(bar) : (CGRectGetMinY(bar) - kLyricsBottom);
+    CGFloat queueBottom = CGRectGetMinY(bar);
+    if (mode == SGRPlayerInlineModeQueue) {
+        UISlider *slider = (UISlider *)SGRFindByIdentifier(duration, @"SPTNowPlayingSliderV2", &kDurationSliderKey);
+        if ([slider isKindOfClass:UISlider.class]) {
+            CGRect trackRect = [slider trackRectForBounds:slider.bounds];
+            if (!CGRectIsEmpty(trackRect)) {
+                CGRect trackInHost = [host convertRect:trackRect fromView:slider];
+                if (trackInHost.size.height > 0.0 && CGRectGetMinY(trackInHost) >= CGRectGetMinY(bar)) {
+                    queueBottom = CGRectGetMinY(trackInHost);
+                }
+            }
+        }
+    }
+    CGFloat stageBottom = (mode == SGRPlayerInlineModeQueue) ? queueBottom : (CGRectGetMinY(bar) - kLyricsBottom);
     l.stage = CGRectMake(stageLeft, lines, stageW, MAX(0.0, stageBottom - lines));
     l.ok = l.stage.size.height > kLivingHeight / 2 && l.lift < 0;
     return l;
