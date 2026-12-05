@@ -1,8 +1,10 @@
 // Player redesign: a volume slider under the controls, as the Music app has. The row draws its own pill: it grows while
 // held, its glyphs move out, a drag anywhere on the row moves the volume by the finger's travel, and VoiceOver steps it.
 // Under it sits a hidden MPVolumeView whose slider the row reads and moves for this iPhone's volume; while a Connect
-// device with volume support plays, the row shows and moves Spotify's Connect volume instead without changing the
-// phone's system volume. No route button: the footer's Connect glyph is the route.
+// device with volume support plays and Vitrine is foregrounded, the row and system volume follow Spotify's Connect
+// volume instead (so Control Center and the system HUD slider control Connect even when the player is minimized), and
+// the phone's saved volume is restored on background/lock, route change, or disconnect. No route button: the footer's
+// Connect glyph is the route.
 //
 // It sits in Spotify's bottom stack, outside its arranged views, between the controls and the footer row, so the
 // lyrics fade it with the rest of the stack (PlayerLyrics.x) and its touches stay inside the stack. The footer's
@@ -31,6 +33,10 @@ static const CGFloat kGlyphsHalf = 14;
 static const CGFloat kTrackRest = 7, kTrackHeld = 12, kStretch = 5, kGlyphShift = 6, kGlyphHeldScale = 1.02;
 // White's opacity: the fill at rest and held, the empty part, the glyphs at rest (held they are full white).
 static const CGFloat kFillRest = 0.65, kFillHeld = 1, kEmpty = 0.24, kGlyphRest = 0.68;
+
+static NSString *const kSavedVolumeKey = @"SGRConnectSavedSystemVolume";
+static NSString *const kSavedRouteKey = @"SGRConnectSavedSystemRoute";
+static NSString *const kSavedMirrorKey = @"SGRConnectSavedMirroredVolume";
 
 static char kSessionContext;
 static atomic_bool s_connectActive;
@@ -62,11 +68,38 @@ static void onMain(dispatch_block_t block) {
     else dispatch_async(dispatch_get_main_queue(), block);
 }
 
+static UIWindow *activeWindow(void) {
+    UIWindow *best = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || window.windowLevel != UIWindowLevelNormal) continue;
+            if (!best || window.isKeyWindow) best = window;
+        }
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return best ?: UIApplication.sharedApplication.keyWindow ?: UIApplication.sharedApplication.windows.firstObject;
+#pragma clang diagnostic pop
+}
+
+static NSString *currentOutputRouteKey(void) {
+    AVAudioSessionRouteDescription *route = AVAudioSession.sharedInstance.currentRoute;
+    AVAudioSessionPortDescription *outPort = route.outputs.firstObject;
+    if (!outPort) return @"";
+    return [NSString stringWithFormat:@"%@|%@", outPort.portType ?: @"", outPort.UID ?: @""];
+}
+
+static BOOL isAppBackgrounded(void) {
+    return UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+}
+
 @interface SGRVolumeRow : UIControl
 // The footer row it was last placed against, for the stack's layout. Weak: the stack owns it.
 @property (nonatomic, weak) UIView *footer;
 @property (nonatomic, readonly, getter=isHeld) BOOL held;
 - (UISlider *)systemSlider;
+- (UISlider *)liveSystemSliderInWindow:(UIWindow *)window;
 - (void)systemSliderSet;
 - (void)connectVolumeChanged:(CGFloat)value;
 - (void)connectEntityChanged;
@@ -75,14 +108,15 @@ static void onMain(dispatch_block_t block) {
 - (void)setValue:(CGFloat)value fromUser:(BOOL)fromUser;
 @end
 
-// Coordinates Spotify's Connect volume service, local AVAudioSession KVO, and all live SGRVolumeRow instances.
-// Lives on the main thread; notification and KVO callbacks hop via onMain().
+// Coordinates Spotify's Connect volume service, foreground system HUD / Control Center slider mirroring,
+// local AVAudioSession KVO, background/route restoration, and all live SGRVolumeRow instances.
 @interface SGRConnectVolumeController : NSObject
 + (instancetype)shared;
 - (id<SGRConnectEntity>)activeEntity;
 - (BOOL)readVolume:(CGFloat *)out;
 - (BOOL)isPushPendingOrRecent;
 - (void)pushVolume:(CGFloat)target;
+- (void)setSystemVolumeTo:(CGFloat)volume forConnectMirror:(BOOL)forConnectMirror;
 - (void)scheduleSettle;
 - (void)registerRow:(SGRVolumeRow *)row;
 - (void)bindVolume:(id)volume;
@@ -104,13 +138,31 @@ static void onMain(dispatch_block_t block) {
     BOOL _hasConnectPropertyData;
     BOOL _usesRemoteSession;
 
+    BOOL _wasBackgrounded;
+    BOOL _didSyncSystemForConnect;
+    CGFloat _savedLocalVolume;
+    NSString *_savedLocalRouteKey;
+    CGFloat _lastPersistedMirror;
+    CGFloat _pendingRecoveredMirror;
+
+    CGFloat _priorSystemVolume;
+    CFTimeInterval _priorSystemVolumeTime;
+    CFTimeInterval _lastScrubTime;
+    CFTimeInterval _lastRouteChange;
+    CGFloat _expectedSystemVolume;
+    CGFloat _prevExpectedSystemVolume;
+    CFTimeInterval _lastSystemVolumeSet;
+
     CFTimeInterval _lastPushTime;
     CFTimeInterval _lastSentTime;
     CGFloat _pendingTarget;
     BOOL _pushScheduled;
     NSUInteger _pushGen;
     NSUInteger _settleGen;
+    NSUInteger _syncDetachGen;
 
+    MPVolumeView *_syncVolumeView;
+    UISlider *_syncSlider;
     NSHashTable<SGRVolumeRow *> *_rows;
 }
 
@@ -131,24 +183,150 @@ static void onMain(dispatch_block_t block) {
     if (!(self = [super init])) return nil;
     _cachedVolume = -1;
     _lastReportedVolume = -1;
+    _savedLocalVolume = -1;
+    _lastPersistedMirror = -1;
+    _pendingRecoveredMirror = -1;
+    _expectedSystemVolume = -1;
+    _prevExpectedSystemVolume = -1;
     _pendingTarget = -1;
+    _priorSystemVolume = AVAudioSession.sharedInstance.outputVolume;
+    _priorSystemVolumeTime = CACurrentMediaTime();
     _rows = [NSHashTable weakObjectsHashTable];
-
     [AVAudioSession.sharedInstance addObserver:self forKeyPath:@"outputVolume"
                                        options:NSKeyValueObservingOptionNew
                                        context:&kSessionContext];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appDidBecomeActive)
-                                               name:UIApplicationDidBecomeActiveNotification object:nil];
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(appDidEnterBackground)
+               name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(appDidBecomeActive)
+               name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(routeChanged:)
+               name:AVAudioSessionRouteChangeNotification object:nil];
+
+    // Load any pre-Connect saved phone volume immediately so an early Connect bind cannot overwrite it
+    // with the crashed mirrored volume before recovery runs.
+    [self preloadInterruptedSavedVolumeIfNeeded];
+    if (_pendingRecoveredMirror >= 0) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf recoverInterruptedSavedVolumeIfNeeded];
+        });
+    }
     return self;
 }
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [AVAudioSession.sharedInstance removeObserver:self forKeyPath:@"outputVolume" context:&kSessionContext];
+    if (_syncVolumeView.superview) [_syncVolumeView removeFromSuperview];
 }
 
 - (void)registerRow:(SGRVolumeRow *)row {
     if (row) [_rows addObject:row];
+}
+
+- (void)clearSavedDefaults {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:kSavedVolumeKey];
+    [defaults removeObjectForKey:kSavedRouteKey];
+    [defaults removeObjectForKey:kSavedMirrorKey];
+}
+
+- (void)clearSavedLocalVolume {
+    _savedLocalVolume = -1;
+    _savedLocalRouteKey = nil;
+    _didSyncSystemForConnect = NO;
+    _lastPersistedMirror = -1;
+    _pendingRecoveredMirror = -1;
+    [self clearSavedDefaults];
+}
+
+- (void)clearExpectedSystemVolume {
+    _expectedSystemVolume = -1;
+    _prevExpectedSystemVolume = -1;
+    _lastSystemVolumeSet = 0;
+}
+
+- (void)preloadInterruptedSavedVolumeIfNeeded {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSNumber *savedNum = [defaults objectForKey:kSavedVolumeKey];
+    NSString *savedRoute = [defaults stringForKey:kSavedRouteKey];
+    NSNumber *mirroredNum = [defaults objectForKey:kSavedMirrorKey];
+    if (!savedNum || !mirroredNum || !isfinite(savedNum.floatValue) || !isfinite(mirroredNum.floatValue)) {
+        [self clearSavedDefaults];
+        return;
+    }
+    CGFloat savedVol = MIN(1, MAX(0, savedNum.floatValue));
+    CGFloat mirroredVol = MIN(1, MAX(0, mirroredNum.floatValue));
+    NSString *nowRoute = currentOutputRouteKey();
+    CGFloat sysNow = AVAudioSession.sharedInstance.outputVolume;
+    BOOL sameRoute = (!savedRoute.length || !nowRoute.length || [savedRoute isEqualToString:nowRoute]);
+    BOOL undisturbed = (fabs(sysNow - mirroredVol) <= 0.04);
+    if (!sameRoute || !undisturbed) {
+        [self clearSavedDefaults];
+        return;
+    }
+    _savedLocalVolume = savedVol;
+    _savedLocalRouteKey = [savedRoute copy];
+    _didSyncSystemForConnect = YES;
+    _lastPersistedMirror = mirroredVol;
+    _pendingRecoveredMirror = mirroredVol;
+}
+
+- (void)recoverInterruptedSavedVolumeIfNeeded {
+    CGFloat mirroredVol = _pendingRecoveredMirror;
+    _pendingRecoveredMirror = -1;
+    if (mirroredVol < 0 || !_didSyncSystemForConnect || _savedLocalVolume < 0) return;
+    if ([self activeEntity]) {
+        // Connect is already active again at launch: keep the pre-Connect saved phone volume intact.
+        return;
+    }
+    NSString *nowRoute = currentOutputRouteKey();
+    CGFloat sysNow = AVAudioSession.sharedInstance.outputVolume;
+    BOOL sameRoute = (!_savedLocalRouteKey.length || !nowRoute.length || [_savedLocalRouteKey isEqualToString:nowRoute]);
+    BOOL undisturbed = (fabs(sysNow - mirroredVol) <= 0.04);
+    if (sameRoute && undisturbed) {
+        [self restoreSavedLocalVolume];
+    } else {
+        [self clearSavedLocalVolume];
+    }
+}
+
+- (void)snapshotLocalVolumeWithBaseline:(CGFloat)baseline mirrored:(CGFloat)mirrored {
+    if (_wasBackgrounded || isAppBackgrounded()) return;
+    CGFloat clampedMirror = isfinite(mirrored) ? MIN(1, MAX(0, mirrored)) : -1;
+    if (_savedLocalVolume < 0) {
+        CGFloat base = (baseline >= 0 && isfinite(baseline)) ? baseline : AVAudioSession.sharedInstance.outputVolume;
+        _savedLocalVolume = MIN(1, MAX(0, base));
+        _savedLocalRouteKey = [currentOutputRouteKey() copy];
+        _didSyncSystemForConnect = YES;
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults setObject:@(_savedLocalVolume) forKey:kSavedVolumeKey];
+        [defaults setObject:(_savedLocalRouteKey ?: @"") forKey:kSavedRouteKey];
+        if (clampedMirror >= 0) {
+            [defaults setObject:@(clampedMirror) forKey:kSavedMirrorKey];
+            _lastPersistedMirror = clampedMirror;
+        }
+        return;
+    }
+    if (_didSyncSystemForConnect && clampedMirror >= 0 &&
+        (_lastPersistedMirror < 0 || fabs(clampedMirror - _lastPersistedMirror) > 0.015)) {
+        [NSUserDefaults.standardUserDefaults setObject:@(clampedMirror) forKey:kSavedMirrorKey];
+        _lastPersistedMirror = clampedMirror;
+    }
+}
+
+- (void)restoreSavedLocalVolume {
+    CGFloat saved = _savedLocalVolume;
+    NSString *savedRoute = _savedLocalRouteKey;
+    BOOL didSync = _didSyncSystemForConnect;
+    [self clearSavedLocalVolume];
+    if (!didSync || saved < 0) return;
+    NSString *nowRoute = currentOutputRouteKey();
+    if (savedRoute.length && nowRoute.length && ![savedRoute isEqualToString:nowRoute]) return;
+    if (fabs(AVAudioSession.sharedInstance.outputVolume - saved) > 0.01) {
+        [self setSystemVolumeTo:saved forConnectMirror:NO];
+    }
 }
 
 - (id<SGRConnectEntity>)activeEntity {
@@ -243,11 +421,106 @@ static void onMain(dispatch_block_t block) {
     CGFloat clamped = MIN(1, MAX(0, (CGFloat)value));
     if (clamped > 0 || _hasConnectPropertyData) {
         if (clamped > 0) _hasConnectPropertyData = YES;
-        _cachedVolume = clamped;
         *out = clamped;
         return YES;
     }
     return NO;
+}
+
+- (void)setSystemVolumeTo:(CGFloat)volume forConnectMirror:(BOOL)forConnectMirror {
+    if (!isfinite(volume)) return;
+    volume = MIN(1, MAX(0, volume));
+    if (forConnectMirror) {
+        if (_wasBackgrounded || isAppBackgrounded() || ![self activeEntity]) return;
+        [self snapshotLocalVolumeWithBaseline:AVAudioSession.sharedInstance.outputVolume mirrored:volume];
+    }
+    UIWindow *window = activeWindow();
+    if (!window) return;
+    UISlider *liveSlider = nil;
+    for (SGRVolumeRow *row in _rows.allObjects) {
+        UISlider *candidate = [row liveSystemSliderInWindow:window];
+        if (candidate) {
+            liveSlider = candidate;
+            break;
+        }
+    }
+    UISlider *targetSlider = liveSlider;
+    BOOL needsAttach = NO;
+    if (!targetSlider) {
+        if (!_syncVolumeView) {
+            _syncVolumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-2000, -2000, 100, 100)];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            _syncVolumeView.showsRouteButton = NO;
+#pragma clang diagnostic pop
+            _syncVolumeView.userInteractionEnabled = NO;
+            _syncVolumeView.accessibilityElementsHidden = YES;
+            _syncVolumeView.alpha = 0.01;
+        }
+        needsAttach = (_syncVolumeView.superview != window);
+        if (needsAttach) {
+            _syncVolumeView.alpha = 0.01;
+            [window addSubview:_syncVolumeView];
+        }
+        if (!_syncSlider || ![_syncVolumeView.subviews containsObject:_syncSlider]) {
+            _syncSlider = nil;
+            [_syncVolumeView setNeedsLayout];
+            [_syncVolumeView layoutIfNeeded];
+            for (UIView *view in _syncVolumeView.subviews) {
+                if ([view isKindOfClass:UISlider.class]) {
+                    _syncSlider = (UISlider *)view;
+                    break;
+                }
+            }
+        }
+        if (!_syncSlider) {
+            [_syncVolumeView removeFromSuperview];
+            return;
+        }
+        targetSlider = _syncSlider;
+    } else if (_syncVolumeView.superview) {
+        [_syncVolumeView removeFromSuperview];
+    }
+
+    if (_expectedSystemVolume >= 0 && (CACurrentMediaTime() - _lastSystemVolumeSet) < 0.35 &&
+        fabs(_expectedSystemVolume - volume) > 0.015) {
+        _prevExpectedSystemVolume = _expectedSystemVolume;
+    } else {
+        _prevExpectedSystemVolume = -1;
+    }
+    _expectedSystemVolume = volume;
+    _lastSystemVolumeSet = CACurrentMediaTime();
+    if (forConnectMirror) _didSyncSystemForConnect = YES;
+
+    [targetSlider setValue:volume animated:NO];
+    [targetSlider sendActionsForControlEvents:UIControlEventValueChanged];
+
+    NSUInteger gen = ++_syncDetachGen;
+    if (needsAttach) {
+        void (^retryColdSync)(void) = ^{
+            if (gen != self->_syncDetachGen || self->_expectedSystemVolume < 0 ||
+                fabs(self->_expectedSystemVolume - volume) > 0.001 ||
+                !self->_syncVolumeView.superview || !self->_syncSlider) return;
+            if (fabs(AVAudioSession.sharedInstance.outputVolume - volume) > 0.015) {
+                self->_lastSystemVolumeSet = CACurrentMediaTime();
+                [self->_syncSlider setValue:volume animated:NO];
+                [self->_syncSlider sendActionsForControlEvents:UIControlEventValueChanged];
+            }
+        };
+        dispatch_async(dispatch_get_main_queue(), retryColdSync);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), retryColdSync);
+    }
+    if (!liveSlider) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (gen != self->_syncDetachGen) return;
+            if (self->_syncVolumeView.superview) [self->_syncVolumeView removeFromSuperview];
+            if (![self activeEntity]) {
+                self->_syncSlider = nil;
+                self->_syncVolumeView = nil;
+            }
+        });
+    }
 }
 
 - (void)reconcileSettledVolumeWithMaxDrift:(CGFloat)maxDrift {
@@ -270,14 +543,15 @@ static void onMain(dispatch_block_t block) {
     if (actual > 0) _hasConnectPropertyData = YES;
     _cachedVolume = actual;
     for (SGRVolumeRow *row in _rows.allObjects) [row connectVolumeChanged:actual];
+    if (!_wasBackgrounded && !isAppBackgrounded() && fabs(AVAudioSession.sharedInstance.outputVolume - actual) > 0.04) {
+        [self setSystemVolumeTo:actual forConnectMirror:YES];
+    }
 }
 
 - (void)scheduleSettle {
     NSUInteger gen = ++_settleGen;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (gen != self->_settleGen) return;
-        // Reconcile quickly once the device replies (including quantized levels on coarse-step speakers), while avoiding
-        // snapping back to a stale pre-push connectVolume getter before an async report arrives.
         CGFloat maxDrift = (self->_lastReportTime >= self->_lastSentTime) ? 0.10 : 0.08;
         [self reconcileSettledVolumeWithMaxDrift:maxDrift];
     });
@@ -292,15 +566,18 @@ static void onMain(dispatch_block_t block) {
     target = MIN(1, MAX(0, target));
     _cachedVolume = target;
     _lastPushTime = CACurrentMediaTime();
-
     CFTimeInterval now = _lastPushTime;
     CFTimeInterval elapsed = now - _lastSentTime;
     const CFTimeInterval kThrottleInterval = 0.150;
-
     if (elapsed >= kThrottleInterval) {
         _lastSentTime = now;
         _pendingTarget = -1;
         [_volume setVolume:target reason:@"Vitrine"];
+        if (fabs(AVAudioSession.sharedInstance.outputVolume - target) > 0.015) {
+            [self setSystemVolumeTo:target forConnectMirror:YES];
+        } else if (_didSyncSystemForConnect) {
+            [self snapshotLocalVolumeWithBaseline:-1 mirrored:target];
+        }
         [self scheduleSettle];
     } else {
         _pendingTarget = target;
@@ -318,6 +595,11 @@ static void onMain(dispatch_block_t block) {
                     self->_lastPushTime = self->_lastSentTime;
                     if ([self activeEntity] && [self->_volume respondsToSelector:@selector(setVolume:reason:)]) {
                         [self->_volume setVolume:finalTarget reason:@"Vitrine"];
+                        if (fabs(AVAudioSession.sharedInstance.outputVolume - finalTarget) > 0.015) {
+                            [self setSystemVolumeTo:finalTarget forConnectMirror:YES];
+                        } else if (self->_didSyncSystemForConnect) {
+                            [self snapshotLocalVolumeWithBaseline:-1 mirrored:finalTarget];
+                        }
                         [self scheduleSettle];
                     }
                 }
@@ -326,8 +608,52 @@ static void onMain(dispatch_block_t block) {
     }
 }
 
+- (void)applySystemVolume:(CGFloat)sysVolume at:(CFTimeInterval)now isControlCenterReturn:(BOOL)isControlCenterReturn {
+    CGFloat prevSystemVolume = _priorSystemVolume;
+    CGFloat delta = sysVolume - prevSystemVolume;
+    CFTimeInterval timeSincePrior = now - _priorSystemVolumeTime;
+    _priorSystemVolumeTime = now;
+    _priorSystemVolume = sysVolume;
+    if (_wasBackgrounded || isAppBackgrounded()) return;
+    for (SGRVolumeRow *row in _rows.allObjects) {
+        if (row.isHeld) return;
+    }
+    if ([self activeEntity]) {
+        if (_lastRouteChange > 0 && (now - _lastRouteChange) < 0.4) return;
+        BOOL edgeScrub = (timeSincePrior < 0.1) && (sysVolume <= 0.001 || sysVolume >= 0.999);
+        if (fabs(delta) > 0.001 || edgeScrub || isControlCenterReturn) {
+            CGFloat current;
+            if (![self readVolume:&current]) current = sysVolume;
+            // Single ~0.0625 steps from hardware volume buttons are handled natively by Spotify's
+            // SystemVolumeChangedEventSource without double-sending; continuous HUD / Control Center scrubs
+            // push the finger target directly.
+            BOOL buttonStep = !isControlCenterReturn &&
+                              ((fabs(fabs(delta) - 0.0625) <= 0.015) ||
+                               (fabs(delta) > 0.001 && fabs(delta) <= 0.065 && (sysVolume <= 0.001 || sysVolume >= 0.999)));
+            if (!buttonStep || edgeScrub) {
+                _lastScrubTime = now;
+            }
+            BOOL scrubbing = !buttonStep || edgeScrub || (_lastScrubTime > 0 && (now - _lastScrubTime) < 0.25);
+            if (!scrubbing) return;
+            CGFloat target = MIN(1, MAX(0, sysVolume));
+            [self snapshotLocalVolumeWithBaseline:prevSystemVolume mirrored:target];
+            if (fabs(target - current) > 0.001) {
+                [self pushVolume:target];
+                for (SGRVolumeRow *row in _rows.allObjects) {
+                    [row setValue:target fromUser:NO];
+                }
+            }
+        }
+        return;
+    }
+    for (SGRVolumeRow *row in _rows.allObjects) {
+        [row refreshFromSystem];
+    }
+}
+
 - (void)syncDevice {
     NSString *key = [self activeDeviceKey];
+    BOOL wasConnect = (_deviceKey != nil);
     BOOL isConnect = (key != nil);
     BOOL same = (key == _deviceKey) || [key isEqualToString:_deviceKey];
     BOOL switched = !same;
@@ -345,6 +671,17 @@ static void onMain(dispatch_block_t block) {
         _lastReportTime = 0;
         _hasConnectPropertyData = NO;
         _usesRemoteSession = NO;
+        if (wasConnect && !isConnect) {
+            [self restoreSavedLocalVolume];
+        }
+        CGFloat remote;
+        if (isConnect && !_wasBackgrounded && !isAppBackgrounded() && [self readVolume:&remote]) {
+            CGFloat sysNow = AVAudioSession.sharedInstance.outputVolume;
+            [self snapshotLocalVolumeWithBaseline:sysNow mirrored:remote];
+            if (fabs(sysNow - remote) > 0.015) {
+                [self setSystemVolumeTo:remote forConnectMirror:YES];
+            }
+        }
     }
     for (SGRVolumeRow *row in _rows.allObjects) {
         if (switched) [row connectEntityChanged];
@@ -383,9 +720,58 @@ static void onMain(dispatch_block_t block) {
 
 #pragma mark - Notifications & KVO
 
+- (void)appDidEnterBackground {
+    onMain(^{
+        self->_wasBackgrounded = YES;
+        // Restore pre-Connect phone volume on app switch, Home screen, or lock (with a brief background task
+        // so MPVolumeSlider finishes committing before iOS suspends Spotify). Control Center only fires
+        // WillResignActive, so system-slider Connect control stays intact while Control Center is open.
+        if (self->_didSyncSystemForConnect && self->_savedLocalVolume >= 0) {
+            UIApplication *app = UIApplication.sharedApplication;
+            NSObject *lockToken = [NSObject new];
+            __block UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+            void (^finishTask)(void) = ^{
+                UIBackgroundTaskIdentifier toEnd = UIBackgroundTaskInvalid;
+                @synchronized (lockToken) {
+                    toEnd = bgTask;
+                    bgTask = UIBackgroundTaskInvalid;
+                }
+                if (toEnd != UIBackgroundTaskInvalid) [app endBackgroundTask:toEnd];
+            };
+            @synchronized (lockToken) {
+                bgTask = [app beginBackgroundTaskWithName:@"SGRRestoreSystemVolume" expirationHandler:finishTask];
+            }
+            [self restoreSavedLocalVolume];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), finishTask);
+        }
+    });
+}
+
 - (void)appDidBecomeActive {
     onMain(^{
+        BOOL fromBackground = self->_wasBackgrounded;
+        self->_wasBackgrounded = NO;
+        CGFloat sysVolume = AVAudioSession.sharedInstance.outputVolume;
         CFTimeInterval now = CACurrentMediaTime();
+        if (!fromBackground) {
+            BOOL expectedMatch = self->_expectedSystemVolume >= 0 && (now - self->_lastSystemVolumeSet) < 0.35 &&
+                                 (fabs(sysVolume - self->_expectedSystemVolume) <= 0.015 ||
+                                  (self->_prevExpectedSystemVolume >= 0 && fabs(sysVolume - self->_prevExpectedSystemVolume) <= 0.015));
+            [self clearExpectedSystemVolume];
+            if (expectedMatch) {
+                self->_priorSystemVolume = sysVolume;
+                for (SGRVolumeRow *row in self->_rows.allObjects) [row refreshFromSystem];
+            } else if (fabs(sysVolume - self->_priorSystemVolume) > 0.002) {
+                [self applySystemVolume:sysVolume at:now isControlCenterReturn:YES];
+            } else {
+                for (SGRVolumeRow *row in self->_rows.allObjects) [row refreshFromSystem];
+            }
+            return;
+        }
+        [self clearExpectedSystemVolume];
+        self->_priorSystemVolume = sysVolume;
+        self->_priorSystemVolumeTime = now;
         if ([self activeEntity]) {
             BOOL noRecentPush = (self->_lastPushTime == 0 || (now - self->_lastPushTime) > 2.0);
             if (!self->_usesRemoteSession && !self->_pushScheduled && noRecentPush &&
@@ -397,8 +783,29 @@ static void onMain(dispatch_block_t block) {
                     if (clamped > 0 || self->_hasConnectPropertyData) self->_cachedVolume = clamped;
                 }
             }
+            CGFloat remote;
+            if ([self readVolume:&remote]) {
+                [self snapshotLocalVolumeWithBaseline:sysVolume mirrored:remote];
+                if (fabs(sysVolume - remote) > 0.015) {
+                    [self setSystemVolumeTo:remote forConnectMirror:YES];
+                }
+            }
         }
         for (SGRVolumeRow *row in self->_rows.allObjects) [row refreshFromSystem];
+    });
+}
+
+- (void)routeChanged:(NSNotification *)note {
+    NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+    if (reason == AVAudioSessionRouteChangeReasonUnknown) return;
+    onMain(^{
+        self->_lastRouteChange = CACurrentMediaTime();
+        self->_priorSystemVolume = AVAudioSession.sharedInstance.outputVolume;
+        NSString *nowRoute = currentOutputRouteKey();
+        if (self->_savedLocalRouteKey.length && nowRoute.length && ![nowRoute isEqualToString:self->_savedLocalRouteKey]) {
+            // Never restore a speaker-saved volume onto headphones / a different audio route.
+            [self clearSavedLocalVolume];
+        }
     });
 }
 
@@ -407,9 +814,28 @@ static void onMain(dispatch_block_t block) {
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
         return;
     }
+    id newValue = change[NSKeyValueChangeNewKey];
     onMain(^{
-        if ([self activeEntity]) return;
-        for (SGRVolumeRow *row in self->_rows.allObjects) [row refreshFromSystem];
+        CGFloat sysVolume = [newValue isKindOfClass:NSNumber.class] ? ((NSNumber *)newValue).floatValue : AVAudioSession.sharedInstance.outputVolume;
+        if (!isfinite(sysVolume)) return;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (self->_expectedSystemVolume >= 0 && (now - self->_lastSystemVolumeSet) < 0.35) {
+            if (fabs(sysVolume - self->_expectedSystemVolume) <= 0.015) {
+                [self clearExpectedSystemVolume];
+                self->_priorSystemVolume = sysVolume;
+                if (![self activeEntity]) {
+                    for (SGRVolumeRow *row in self->_rows.allObjects) [row refreshFromSystem];
+                }
+                return;
+            }
+            if (self->_prevExpectedSystemVolume >= 0 && fabs(sysVolume - self->_prevExpectedSystemVolume) <= 0.015) {
+                self->_prevExpectedSystemVolume = -1;
+                self->_priorSystemVolume = sysVolume;
+                return;
+            }
+        }
+        [self clearExpectedSystemVolume];
+        [self applySystemVolume:sysVolume at:now isControlCenterReturn:NO];
     });
 }
 
@@ -420,21 +846,28 @@ static void onMain(dispatch_block_t block) {
         if (![self activeEntity] || !isfinite(value)) return;
         if (remoteSession) self->_usesRemoteSession = YES;
         else self->_hasConnectPropertyData = YES;
-
         CGFloat clamped = MIN(1, MAX(0, (CGFloat)value));
         self->_lastReportedVolume = clamped;
         self->_lastReportTime = CACurrentMediaTime();
         if (self->_pushScheduled) return;
-
         CFTimeInterval sincePush = (self->_lastPushTime > 0) ? (self->_lastReportTime - self->_lastPushTime) : 10.0;
         NSInteger steps = [self connectStepCount];
         CGFloat tolerance = (steps >= 2 && steps <= 100) ? MAX(0.025, 0.60 / (CGFloat)(steps - 1)) : 0.025;
         BOOL matchesPush = (self->_cachedVolume >= 0 && fabs(clamped - self->_cachedVolume) <= tolerance);
-        // Suppress delayed network echoes from earlier steps while letting matching/quantized ACKs settle.
         if (sincePush < 2.0 && !matchesPush) return;
-
         self->_cachedVolume = clamped;
-        for (SGRVolumeRow *row in self->_rows.allObjects) [row connectVolumeChanged:clamped];
+        BOOL anyHeld = NO;
+        for (SGRVolumeRow *row in self->_rows.allObjects) {
+            if (row.isHeld) anyHeld = YES;
+            [row connectVolumeChanged:clamped];
+        }
+        if (!anyHeld && sincePush >= 2.0 && !self->_wasBackgrounded && !isAppBackgrounded()) {
+            CGFloat sysNow = AVAudioSession.sharedInstance.outputVolume;
+            [self snapshotLocalVolumeWithBaseline:sysNow mirrored:clamped];
+            if (fabs(sysNow - clamped) > 0.015) {
+                [self setSystemVolumeTo:clamped forConnectMirror:YES];
+            }
+        }
     });
 }
 
@@ -472,7 +905,9 @@ static UIImageView *glyph(NSString *symbol) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    [(SGRVolumeRow *)self.superview systemSlider];
+    if ([self.superview isKindOfClass:SGRVolumeRow.class]) {
+        [(SGRVolumeRow *)self.superview systemSlider];
+    }
 }
 
 @end
@@ -562,6 +997,14 @@ static UIImageView *glyph(NSString *symbol) {
     current.minimumTrackTintColor = UIColor.clearColor;
     current.maximumTrackTintColor = UIColor.clearColor;
     return current;
+}
+
+- (UISlider *)liveSystemSliderInWindow:(UIWindow *)window {
+    if (!window || self.window != window || self.hidden || self.alpha < 0.01) return nil;
+    for (UIView *view = self.superview; view && view != window; view = view.superview) {
+        if (view.hidden || view.alpha < 0.01) return nil;
+    }
+    return [self systemSlider];
 }
 
 // The system has just set the slider: its value is the volume. Our own pushVolume sets it too, and refreshTo: skips
