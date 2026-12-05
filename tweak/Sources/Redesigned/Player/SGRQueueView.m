@@ -573,6 +573,20 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 // SGRQueueSession: Persistent Chronological History & Full Context Resolver
 // ============================================================================
 
+static inline BOOL SGRIsEpisodeURI(NSString *uri) {
+    return [uri hasPrefix:@"spotify:episode:"];
+}
+
+static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, NSString *activeCtxURI) {
+    NSString *trackURI = state ? SGURIString(state.track.URI) : nil;
+    if (!trackURI.length) trackURI = currentItem.uri;
+    if (SGRIsEpisodeURI(trackURI)) return YES;
+    NSString *ctxURI = state ? SGURIString(state.contextURI) : nil;
+    if (!ctxURI.length) ctxURI = activeCtxURI;
+    if ([ctxURI hasPrefix:@"spotify:show:"]) return YES;
+    return NO;
+}
+
 @interface SGRContextTrackEntry : NSObject
 @property (nonatomic, copy) NSString *uri;
 @property (nonatomic, copy) NSString *uid;
@@ -613,10 +627,12 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 - (BOOL)isTrackSaved:(NSString *)uri;
 - (void)querySavedIfNeededForURI:(NSString *)uri;
 - (void)setTrackURI:(NSString *)uri saved:(BOOL)saved;
+- (SPTPlayerTrack *)liveReverseTrackForItem:(SGRQueueItem *)item state:(SPTPlayerState *)state;
 @end
 
 @implementation SGRQueueSession {
     NSMutableArray<SGRQueueItem *> *_historyItems;
+    NSMutableArray<SGRQueueItem *> *_podcastHistoryItems;
     NSMutableArray<SGRQueueItem *> *_previousContextItems;
     NSMutableArray<SGRQueueItem *> *_userQueuedItems;
     NSMutableArray<SGRQueueItem *> *_continuePlayingItems;
@@ -664,6 +680,7 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _historyItems = [NSMutableArray array];
+    _podcastHistoryItems = [NSMutableArray array];
     _previousContextItems = [NSMutableArray array];
     _userQueuedItems = [NSMutableArray array];
     _continuePlayingItems = [NSMutableArray array];
@@ -686,10 +703,17 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 }
 
 - (NSArray<SGRQueueItem *> *)historyItems {
+    BOOL podcastMode = SGRIsPodcastState(SGPlayerState(), _nowPlayingItem, _activeContextURI);
     if (SGRPlayerQueueHistoryMode() == SGRQueueHistoryModePreviousTracks) {
-        return [_previousContextItems copy];
+        NSMutableArray<SGRQueueItem *> *filtered = [NSMutableArray arrayWithCapacity:_previousContextItems.count];
+        for (SGRQueueItem *it in _previousContextItems) {
+            if (SGRIsEpisodeURI(it.uri) == podcastMode) {
+                [filtered addObject:it];
+            }
+        }
+        return [filtered copy];
     }
-    return [_historyItems copy];
+    return [(podcastMode ? _podcastHistoryItems : _historyItems) copy];
 }
 
 - (NSArray<SGRQueueItem *> *)userQueuedItems {
@@ -856,8 +880,44 @@ static NSDictionary<NSString *, SGRResolvedTrackMeta *> *SGRParseBatchedTrackMet
 }
 
 - (void)clearHistory {
-    [_historyItems removeAllObjects];
+    if (SGRIsPodcastState(SGPlayerState(), _nowPlayingItem, _activeContextURI)) {
+        [_podcastHistoryItems removeAllObjects];
+    } else {
+        [_historyItems removeAllObjects];
+    }
     [self notifyObservers];
+}
+
+- (SPTPlayerTrack *)liveReverseTrackForItem:(SGRQueueItem *)item state:(SPTPlayerState *)state {
+    if (!item.uri.length) return nil;
+    NSString *curURI = SGURIString(state.track.URI);
+    if (!curURI.length) curURI = _nowPlayingItem.uri;
+    NSArray *stateRev = (state && [state respondsToSelector:@selector(reverse)] && [state.reverse isKindOfClass:NSArray.class]) ? state.reverse : @[];
+    NSArray *uncappedRev = (_uncappedState && curURI.length &&
+                            [SGURIString(_uncappedState.track.URI) isEqualToString:curURI] &&
+                            [_uncappedState respondsToSelector:@selector(reverse)] &&
+                            [_uncappedState.reverse isKindOfClass:NSArray.class])
+                           ? _uncappedState.reverse : @[];
+    NSArray *lists[2] = { stateRev, uncappedRev };
+    if (item.uid.length) {
+        for (NSUInteger li = 0; li < 2; li++) {
+            for (id cand in lists[li]) {
+                if ([cand respondsToSelector:@selector(URI)] && [cand respondsToSelector:@selector(UID)] &&
+                    [((SPTPlayerTrack *)cand).UID isEqualToString:item.uid] &&
+                    [SGURIString(((SPTPlayerTrack *)cand).URI) isEqualToString:item.uri]) {
+                    return (SPTPlayerTrack *)cand;
+                }
+            }
+        }
+    }
+    for (NSUInteger li = 0; li < 2; li++) {
+        for (id cand in lists[li]) {
+            if ([cand respondsToSelector:@selector(URI)] && [SGURIString(((SPTPlayerTrack *)cand).URI) isEqualToString:item.uri]) {
+                return (SPTPlayerTrack *)cand;
+            }
+        }
+    }
+    return nil;
 }
 
 - (void)clearUserQueue {
@@ -1447,18 +1507,22 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     }
 
     // Update independent chronological History ONLY on genuine played-track transitions.
-    // Never pre-seed unplayed context or reverse tracks, and toggling Shuffle never mutates _historyItems.
+    // Keep music tracks and podcast episodes in separate buckets so neither leaks across media types.
     if (!prevURI.length && newURI.length) {
         _nowPlayingItem = incomingNP;
     } else if (newURI.length && ![newURI isEqualToString:prevURI]) {
-        if (_historyItems.count > 0 && [_historyItems.lastObject.uri isEqualToString:newURI]) {
+        BOOL prevWasEpisode = SGRIsEpisodeURI(_nowPlayingItem.uri);
+        BOOL nextIsEpisode = SGRIsEpisodeURI(newURI);
+        NSMutableArray<SGRQueueItem *> *prevBucket = prevWasEpisode ? _podcastHistoryItems : _historyItems;
+        NSMutableArray<SGRQueueItem *> *nextBucket = nextIsEpisode ? _podcastHistoryItems : _historyItems;
+        if (prevWasEpisode == nextIsEpisode && nextBucket.count > 0 && [nextBucket.lastObject.uri isEqualToString:newURI]) {
             // User skipped backward into the most recent History item: pop it cleanly
-            [_historyItems removeLastObject];
+            [nextBucket removeLastObject];
         } else if (_nowPlayingItem) {
-            // Track advanced: append previously playing track chronologically to History
-            [_historyItems addObject:_nowPlayingItem];
-            if (_historyItems.count > 100) {
-                [_historyItems removeObjectsInRange:NSMakeRange(0, _historyItems.count - 100)];
+            // Track/episode advanced: append previously playing item chronologically to its media bucket
+            [prevBucket addObject:_nowPlayingItem];
+            if (prevBucket.count > 100) {
+                [prevBucket removeObjectsInRange:NSMakeRange(0, prevBucket.count - 100)];
             }
         }
         _nowPlayingItem = incomingNP;
@@ -1476,6 +1540,7 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     }
 
     for (SGRQueueItem *h in _historyItems) [self enrichQueueItem:h];
+    for (SGRQueueItem *h in _podcastHistoryItems) [self enrichQueueItem:h];
 
     [self rebuildContinuePlayingWithState:state shuffleJustTurnedOn:(shuffleChanged && _isShuffling)];
     [self requestUncappedStateForState:state];
@@ -1738,12 +1803,13 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *revByUID = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *revByURI = [NSMutableDictionary dictionary];
     NSMutableArray<SGRQueueItem *> *revFallback = [NSMutableArray array];
+    BOOL podcastMode = SGRIsPodcastState(state, _nowPlayingItem, _activeContextURI);
     NSUInteger revOcc = 0;
     for (id obj in rawReverse) {
         if (![obj respondsToSelector:@selector(URI)]) continue;
         SPTPlayerTrack *t = (SPTPlayerTrack *)obj;
         NSString *u = SGURIString(t.URI);
-        if (!u.length || [u hasPrefix:@"spotify:ad:"]) continue;
+        if (!u.length || [u hasPrefix:@"spotify:ad:"] || SGRIsEpisodeURI(u) != podcastMode) continue;
         SGRQueueItem *it = [SGRQueueItem itemFromPlayerTrack:t fallbackContextURI:_activeContextURI occurrence:revOcc++];
         if (!it) continue;
         [self enrichQueueItem:it];
@@ -2045,6 +2111,7 @@ static NSString *SGRNormalizedContextURIForResolve(NSString *contextURI) {
                         s->_metadataRevision++;
                         [s->_metadataCache addEntriesFromDictionary:parsed];
                         for (SGRQueueItem *h in s->_historyItems) [s enrichQueueItem:h];
+                        for (SGRQueueItem *h in s->_podcastHistoryItems) [s enrichQueueItem:h];
                         for (SGRQueueItem *q in s->_userQueuedItems) [s enrichQueueItem:q];
                         for (SGRQueueItem *oq in s->_optimisticUserQueuedItems) [s enrichQueueItem:oq];
                         if (s->_nowPlayingItem) [s enrichQueueItem:s->_nowPlayingItem];
@@ -2293,6 +2360,8 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
 - (UIViewController *)queueRowPreviewControllerForRow:(SGRQueueRowView *)row;
 - (void)queueRowDidCommitPreviewActionForRow:(SGRQueueRowView *)row animator:(id<UIContextMenuInteractionCommitAnimating>)animator;
 - (void)queueRowDidToggleSelection:(SGRQueueRowView *)row;
+@optional
+- (BOOL)queueRowCanTap:(SGRQueueRowView *)row;
 @end
 
 @interface SGRQueueRowView : UIView <UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate>
@@ -2838,6 +2907,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
         [self closeSwipeAnimated:YES];
         return;
     }
+    if ([self.delegate respondsToSelector:@selector(queueRowCanTap:)] && ![self.delegate queueRowCanTap:self]) {
+        return;
+    }
     _highlightBand.alpha = 1.0;
     [UIView animateWithDuration:0.25 animations:^{
         self->_highlightBand.alpha = 0.0;
@@ -3052,16 +3124,6 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 // ============================================================================
 // SGRQueueView: Main Inline Apple Music Queue View
 // ============================================================================
-
-static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, NSString *activeCtxURI) {
-    NSString *trackURI = state ? SGURIString(state.track.URI) : nil;
-    if (!trackURI.length) trackURI = currentItem.uri;
-    if ([trackURI hasPrefix:@"spotify:episode:"]) return YES;
-    NSString *ctxURI = state ? SGURIString(state.contextURI) : nil;
-    if (!ctxURI.length) ctxURI = activeCtxURI;
-    if ([ctxURI hasPrefix:@"spotify:show:"]) return YES;
-    return NO;
-}
 
 static inline BOOL SGRIsDJSession(void) {
     if (SGRPlayerDJAvailable()) return YES;
@@ -4327,9 +4389,10 @@ static inline BOOL SGRIsDJSession(void) {
     NSArray<SGRQueueItem *> *uq   = session.userQueuedItems;
     NSArray<SGRQueueItem *> *next = session.continuePlayingItems;
 
-    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|",
+    BOOL podcastMode = SGRIsPodcastState(SGPlayerState(), np, session.activeContextURI);
+    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|P:%d|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|",
                            np.uri ?: @"", np.title ?: @"", (unsigned long)session.metadataRevision,
-                           (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
+                           podcastMode ? 1 : 0, (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
                            session.isShuffling ? 1 : 0, SGFlag(SGRKeyQueueAutoplay, YES) ? 1 : 0,
                            (long)SGRPlayerQueueHistoryMode(), SGRPlayerQueueSeparateSections() ? 1 : 0];
     for (NSUInteger i = 0; i < MIN((NSUInteger)40, uq.count); i++) {
@@ -6362,10 +6425,20 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     }
 }
 
+- (BOOL)queueRowCanTap:(SGRQueueRowView *)row {
+    SGRQueueItem *item = row.item;
+    if (!item.uri.length || [item.uri hasPrefix:@"spotify:ad:"]) return NO;
+    if (_isPodcastMode && !SGRIsEpisodeURI(item.uri)) return NO;
+    if (row.isHistory && [item.uri hasPrefix:@"spotify:local:"]) {
+        return ([[SGRQueueSession shared] liveReverseTrackForItem:item state:SGPlayerState()] != nil);
+    }
+    return YES;
+}
+
 - (void)queueRowDidTap:(SGRQueueRowView *)row {
     [self closeParkedSwipeRowsExcept:nil animated:YES];
+    if (![self queueRowCanTap:row]) return;
     SGRQueueItem *item = row.item;
-    if (!item.uri.length) return;
     id<SPTPlayer> player = (id<SPTPlayer>)SGPlayer();
     SPTPlayerState *state = SGPlayerState();
 
@@ -6414,16 +6487,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 
         [self playQueueItemViaQueueAndSkip:item];
     } else {
-        SPTPlayerTrack *liveReverseTrack = item.playerTrack;
-        if (!liveReverseTrack) {
-            NSArray *reverse = ([state respondsToSelector:@selector(reverse)] && [state.reverse isKindOfClass:NSArray.class]) ? state.reverse : @[];
-            for (id cand in reverse) {
-                if ([cand respondsToSelector:@selector(URI)] && [SGURIString(((SPTPlayerTrack *)cand).URI) isEqualToString:item.uri]) {
-                    liveReverseTrack = (SPTPlayerTrack *)cand;
-                    break;
-                }
-            }
-        }
+        SPTPlayerTrack *liveReverseTrack = [[SGRQueueSession shared] liveReverseTrackForItem:item state:state];
 
         @try {
             if (liveReverseTrack && [player respondsToSelector:@selector(skipToPreviousTrackWithOptions:track:)]) {
