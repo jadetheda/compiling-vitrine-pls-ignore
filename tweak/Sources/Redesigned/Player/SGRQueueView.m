@@ -1,5 +1,6 @@
 #import "SGRQueueView.h"
 #import "Core/SGCore.h"
+#import "Core/SGLegacyGlassRim.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/AdBlock/Protobuf.h"
 #import "Shared/ArtistBlock/ArtistBlock.h"
@@ -2954,6 +2955,46 @@ static UIColor *SGRQueueDeleteRedColor(void) {
         });
     }
     [self.view addSubview:art];
+
+    // Thin directional Liquid Glass rim over the artwork (artwork-reactive via plusL) matching Apple Music's preview card
+    CALayer *rimOverlay = [CALayer layer];
+    rimOverlay.frame = art.frame;
+    rimOverlay.cornerRadius = 16.0;
+    rimOverlay.cornerCurve = kCACornerCurveContinuous;
+    rimOverlay.masksToBounds = YES;
+    rimOverlay.compositingFilter = @"plusL";
+
+    CAGradientLayer *glare = [CAGradientLayer layer];
+    CAShapeLayer *glareMask = [CAShapeLayer layer];
+    CAShapeLayer *perimeter = [CAShapeLayer layer];
+    CAGradientLayer *specular = [CAGradientLayer layer];
+    CAShapeLayer *specularMask = [CAShapeLayer layer];
+    SGLegacyConfigureDirectionalRim(glare, glareMask, perimeter, specular, specularMask);
+    SGLegacyLayoutDirectionalRim(art.bounds, 16.0, glare, glareMask, perimeter, specular, specularMask);
+
+    CAGradientLayer *glow = [CAGradientLayer layer];
+    glow.startPoint = CGPointMake(0.0, 0.0);
+    glow.endPoint = CGPointMake(1.0, 1.0);
+    glow.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
+                    (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                    (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                    (id)[UIColor colorWithWhite:1.0 alpha:0.16].CGColor];
+    glow.locations = @[@0.0, @0.40, @0.60, @1.0];
+    glow.frame = art.bounds;
+    CAShapeLayer *glowMask = [CAShapeLayer layer];
+    glowMask.fillColor = nil;
+    glowMask.strokeColor = UIColor.whiteColor.CGColor;
+    glowMask.lineWidth = 1.6;
+    CGRect glowRect = CGRectInset(art.bounds, 0.80, 0.80);
+    glowMask.frame = glow.bounds;
+    glowMask.path = [UIBezierPath bezierPathWithRoundedRect:glowRect cornerRadius:MAX(0.0, 16.0 - 0.80)].CGPath;
+    glow.mask = glowMask;
+
+    [rimOverlay addSublayer:glow];
+    [rimOverlay addSublayer:perimeter];
+    [rimOverlay addSublayer:glare];
+    [rimOverlay addSublayer:specular];
+    [self.view.layer addSublayer:rimOverlay];
 
     // Apple Music chevron: pointSize 20.0 yields full 8.0x14.33pt glyph at 13.5pt right margin
     UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold];
