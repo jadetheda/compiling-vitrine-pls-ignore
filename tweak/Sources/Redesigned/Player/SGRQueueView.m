@@ -3969,17 +3969,26 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     }
 }
 
-- (void)updateEditToolbarState {
+- (void)updateEditToolbarStateAnimated:(BOOL)animated {
     BOOL hasSelection = (_selectedItemKeys.count > 0);
     CGFloat targetAlpha = hasSelection ? 1.0 : 0.38;
     _editMoveUpButton.enabled = hasSelection;
     _editRemoveButton.enabled = hasSelection;
     _editMoveUpButton.alpha = 1.0;
     _editRemoveButton.alpha = 1.0;
-    [UIView animateWithDuration:0.20 animations:^{
+    void (^apply)(void) = ^{
         self->_editMoveUpContent.alpha = targetAlpha;
         self->_editRemoveContent.alpha = targetAlpha;
-    }];
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.20 animations:apply];
+    } else {
+        apply();
+    }
+}
+
+- (void)updateEditToolbarState {
+    [self updateEditToolbarStateAnimated:YES];
 }
 
 - (void)setEditMode:(BOOL)editMode animated:(BOOL)animated {
@@ -4018,7 +4027,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
         _editToolbarView.transform = CGAffineTransformIdentity;
         [self layoutEditToolbar];
         _editToolbarView.hidden = NO;
-        [self updateEditToolbarState];
+        [self updateEditToolbarStateAnimated:NO];
         if (animated && !SGRReduceMotion()) {
             _editToolbarView.alpha = 0.0;
             _editToolbarView.transform = hiddenToolbarTransform;
@@ -4425,12 +4434,6 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     [self setListOpacity:opacity];
 }
 
-- (CGRect)nowPlayingArtworkFrameInView:(UIView *)targetView {
-    CGFloat margin = [self sideMargin];
-    CGRect localArt = CGRectMake(margin, kNowPlayingDocY, 72.0, 72.0);
-    return targetView ? [self convertRect:localArt toView:targetView] : localArt;
-}
-
 - (BOOL)isNowPlayingArtworkFullyVisible {
     if (_landscapeMode || !_npArtView || _nowPlayingClipView.hidden) return NO;
     if (_scrollView.contentOffset.y > 1.0 || _nowPlayingClipView.frame.size.height < 71.0) return NO;
@@ -4443,7 +4446,9 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
         CGRect rect = [_npArtView convertRect:_npArtView.bounds toView:targetView ?: self];
         if (rect.size.width >= 40.0 && rect.size.height >= 40.0) return rect;
     }
-    return [self nowPlayingArtworkFrameInView:targetView];
+    CGFloat margin = [self sideMargin];
+    CGRect localArt = CGRectMake(margin, kNowPlayingDocY, 72.0, 72.0);
+    return targetView ? [self convertRect:localArt toView:targetView] : localArt;
 }
 
 #pragma mark - State Synchronization & Spring Row Reordering
