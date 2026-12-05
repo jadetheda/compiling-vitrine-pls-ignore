@@ -2982,9 +2982,14 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat maxSingleW = MAX(titleMeasureW, MAX(artistMeasureW, albumMeasureW));
 
     // Dynamic card width:
-    // fixed padding = 16.0 (left) + 92.0 (art) + 16.5 (art-to-text gap) + 12.5 (text-to-chev gap) + 8.5 (chev width) + 13.5 (margin) = 159.0pt
-    CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(159.0 + maxSingleW)));
-    CGFloat textW = (cardW - 34.5) - textX;
+    // Apple Music chevron: pointSize 20.0 yields full 8.0x14.33pt glyph at 15.0pt right margin
+    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold];
+    UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
+    UIImage *chevImg = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+    CGSize chevSize = chevImg ? chevImg.size : CGSizeMake(13.0, 20.0);
+    CGFloat fixedRightPadding = 12.0 + chevSize.width + 15.0;
+    CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(textX + maxSingleW + fixedRightPadding)));
+    CGFloat textW = (cardW - fixedRightPadding) - textX;
 
     CGFloat titleSingleH = ceil(titleFont.lineHeight);
     CGFloat titleMaxH = ceil(titleFont.lineHeight * 2.0 + 2.0);
@@ -3068,12 +3073,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     [rimOverlay addSublayer:specular];
     [self.view.layer addSublayer:rimOverlay];
 
-    // Apple Music chevron: pointSize 20.0 yields full 8.0x14.33pt glyph at 13.5pt right margin
-    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold];
-    UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
-    UIImageView *chev = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal]];
-    chev.frame = CGRectMake(cardW - 13.5 - 8.5, round((cardH - 14.5) * 0.5), 8.5, 14.5);
-    chev.contentMode = UIViewContentModeScaleAspectFit;
+    UIImageView *chev = [[UIImageView alloc] initWithImage:chevImg];
+    chev.frame = CGRectMake(cardW - 15.0 - chevSize.width, round((cardH - chevSize.height) * 0.5), chevSize.width, chevSize.height);
+    chev.contentMode = UIViewContentModeCenter;
     chev.userInteractionEnabled = NO;
     chev.accessibilityElementsHidden = YES;
     [self.view addSubview:chev];
