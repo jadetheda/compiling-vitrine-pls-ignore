@@ -26,8 +26,13 @@
 // Hides the inline Now Playing thumbnail while the shared-element cover transition is in flight.
 - (void)setTransitionArtworkHidden:(BOOL)hidden;
 
-// Vertical slide + opacity applied to the queue list during the open/close spring transition.
+// Returns the Now Playing card's visible thumbnail rect in `targetView` coordinates (for open/close morphs).
+- (BOOL)isNowPlayingArtworkFullyVisible;
+- (CGRect)visibleNowPlayingArtworkFrameInView:(UIView *)targetView;
+
+// Vertical slide + opacity applied to the queue header & list during the open/close spring transition.
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity;
+- (void)setHeaderOpacity:(CGFloat)headerOpacity;
 - (void)setListSlideOffset:(CGFloat)listOffsetY;
 - (void)setListOpacity:(CGFloat)listOpacity;
 
