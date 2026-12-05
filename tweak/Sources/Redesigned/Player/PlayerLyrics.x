@@ -59,7 +59,7 @@ static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4;
 
-static char kOverlayKey, kPlateKey, kTitleKey, kStackKey, kDurationSliderKey;
+static char kOverlayKey, kPlateKey, kTitleKey, kStackKey, kDurationSliderKey, kHeaderCenterHiddenKey;
 static NSUInteger sg_lyricsTransition;
 typedef NS_ENUM(NSInteger, SGRPlayerInlineMode) {
     SGRPlayerInlineModeNone = 0,
@@ -73,6 +73,9 @@ static inline BOOL isStageOpen(void) {
     return sg_inlineMode != SGRPlayerInlineModeNone;
 }
 static BOOL sg_moving;                      // the transition is in flight, so no layout pass may re-place it
+static BOOL sg_headerCenterHidden;          // center context title in sg_header hidden while visible in Continue Playing
+static BOOL sg_headerCenterAnimating;
+static NSUInteger sg_headerFadeToken;
 static __weak UIView *sg_host;              // SPTNowPlayingView
 static __weak UIViewController *sg_info, *sg_duration, *sg_floating, *sg_header;
 static __weak UIView *sg_titleElement;      // the arranged element view holding the title and the artist
@@ -299,7 +302,7 @@ NSString *SGRPlayerHeaderContextTitle(void) {
         if (minBtn && [v isDescendantOfView:minBtn]) return;
         if (moreBtn && [v isDescendantOfView:moreBtn]) return;
         for (UIView *p = v; p && p != header; p = p.superview) {
-            if (p.hidden || p.alpha < 0.01) return;
+            if (!objc_getAssociatedObject(p, &kHeaderCenterHiddenKey) && (p.hidden || p.alpha < 0.01)) return;
         }
         NSString *txt = [((UILabel *)v).text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (txt.length) [labels addObject:(UILabel *)v];
@@ -340,6 +343,95 @@ NSString *SGRPlayerHeaderContextTitle(void) {
         }
     }
     return sg_cachedHeaderContextTitle;
+}
+
+static BOOL headerBranchContainsButtons(UIView *view, UIView *minBtn, UIView *moreBtn) {
+    if (!view) return NO;
+    if (minBtn && (view == minBtn || [minBtn isDescendantOfView:view])) return YES;
+    if (moreBtn && (view == moreBtn || [moreBtn isDescendantOfView:view])) return YES;
+    return NO;
+}
+
+static void applyHeaderCenterHidden(UIView *view, UIView *header, UIView *minBtn, UIView *moreBtn, BOOL hide) {
+    if (!view) return;
+    if (view == header) {
+        for (UIView *sub in view.subviews) {
+            applyHeaderCenterHidden(sub, header, minBtn, moreBtn, hide);
+        }
+        return;
+    }
+    if ((minBtn && (view == minBtn || [view isDescendantOfView:minBtn])) ||
+        (moreBtn && (view == moreBtn || [view isDescendantOfView:moreBtn]))) {
+        return;
+    }
+    if (headerBranchContainsButtons(view, minBtn, moreBtn)) {
+        for (UIView *sub in view.subviews) {
+            applyHeaderCenterHidden(sub, header, minBtn, moreBtn, hide);
+        }
+        return;
+    }
+    if (hide) {
+        if (objc_getAssociatedObject(view, &kHeaderCenterHiddenKey) || (!view.hidden && view.alpha > 0.01)) {
+            objc_setAssociatedObject(view, &kHeaderCenterHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            view.alpha = 0.0;
+            view.accessibilityElementsHidden = YES;
+        }
+    } else {
+        if (objc_getAssociatedObject(view, &kHeaderCenterHiddenKey)) {
+            objc_setAssociatedObject(view, &kHeaderCenterHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            view.alpha = 1.0;
+            view.accessibilityElementsHidden = NO;
+        } else {
+            for (UIView *sub in view.subviews) {
+                applyHeaderCenterHidden(sub, header, minBtn, moreBtn, NO);
+            }
+        }
+    }
+}
+
+static BOOL shouldHideHeaderCenterForQueue(void) {
+    if (sg_inlineMode != SGRPlayerInlineModeQueue || !sg_host) return NO;
+    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
+    SGRQueueView *q = overlay.existingQueue;
+    if (!q || q.hidden || q.landscapeMode) return NO;
+    return [q isContextSubtitleVisibleInContinuePlaying];
+}
+
+static void setHeaderCenterHiddenForQueue(BOOL hide, BOOL animated, BOOL forceReapply) {
+    UIView *header = sg_header.viewIfLoaded;
+    if (!header) {
+        sg_headerCenterHidden = hide;
+        return;
+    }
+    static char kSyncMin1Key, kSyncMin2Key, kSyncMoreKey;
+    UIView *minBtn = SGRFindByIdentifier(header, @"now-playing-minimize-button", &kSyncMin1Key)
+                  ?: SGRFindByIdentifier(header, @"mobile-nowplaying-close-button", &kSyncMin2Key);
+    UIView *moreBtn = SGRFindByIdentifier(header, @"Context menu", &kSyncMoreKey);
+    if (!minBtn && !moreBtn) return;
+    BOOL changed = (hide != sg_headerCenterHidden);
+    if (!changed && (!forceReapply || sg_headerCenterAnimating)) return;
+    sg_headerCenterHidden = hide;
+    void (^apply)(void) = ^{
+        applyHeaderCenterHidden(header, header, minBtn, moreBtn, hide);
+    };
+    if (animated && changed && !SGRReduceMotion()) {
+        NSUInteger token = ++sg_headerFadeToken;
+        sg_headerCenterAnimating = YES;
+        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:^(__unused BOOL finished) {
+            if (sg_headerFadeToken == token) sg_headerCenterAnimating = NO;
+        }];
+    } else {
+        if (changed) {
+            ++sg_headerFadeToken;
+            sg_headerCenterAnimating = NO;
+        }
+        apply();
+    }
+}
+
+void SGRPlayerSyncHeaderForQueue(BOOL animated) {
+    if (sg_moving) return;
+    setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), animated, NO);
 }
 
 void SGRPlayerMinimizeIfOpen(void) {
@@ -1014,6 +1106,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 placeTitleRow(newL);
+                setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
             };
             void (^done)(BOOL) = ^(__unused BOOL finished) {
                 if (transitionID != sg_transitionID) return;
@@ -1025,6 +1118,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     overlay.thumb.hidden = NO;
                     overlay.stage.hidden = YES;
                     if (overlay.existingLyrics) overlay.existingLyrics.hidden = YES;
+                    setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
                 }
             };
             if (animated && !SGRReduceMotion()) {
@@ -1058,6 +1152,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 placeTitleRow(newL);
+                setHeaderCenterHiddenForQueue(NO, NO, YES);
             };
             void (^done)(BOOL) = ^(__unused BOOL finished) {
                 if (transitionID != sg_transitionID) return;
@@ -1067,6 +1162,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     [q setContentSlideOffset:0.0 opacity:1.0];
                     q.hidden = YES;
                     q.alpha = 0.0;
+                    setHeaderCenterHiddenForQueue(NO, NO, YES);
                 }
             };
             if (animated && !SGRReduceMotion()) {
@@ -1151,6 +1247,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.thumb.alpha = (!open && fades) ? 0.0 : 1.0;
             [q setListSlideOffset:(open ? 0.0 : listSlideDist)];
             placeTitleRow(l);
+            setHeaderCenterHiddenForQueue(open ? shouldHideHeaderCenterForQueue() : NO, NO, YES);
         };
         void (^queueSettled)(BOOL) = ^(__unused BOOL finished) {
             if (transitionID != sg_transitionID) return;
@@ -1162,6 +1259,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 overlay.thumb.hidden = NO;
                 SGRPlayerCoverList().alpha = 0.0;
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+                setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
                 return;
             }
             [q setTransitionArtworkHidden:NO];
@@ -1174,6 +1272,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 sg_info.viewIfLoaded.alpha = 1.0;
                 sg_info.viewIfLoaded.transform = CGAffineTransformIdentity;
             }
+            setHeaderCenterHiddenForQueue(NO, NO, YES);
             [overlay removeFromSuperview];
         };
 
@@ -1391,6 +1490,7 @@ static void replace(void) {
     SGRLyricsLayout l = stageOpen ? layoutIn(host, sg_inlineMode) : (SGRLyricsLayout){0};
     if (stageOpen && !l.ok) return;
     placeTitleRow(l);
+    setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
     sg_floating.viewIfLoaded.alpha = stageOpen ? 0 : 1;
     if (!stageOpen) return;
 
