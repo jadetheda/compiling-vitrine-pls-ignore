@@ -3167,6 +3167,7 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
 
     // Section 1: Now Playing Card (Clipped along y = 84.7pt so it never peeks above pinned 4-pill bar)
     UIView *_nowPlayingClipView;
+    CAGradientLayer *_nowPlayingTopFadeMask;
     UIView *_nowPlayingCard;
     UIImageView *_npArtView;
     UIView *_npDetailsView;
@@ -3545,10 +3546,12 @@ static char kEditMoveUpGlassKey, kEditMoveUpDimKey, kEditRemoveGlassKey, kEditRe
     _historyClearButton.accessibilityLabel = @"Clear History";
     [_historyHeaderView addSubview:_historyClearButton];
 
-    // 4. Section 1: Now Playing Card inside top-clipped plane (never peeks above pinned bar)
+    // 4. Section 1: Now Playing Card inside top-clipped plane (feathered top fade over artwork)
     _nowPlayingClipView = [[UIView alloc] initWithFrame:CGRectZero];
     _nowPlayingClipView.clipsToBounds = YES;
     _nowPlayingClipView.backgroundColor = UIColor.clearColor;
+    _nowPlayingTopFadeMask = [self createSectionTopFadeMask];
+    _nowPlayingClipView.layer.mask = _nowPlayingTopFadeMask;
     [_scrollView addSubview:_nowPlayingClipView];
 
     _nowPlayingCard = [[UIView alloc] initWithFrame:CGRectZero];
@@ -4949,16 +4952,35 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 - (void)updateTopFadeMask:(CAGradientLayer *)mask forBounds:(CGRect)bounds fadeHeight:(CGFloat)fadeH {
     if (!mask) return;
     CGFloat h = bounds.size.height;
-    CGFloat fade = (h > 0.5) ? MIN(1.0, fadeH / h) : 1.0;
-    if (CGRectEqualToRect(mask.frame, bounds) &&
-        mask.locations.count == 5 &&
-        fabs([mask.locations[3] doubleValue] - fade) < 0.001) {
+    if (h <= 0.5) {
+        mask.frame = bounds;
         return;
+    }
+    BOOL isOff = (fadeH <= 0.05);
+    CGFloat fade = isOff ? 0.0 : MIN(1.0, fadeH / h);
+    if (CGRectEqualToRect(mask.frame, bounds) && mask.locations.count >= 2) {
+        if (isOff && mask.locations.count == 2) return;
+        if (!isOff && mask.locations.count == 5 && fabs([mask.locations[3] doubleValue] - fade) < 0.001) return;
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     mask.frame = bounds;
-    mask.locations = @[@0.0, @(fade * 0.30), @(fade * 0.65), @(fade), @1.0];
+    if (isOff) {
+        mask.colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor
+        ];
+        mask.locations = @[@0.0, @1.0];
+    } else {
+        mask.colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.22].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor
+        ];
+        mask.locations = @[@0.0, @(fade * 0.30), @(fade * 0.65), @(fade), @1.0];
+    }
     [CATransaction commit];
 }
 
@@ -5377,6 +5399,8 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
     _nowPlayingClipView.hidden = (npClipH <= 0.5);
     _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
+    CGFloat npFadeH = (scrollY > 0.0) ? MIN((_landscapeMode ? 10.0 : 14.0), scrollY) : 0.0;
+    [self updateTopFadeMask:_nowPlayingTopFadeMask forBounds:_nowPlayingClipView.bounds fadeHeight:npFadeH];
 
     // 4. Section 0: History Sticky Header & Feathered Row Clip
     if (histH > 0.0 && scrollY < -0.5) {
