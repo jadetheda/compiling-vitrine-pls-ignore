@@ -17,6 +17,7 @@
 // id=now-playing-time-take-label and id=now-playing-time-remaning-label, SPTEncoreLabels whose UILabel
 // is id=...-internal (:227). The sticky header has a play button of its own (:492), which a search
 // inside the unit's view never reaches.
+#import <substrate.h>
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -114,37 +115,91 @@ static BOOL sg_hideOuter;
 static __weak UIView *sg_buttonsHost;
 static char kQuietKey, kMovedKey, kHiddenSlotKey;
 
-%group SGRPlayerOuterSlotHooks
-%hook SGRPlayerOuterSlot
-- (void)didMoveToWindow {
-    %orig;
-    UIView *view = (UIView *)self;
-    if (!view.window || !sg_hideOuter || !sg_buttonsHost || ![view isDescendantOfView:sg_buttonsHost]) return;
-    if (objc_getAssociatedObject(view, &kHiddenSlotKey)) {
-        SGRPlayerVanish(view);
-    }
+static BOOL shouldSuppressOuterSlotAlpha(UIView *view, CGFloat alpha) {
+    return alpha > 0 && sg_hideOuter && objc_getAssociatedObject(view, &kHiddenSlotKey) != nil;
 }
-- (void)setAlpha:(CGFloat)alpha {
-    UIView *view = (UIView *)self;
-    if (alpha > 0 && sg_hideOuter && sg_buttonsHost && [view isDescendantOfView:sg_buttonsHost] && objc_getAssociatedObject(view, &kHiddenSlotKey)) {
-        %orig(0);
-        view.userInteractionEnabled = NO;
-        view.accessibilityElementsHidden = YES;
-        return;
-    }
-    %orig;
+
+static Class plainOuterSlotClass(void) {
+    static Class subCls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        subCls = objc_allocateClassPair(UIView.class, "SGRPlayerOuterSlotView", 0);
+        if (!subCls) return;
+        IMP classImp = imp_implementationWithBlock(^Class(__unused id self) {
+            return UIView.class;
+        });
+        class_addMethod(subCls, @selector(class), classImp, "#@:");
+
+        IMP alphaImp = imp_implementationWithBlock(^(UIView *self, CGFloat alpha) {
+            CGFloat applied = shouldSuppressOuterSlotAlpha(self, alpha) ? 0.0 : alpha;
+            struct objc_super sup = {self, UIView.class};
+            ((void (*)(struct objc_super *, SEL, CGFloat))objc_msgSendSuper)(&sup, @selector(setAlpha:), applied);
+            if (applied == 0.0 && sg_hideOuter && objc_getAssociatedObject(self, &kHiddenSlotKey)) {
+                self.userInteractionEnabled = NO;
+                self.accessibilityElementsHidden = YES;
+            }
+        });
+        class_addMethod(subCls, @selector(setAlpha:), alphaImp, "v@:d");
+
+        IMP moveImp = imp_implementationWithBlock(^(UIView *self) {
+            struct objc_super sup = {self, UIView.class};
+            ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, @selector(didMoveToWindow));
+            if (self.window && sg_hideOuter && objc_getAssociatedObject(self, &kHiddenSlotKey)) {
+                SGRPlayerVanish(self);
+            }
+        });
+        class_addMethod(subCls, @selector(didMoveToWindow), moveImp, "v@:");
+        objc_registerClassPair(subCls);
+    });
+    return subCls;
 }
-%end
-%end
 
 static void ensureOuterSlotHook(UIView *slot) {
     if (!slot) return;
+    Class runtimeCls = object_getClass(slot);
+    if (runtimeCls == UIView.class) {
+        Class subCls = plainOuterSlotClass();
+        if (subCls) object_setClass(slot, subCls);
+        return;
+    }
     Class cls = slot.class;
     if (cls == UIView.class || ![[NSBundle bundleForClass:cls].bundlePath hasPrefix:NSBundle.mainBundle.bundlePath]) return;
-    static BOOL hooked;
-    if (hooked) return;
-    hooked = YES;
-    %init(SGRPlayerOuterSlotHooks, SGRPlayerOuterSlot = cls);
+    static NSMutableSet<NSString *> *hookedClasses;
+    if (!hookedClasses) hookedClasses = [NSMutableSet set];
+    NSString *name = NSStringFromClass(cls);
+    if ([hookedClasses containsObject:name]) return;
+    [hookedClasses addObject:name];
+
+    __block IMP origAlpha = NULL;
+    IMP newAlpha = imp_implementationWithBlock(^(UIView *self, CGFloat alpha) {
+        BOOL suppress = shouldSuppressOuterSlotAlpha(self, alpha);
+        CGFloat applied = suppress ? 0.0 : alpha;
+        if (origAlpha) {
+            ((void (*)(id, SEL, CGFloat))origAlpha)(self, @selector(setAlpha:), applied);
+        } else {
+            struct objc_super sup = {self, class_getSuperclass(cls)};
+            ((void (*)(struct objc_super *, SEL, CGFloat))objc_msgSendSuper)(&sup, @selector(setAlpha:), applied);
+        }
+        if (suppress) {
+            self.userInteractionEnabled = NO;
+            self.accessibilityElementsHidden = YES;
+        }
+    });
+    MSHookMessageEx(cls, @selector(setAlpha:), newAlpha, &origAlpha);
+
+    __block IMP origMove = NULL;
+    IMP newMove = imp_implementationWithBlock(^(UIView *self) {
+        if (origMove) {
+            ((void (*)(id, SEL))origMove)(self, @selector(didMoveToWindow));
+        } else {
+            struct objc_super sup = {self, class_getSuperclass(cls)};
+            ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, @selector(didMoveToWindow));
+        }
+        if (self.window && sg_hideOuter && objc_getAssociatedObject(self, &kHiddenSlotKey)) {
+            SGRPlayerVanish(self);
+        }
+    });
+    MSHookMessageEx(cls, @selector(didMoveToWindow), newMove, &origMove);
 }
 
 static void setSlotHidden(UIView *slot, BOOL hide) {
@@ -205,6 +260,15 @@ static void spreadControls(UIView *host, UIStackView *row, NSArray<UIView *> *ar
 
 static void hideOuterControls(UIView *host, UIStackView *row) {
     sg_buttonsHost = host;
+    if (row && !SGRObservesLayout(row)) {
+        __weak UIView *weakHost = host;
+        SGRObserveLayout(row, ^(UIView *laidOutRow) {
+            UIView *h = weakHost ?: sg_buttonsHost;
+            if (h && [laidOutRow isKindOfClass:UIStackView.class]) {
+                hideOuterControls(h, (UIStackView *)laidOutRow);
+            }
+        });
+    }
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     UIView *play = SGRFindByIdentifier(host, @"SPTNowPlayingPlayButton", &kPlayKey);
     if (sg_hideOuter && arranged.count == 5 && play && [play isDescendantOfView:arranged[2]]) {
