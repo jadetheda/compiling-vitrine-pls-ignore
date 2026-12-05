@@ -367,7 +367,7 @@ void SGRPlayerQueueChanged(void) {
             glyph.layer.compositingFilter = nil;
         } else if (spotify) {
             if (!activeEncore) {
-                activeEncore = SGRPlayerEncoreGlyphIn(glyph, @"queue");
+                activeEncore = (SPTEncoreIconView *)SGRPlayerEncoreGlyphIn(glyph, @"queue");
                 if (activeEncore) activeEncore.transform = CGAffineTransformMakeScale(0.85, 0.85);
             }
             if (activeEncore) {
