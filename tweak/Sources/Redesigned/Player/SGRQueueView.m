@@ -3198,6 +3198,7 @@ static char kClearPromptDimKey;
     UIControl *_clearPromptOverlay;
     UIView *_clearPromptDimView;
     UIView *_clearPromptShadowView;
+    CAShapeLayer *_clearPromptShadowMask;
     UIView *_clearPromptCard;
     UIView *_clearPromptGlass;
     NSInteger _clearPromptGlassKind;
@@ -4070,6 +4071,10 @@ static char kClearPromptDimKey;
     CGFloat targetAlpha = hasSelection ? 1.0 : 0.38;
     _editMoveUpButton.enabled = hasSelection;
     _editRemoveButton.enabled = hasSelection;
+    if (!hasSelection) {
+        [self handleEditPillTouchUp:_editMoveUpButton];
+        [self handleEditPillTouchUp:_editRemoveButton];
+    }
     _editMoveUpButton.alpha = 1.0;
     _editRemoveButton.alpha = 1.0;
     void (^apply)(void) = ^{
@@ -6326,9 +6331,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
     if (!_clearPromptCard) return;
     NSInteger targetKind = SGRReduceTransparency() ? 2 : (SGUseLegacyGlass() ? 1 : 0);
     if (_clearPromptGlass && _clearPromptGlassKind == targetKind) {
-        if (_clearPromptGlass.superview != _clearPromptCard) {
-            [_clearPromptCard insertSubview:_clearPromptGlass atIndex:0];
-        } else if (_clearPromptCard.subviews.firstObject != _clearPromptGlass) {
+        if (_clearPromptGlass.superview != _clearPromptCard || _clearPromptCard.subviews.firstObject != _clearPromptGlass) {
             [_clearPromptCard insertSubview:_clearPromptGlass atIndex:0];
         }
         return;
@@ -6405,7 +6408,18 @@ static UIColor *SGRQueueClearCoralColor(void) {
         CGAffineTransform savedShadowTx = _clearPromptShadowView.transform;
         _clearPromptShadowView.transform = CGAffineTransformIdentity;
         _clearPromptShadowView.frame = cardRect;
-        _clearPromptShadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_clearPromptShadowView.bounds cornerRadius:32.0].CGPath;
+        CGRect sb = _clearPromptShadowView.bounds;
+        UIBezierPath *cardPath = [UIBezierPath bezierPathWithRoundedRect:sb cornerRadius:32.0];
+        _clearPromptShadowView.layer.shadowPath = cardPath.CGPath;
+        if (_clearPromptShadowMask) {
+            UIBezierPath *maskPath = [UIBezierPath bezierPathWithRect:CGRectInset(sb, -72.0, -72.0)];
+            [maskPath appendPath:cardPath];
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            _clearPromptShadowMask.frame = sb;
+            _clearPromptShadowMask.path = maskPath.CGPath;
+            [CATransaction commit];
+        }
         _clearPromptShadowView.transform = savedShadowTx;
     }
 
@@ -6454,6 +6468,9 @@ static UIColor *SGRQueueClearCoralColor(void) {
         _clearPromptShadowView.layer.shadowRadius = 22.0;
         _clearPromptShadowView.layer.shadowOffset = CGSizeMake(0.0, 8.0);
         _clearPromptShadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_clearPromptShadowView.bounds cornerRadius:32.0].CGPath;
+        _clearPromptShadowMask = [CAShapeLayer layer];
+        _clearPromptShadowMask.fillRule = kCAFillRuleEvenOdd;
+        _clearPromptShadowView.layer.mask = _clearPromptShadowMask;
         [_clearPromptOverlay addSubview:_clearPromptShadowView];
 
         _clearPromptCard = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, cardW, cardH)];
