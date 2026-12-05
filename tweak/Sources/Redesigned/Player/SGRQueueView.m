@@ -4025,7 +4025,7 @@ static inline BOOL SGRIsDJSession(void) {
             CGFloat slideDelta = MAX(0.0, curClip.origin.y - targetRowsTop);
             _queueRowsClipView.frame = CGRectMake(curClip.origin.x, curClip.origin.y, curClip.size.width, curClip.size.height + slideDelta);
         }
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueSubtitleLabel.alpha = 0.0;
     }
 
@@ -4080,7 +4080,7 @@ static inline BOOL SGRIsDJSession(void) {
             s->_continueHeaderView.alpha = 0.0;
             s->_queueRowsClipView.alpha = 0.0;
         }
-        if (!hasUserQueue && hasContinue) {
+        if (!hasUserQueue && hasContinue && SGRPlayerQueueSeparateSections()) {
             s->_continueSubtitleLabel.alpha = 1.0;
         }
         if (queueEmpty) {
@@ -4426,9 +4426,13 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _continueTitleLabel.attributedText = nil;
     _continueTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
     _continueTitleLabel.textColor = UIColor.whiteColor;
-    _continueTitleLabel.text = SGRPlayerQueueSeparateSections() ? @"Continue Playing" : @"Queue";
+    BOOL separateSections = SGRPlayerQueueSeparateSections();
+    _continueTitleLabel.text = separateSections ? @"Continue Playing" : @"Queue";
 
-    if (isAutoplaySection) {
+    if (!separateSections) {
+        _continueSubtitleLabel.text = @"";
+        _continueSubtitleLabel.hidden = YES;
+    } else if (isAutoplaySection) {
         _continueSubtitleLabel.text = @"AutoPlaying similar music";
     } else {
         _continueSubtitleLabel.text = [SGRQueueSession shared].contextSubtitle ?: @"";
@@ -4722,6 +4726,9 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 }
 
 - (CGFloat)continueSectionHeaderHeight {
+    if (!SGRPlayerQueueSeparateSections()) {
+        return kUserQueueHeaderHeight;
+    }
     return _landscapeMode ? 48.0 : kContinueSectionHeaderHeight;
 }
 
@@ -4826,6 +4833,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
     BOOL hasUserQueue = (_userQueueItems.count > 0);
     BOOL hasContinue  = (_futureItems.count > 0);
+    BOOL separateSections = SGRPlayerQueueSeparateSections();
     BOOL autoplayOn   = SGFlag(SGRKeyQueueAutoplay, YES);
     BOOL queueEmpty   = (!hasUserQueue && !hasContinue);
     [self configureEmptyQueuePromptForAutoplay:autoplayOn];
@@ -4833,7 +4841,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         _emptyQueuePromptLabel.hidden = !queueEmpty;
         _continueHeaderView.hidden    = (!hasContinue || queueEmpty);
         _continueTitleLabel.hidden    = (!hasContinue || queueEmpty);
-        _continueSubtitleLabel.hidden = (!hasContinue || queueEmpty);
+        _continueSubtitleLabel.hidden = (!separateSections || !hasContinue || queueEmpty);
         _queueRowsClipView.hidden     = !hasContinue;
         _userQueueHeaderView.hidden   = !hasUserQueue;
         _userQueueRowsClipView.hidden = !hasUserQueue;
@@ -4881,10 +4889,10 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     CGFloat continueRightReserve = hasUserQueue
         ? (showContinueFallbackDone ? (doneW + 8.0) : 0.0)
         : (_isEditMode ? (doneW + 8.0 + clearW + 8.0) : (isDJ ? 180.0 : 60.0));
-    _continueTitleLabel.frame = CGRectMake(margin, 0.0, MAX(80.0, w - margin * 2.0 - continueRightReserve), 21.0);
+    _continueTitleLabel.frame = CGRectMake(margin, separateSections ? 0.0 : 3.0, MAX(80.0, w - margin * 2.0 - continueRightReserve), separateSections ? 21.0 : 22.0);
     _continueSubtitleLabel.frame = CGRectMake(margin, 20.2, w - margin * 2.0, 17.0);
     if (!_activeAutoplayToggleAnimation && _activeDeleteAnimations == 0) {
-        _continueSubtitleLabel.hidden = (_isEditMode && !hasUserQueue) || (!hasContinue || queueEmpty);
+        _continueSubtitleLabel.hidden = !separateSections || (_isEditMode && !hasUserQueue) || (!hasContinue || queueEmpty);
     }
 
     if (hasContinue) {
@@ -5590,7 +5598,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
         _continueHeaderView.hidden = NO;
         _continueTitleLabel.hidden = NO;
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueHeaderView.clipsToBounds = YES;
         _continueHeaderView.bounds = CGRectMake(0.0, 0.0, w, 0.0);
         _continueHeaderView.center = CGPointMake(w * 0.5, contHdrDocY);
@@ -5637,7 +5645,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         // scrollOffset glides back into range if needed, and empty prompt fades in (0.06s delay, 0.22s).
         _continueHeaderView.hidden = NO;
         _continueTitleLabel.hidden = NO;
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueHeaderView.clipsToBounds = NO;
         _queueRowsClipView.hidden = NO;
         _queueRowsClipView.alpha = 1.0;
@@ -5727,7 +5735,7 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         // 4. Context tracks remain + tail Autoplay rows added or removed
         _continueHeaderView.hidden = NO;
         _continueTitleLabel.hidden = NO;
-        _continueSubtitleLabel.hidden = NO;
+        _continueSubtitleLabel.hidden = !SGRPlayerQueueSeparateSections();
         _continueHeaderView.alpha = 1.0;
         _queueRowsClipView.hidden = NO;
         _queueRowsClipView.alpha = 1.0;
