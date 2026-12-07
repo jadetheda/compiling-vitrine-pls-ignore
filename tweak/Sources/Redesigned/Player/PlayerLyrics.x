@@ -916,6 +916,15 @@ static CGRect aloneStage(UIView *host, SGRLyricsLayout l) {
 }
 
 static void setAlone(BOOL alone, BOOL animated);
+static BOOL coveredBySheet(void);
+
+static void wireLyricsBrowsing(SGRKaraokeView *lyrics) {
+    if (!lyrics || lyrics.browsingBegan) return;
+    lyrics.browsingBegan = ^(BOOL onward) {
+        if (!onward) setAlone(NO, YES);
+        else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
+    };
+}
 
 // A sheet, a menu or an alert over the player: the top controller on screen is not one the player is drawn
 // in. The queue, devices and ⋯ sheets can be presented from the player's topmost parent rather than the
@@ -1264,10 +1273,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.lyrics.hidden = NO;
             overlay.lyrics.alpha = 1.0;
             overlay.lyrics.frame = overlay.stage.bounds;
-            overlay.lyrics.browsingBegan = ^(BOOL onward) {
-                if (!onward) setAlone(NO, YES);
-                else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
-            };
+            wireLyricsBrowsing(overlay.lyrics);
             // Pre-position sg_info silently at its Lyrics target while still alpha 0 so it crossfades in place.
             [UIView performWithoutAnimation:^{
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
@@ -1499,10 +1505,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.existingQueue.hidden = YES;
             overlay.existingQueue.alpha = 0;
         }
-        overlay.lyrics.browsingBegan = ^(BOOL onward) {
-            if (!onward) setAlone(NO, YES);
-            else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
-        };
+        wireLyricsBrowsing(overlay.lyrics);
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
