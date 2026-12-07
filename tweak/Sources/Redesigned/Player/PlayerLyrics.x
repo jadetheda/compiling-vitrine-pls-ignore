@@ -625,13 +625,27 @@ UIView *SGRPlayerHost(void) {
     return sg_host;
 }
 
+static BOOL isInfoSubtreeVisible(UIView *view, UIView *infoRoot) {
+    for (UIView *v = view; v && v != infoRoot; v = v.superview) {
+        if (v.hidden || v.alpha < 0.01) return NO;
+    }
+    return YES;
+}
+
+static BOOL isAddToView(UIView *view) {
+    if (!view) return NO;
+    if ([view.accessibilityIdentifier isEqualToString:@"Components.UI.AddToButton"] || SGHasClass(view, @"AddTo")) return YES;
+    return NO;
+}
+
 static BOOL isInteractiveInfoControl(UIView *view) {
     if (!view || view.hidden || view.alpha < 0.01) return NO;
-    if ([view isKindOfClass:UIControl.class]) return YES;
+    if ([view isKindOfClass:UIControl.class]) return [(UIControl *)view isEnabled];
     __block BOOL found = NO;
     SGForEachView(view, ^(UIView *sub) {
         if (!found && !sub.hidden && sub.alpha >= 0.01 &&
-            ([sub isKindOfClass:UIControl.class] || (sub.userInteractionEnabled && sub.gestureRecognizers.count > 0))) {
+            (([sub isKindOfClass:UIControl.class] && [(UIControl *)sub isEnabled]) ||
+             (sub.userInteractionEnabled && sub.gestureRecognizers.count > 0))) {
             found = YES;
         }
     });
@@ -642,10 +656,10 @@ UIView *SGRPlayerInfoAddButton(void) {
     UIView *info = sg_info.viewIfLoaded;
     if (!info) return nil;
     UIView *add = SGRFindByIdentifier(info, @"Components.UI.AddToButton", &kInfoAddKey);
-    if (add && !add.hidden && add.alpha >= 0.01) return add;
+    if (add && isInfoSubtreeVisible(add, info)) return add;
     UIStackView *row = SGRowIn(info);
     for (UIView *item in row.arrangedSubviews) {
-        if (!item.hidden && item.alpha >= 0.01 &&
+        if (isInfoSubtreeVisible(item, info) &&
             ([item.accessibilityIdentifier isEqualToString:@"Components.UI.AddToButton"] || SGHasClass(item, @"AddToButton"))) {
             return item;
         }
@@ -662,11 +676,11 @@ UIView *SGRPlayerInfoDislikeButton(void) {
     if (!row) return nil;
     CGFloat titleRight = CGRectGetMaxX(untransformed(title, info));
     for (UIView *item in row.arrangedSubviews) {
-        if (!item || item == title || item.hidden || item.alpha < 0.01) continue;
+        if (!item || item == title || !isInfoSubtreeVisible(item, info)) continue;
         if (addBtn && (item == addBtn || [item isDescendantOfView:addBtn])) continue;
         if (addBtn && [addBtn isDescendantOfView:item]) {
             for (UIView *sub in item.subviews) {
-                if (!sub || sub == addBtn || [addBtn isDescendantOfView:sub]) continue;
+                if (!sub || sub == addBtn || [addBtn isDescendantOfView:sub] || isAddToView(sub)) continue;
                 if (sub.bounds.size.width >= 16.0 && sub.bounds.size.width <= 64.0 &&
                     sub.bounds.size.height >= 16.0 && sub.bounds.size.height <= 64.0 &&
                     isInteractiveInfoControl(sub)) {
@@ -675,6 +689,7 @@ UIView *SGRPlayerInfoDislikeButton(void) {
             }
             continue;
         }
+        if (isAddToView(item)) continue;
         CGRect f = untransformed(item, info);
         if (CGRectGetMinX(f) >= titleRight - 8.0 &&
             f.size.width >= 16.0 && f.size.width <= 64.0 &&
@@ -1175,9 +1190,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 overlay.thumb.transform = thumbTransformToRect(newL.cover, oldL.thumb);
                 overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
             }
-            [UIView performWithoutAnimation:^{
-                placeTitleRow(newL);
-            }];
+
             CGRect destArtRect = [q visibleNowPlayingArtworkFrameInView:host];
 
             void (^springStep)(void) = ^{
@@ -1514,8 +1527,9 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         overlay.stage.alpha = open ? 1 : 0;
         overlay.stage.transform = open ? CGAffineTransformIdentity : entering;
     };
+    NSUInteger lyricsTransitionID = ++sg_transitionID;
     void (^settled)(BOOL) = ^(BOOL finished) {
-        if (sg_lyricsTransition != transition) return;
+        if (sg_lyricsTransition != transition || lyricsTransitionID != sg_transitionID) return;
         sg_moving = NO;
         if (isStageOpen()) return;
         [overlay restoreCoverList];
@@ -1775,6 +1789,7 @@ static void informationUnitLaidOut(UIViewController *unit) {
     }
     consumePendingOpenQueue();
     replace();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerInfoDidUpdateNotification object:nil];
 }
 
 static void durationUnitLaidOut(UIViewController *unit) {

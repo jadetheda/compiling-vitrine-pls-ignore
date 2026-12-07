@@ -5224,7 +5224,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     _npDislikeButton.center = CGPointMake(dislikeCenterX, npBtnCenterY);
 
     CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 16.0);
-    CGFloat leadingBtnCenterX = (!_npDislikeButton.hidden && !_landscapeMode) ? dislikeCenterX : starCenterX;
+    CGFloat leadingBtnCenterX = !_npDislikeButton.hidden ? dislikeCenterX : starCenterX;
     CGFloat npMaxRight = leadingBtnCenterX - 18.0;
     CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
     CGFloat titleY = _landscapeMode ? 1.2 : 16.0;
@@ -5738,14 +5738,17 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         return -histH + rowIdx * kHistoryRowPitch;
     };
 
-    // Case 2: Dragging started at rest near 0 (_dragStartOffsetY >= -2.0) and pulled downward into History.
+    // Case 2: Dragging started at rest near 0 (_dragStartOffsetY >= -2.0).
     if (_dragStartOffsetY >= -2.0) {
-        if ((currentY < -22.0 && velocity.y <= 0.08) || targetContentOffset->y < -22.0) {
+        BOOL crossedIntoHistory = (_inertiaBroken && currentY < -6.0 && velocity.y <= 0.08);
+        if (crossedIntoHistory || (currentY < -22.0 && velocity.y <= 0.08) || targetContentOffset->y < -22.0) {
             targetContentOffset->y = snapHistoryY(targetContentOffset->y);
             _clampAtZeroOnDragOrDecel = NO;
         } else if (targetContentOffset->y < 0.0) {
             targetContentOffset->y = 0.0;
             _clampAtZeroOnDragOrDecel = YES;
+        } else if (!_inertiaBroken && fabs(velocity.y) < 0.2 && fabs(targetContentOffset->y) < 22.0) {
+            targetContentOffset->y = 0.0;
         }
         return;
     }
