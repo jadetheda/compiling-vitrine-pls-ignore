@@ -1106,14 +1106,18 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             q.transform = CGAffineTransformIdentity;
             SGRPlayerSetCoverHidden(YES);
             [q prepareForOpenTransition];
-            [q setTransitionArtworkHidden:YES];
-            [q setContentSlideOffset:(SGRReduceMotion() ? 0.0 : 32.0) opacity:0.0];
+            [q setTransitionArtworkHidden:NO];
+            [q setHeaderOpacity:1.0];
+            [q setListSlideOffset:(SGRReduceMotion() ? 0.0 : 20.0)];
+            [q setListOpacity:0.0];
 
             void (^swap)(void) = ^{
                 SGRPlayerQueueChanged();
-                [q setContentSlideOffset:0.0 opacity:1.0];
+                [q setListSlideOffset:0.0];
+                [q setListOpacity:1.0];
                 overlay.stage.alpha = 0.0;
                 if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
+                overlay.thumb.alpha = 0.0;
                 overlay.thumb.transform = thumbTransform(newL);
                 overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
@@ -1125,7 +1129,9 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 sg_moving = NO;
                 if (sg_inlineMode == SGRPlayerInlineModeQueue) {
                     [q setTransitionArtworkHidden:NO];
-                    [q setContentSlideOffset:0.0 opacity:1.0];
+                    [q setHeaderOpacity:1.0];
+                    [q setListSlideOffset:0.0];
+                    [q setListOpacity:1.0];
                     overlay.thumb.alpha = 0.0;
                     overlay.thumb.hidden = YES;
                     overlay.stage.hidden = YES;
@@ -1147,15 +1153,13 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             SGRPlayerSetCoverHidden(NO);
             SGRQueueView *q = overlay.existingQueue;
             if (q) {
-                BOOL artVisible = [q isNowPlayingArtworkFullyVisible];
-                CGRect artRect = artVisible ? [q visibleNowPlayingArtworkFrameInView:host] : oldL.thumb;
-                [q setTransitionArtworkHidden:YES];
-                overlay.thumb.alpha = artVisible ? 1.0 : 0.0;
-                if (oldL.ok) {
-                    overlay.thumb.transform = thumbTransformToRect(oldL.cover, artRect);
-                    overlay.cover.layer.cornerRadius = thumbRadius(oldL, YES);
-                }
+                [q setTransitionArtworkHidden:NO];
+                [q setHeaderOpacity:1.0];
             }
+            overlay.thumb.hidden = NO;
+            overlay.thumb.alpha = 0.0;
+            overlay.thumb.transform = thumbTransform(newL);
+            overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
             overlay.stage.hidden = NO;
             overlay.stage.alpha = 0.0;
             overlay.stage.transform = CGAffineTransformIdentity;
@@ -1170,10 +1174,12 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 SGRPlayerQueueChanged();
                 overlay.stage.alpha = 1.0;
                 overlay.lyrics.alpha = 1.0;
-                if (q) [q setContentSlideOffset:(SGRReduceMotion() ? 0.0 : 32.0) opacity:0.0];
                 overlay.thumb.alpha = 1.0;
-                overlay.thumb.transform = thumbTransform(newL);
-                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                if (q) {
+                    [q setListSlideOffset:(SGRReduceMotion() ? 0.0 : 20.0)];
+                    [q setListOpacity:0.0];
+                    [q setHeaderOpacity:0.0];
+                }
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 placeTitleRow(newL);
                 setHeaderCenterHiddenForQueue(NO, NO, YES);

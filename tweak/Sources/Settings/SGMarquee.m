@@ -28,6 +28,8 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
     UILabel *_label2;
     UIImageView *_badge1;
     UIImageView *_badge2;
+    UIImageView *_leadBadge1;
+    UIImageView *_leadBadge2;
     CAGradientLayer *_fade;
     CGFloat _scrolled;   // how far the running animation travels, 0 while still
     CGFloat _lastWidth;  // last bounds width used to compute fade stop locations
@@ -54,6 +56,16 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
     _label2 = [UILabel new];
     _label2.hidden = YES;
     [_contentView addSubview:_label2];
+
+    _leadBadge1 = [UIImageView new];
+    _leadBadge1.contentMode = UIViewContentModeScaleAspectFit;
+    _leadBadge1.hidden = YES;
+    [_contentView addSubview:_leadBadge1];
+
+    _leadBadge2 = [UIImageView new];
+    _leadBadge2.contentMode = UIViewContentModeScaleAspectFit;
+    _leadBadge2.hidden = YES;
+    [_contentView addSubview:_leadBadge2];
 
     _badge1 = [UIImageView new];
     _badge1.contentMode = UIViewContentModeScaleAspectFit;
@@ -114,6 +126,20 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
     [self resetScrollAnimation];
 }
 
+- (void)setLeadingBadgeImage:(UIImage *)leadingBadgeImage {
+    if (_leadingBadgeImage == leadingBadgeImage) return;
+    _leadingBadgeImage = leadingBadgeImage;
+    _leadBadge1.image = leadingBadgeImage;
+    _leadBadge2.image = leadingBadgeImage;
+    [self resetScrollAnimation];
+}
+
+- (void)setLeadingBadgeGap:(CGFloat)leadingBadgeGap {
+    if (fabs(_leadingBadgeGap - leadingBadgeGap) < 0.01) return;
+    _leadingBadgeGap = leadingBadgeGap;
+    [self resetScrollAnimation];
+}
+
 - (void)setTrailingBadgeImage:(UIImage *)trailingBadgeImage {
     if (_trailingBadgeImage == trailingBadgeImage) return;
     _trailingBadgeImage = trailingBadgeImage;
@@ -130,6 +156,9 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
 
 - (CGSize)sizeThatFits:(CGSize)size {
     CGSize s = [_label1 sizeThatFits:size];
+    if (_leadingBadgeImage) {
+        s.width += (_leadingBadgeGap > 0.0 ? _leadingBadgeGap : 5.0) + _leadingBadgeImage.size.width;
+    }
     if (_trailingBadgeImage) {
         s.width += (_trailingBadgeGap > 0.0 ? _trailingBadgeGap : 6.33) + _trailingBadgeImage.size.width;
     }
@@ -160,12 +189,19 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
     _maskView.frame = self.bounds;
 
     CGFloat textWidth = ceil([_label1 sizeThatFits:CGSizeMake(CGFLOAT_MAX, size.height)].width);
-    CGSize badgeSize = _trailingBadgeImage ? _trailingBadgeImage.size : CGSizeZero;
-    BOOL hasBadge = (_trailingBadgeImage != nil && badgeSize.width > 0.0);
-    CGFloat badgeGap = hasBadge ? (_trailingBadgeGap > 0.0 ? _trailingBadgeGap : 6.33) : 0.0;
-    CGFloat badgeTotalW = hasBadge ? (badgeGap + badgeSize.width) : 0.0;
-    CGFloat itemWidth = textWidth + badgeTotalW;
-    CGFloat badgeY = round(((size.height - badgeSize.height) * 0.5 + 0.33) * 3.0) / 3.0;
+    CGSize leadBadgeSize = _leadingBadgeImage ? _leadingBadgeImage.size : CGSizeZero;
+    BOOL hasLeadBadge = (_leadingBadgeImage != nil && leadBadgeSize.width > 0.0);
+    CGFloat leadBadgeGap = hasLeadBadge ? (_leadingBadgeGap > 0.0 ? _leadingBadgeGap : 5.0) : 0.0;
+    CGFloat leadBadgeTotalW = hasLeadBadge ? (leadBadgeGap + leadBadgeSize.width) : 0.0;
+
+    CGSize trailBadgeSize = _trailingBadgeImage ? _trailingBadgeImage.size : CGSizeZero;
+    BOOL hasTrailBadge = (_trailingBadgeImage != nil && trailBadgeSize.width > 0.0);
+    CGFloat trailBadgeGap = hasTrailBadge ? (_trailingBadgeGap > 0.0 ? _trailingBadgeGap : 6.33) : 0.0;
+    CGFloat trailBadgeTotalW = hasTrailBadge ? (trailBadgeGap + trailBadgeSize.width) : 0.0;
+
+    CGFloat itemWidth = leadBadgeTotalW + textWidth + trailBadgeTotalW;
+    CGFloat leadBadgeY = round(((size.height - leadBadgeSize.height) * 0.5 + 0.33) * 3.0) / 3.0;
+    CGFloat trailBadgeY = round(((size.height - trailBadgeSize.height) * 0.5 + 0.33) * 3.0) / 3.0;
 
     CGFloat overflow = itemWidth - size.width;
     BOOL scrolls = overflow > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window;
@@ -173,13 +209,20 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
     if (!scrolls) {
         _label2.hidden = YES;
         _badge2.hidden = YES;
+        _leadBadge2.hidden = YES;
         _label1.lineBreakMode = NSLineBreakByTruncatingTail;
-        CGFloat availTextW = MAX(0.0, size.width - badgeTotalW);
+        CGFloat availTextW = MAX(0.0, size.width - (leadBadgeTotalW + trailBadgeTotalW));
         CGFloat dispTextW = MIN(textWidth, availTextW);
-        _label1.frame = CGRectMake(0, 0, dispTextW, size.height);
-        if (hasBadge) {
+        if (hasLeadBadge) {
+            _leadBadge1.hidden = NO;
+            _leadBadge1.frame = CGRectMake(0, leadBadgeY, leadBadgeSize.width, leadBadgeSize.height);
+        } else {
+            _leadBadge1.hidden = YES;
+        }
+        _label1.frame = CGRectMake(leadBadgeTotalW, 0, dispTextW, size.height);
+        if (hasTrailBadge) {
             _badge1.hidden = NO;
-            _badge1.frame = CGRectMake(dispTextW + badgeGap, badgeY, badgeSize.width, badgeSize.height);
+            _badge1.frame = CGRectMake(leadBadgeTotalW + dispTextW + trailBadgeGap, trailBadgeY, trailBadgeSize.width, trailBadgeSize.height);
         } else {
             _badge1.hidden = YES;
         }
@@ -199,13 +242,22 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
 
     CGFloat travel = itemWidth + kLoopGap;
     _contentView.frame = CGRectMake(0, 0, travel * 2.0, size.height);
-    _label1.frame = CGRectMake(0, 0, textWidth, size.height);
-    _label2.frame = CGRectMake(travel, 0, textWidth, size.height);
-    if (hasBadge) {
+    if (hasLeadBadge) {
+        _leadBadge1.hidden = NO;
+        _leadBadge1.frame = CGRectMake(0, leadBadgeY, leadBadgeSize.width, leadBadgeSize.height);
+        _leadBadge2.hidden = NO;
+        _leadBadge2.frame = CGRectMake(travel, leadBadgeY, leadBadgeSize.width, leadBadgeSize.height);
+    } else {
+        _leadBadge1.hidden = YES;
+        _leadBadge2.hidden = YES;
+    }
+    _label1.frame = CGRectMake(leadBadgeTotalW, 0, textWidth, size.height);
+    _label2.frame = CGRectMake(travel + leadBadgeTotalW, 0, textWidth, size.height);
+    if (hasTrailBadge) {
         _badge1.hidden = NO;
         _badge2.hidden = NO;
-        _badge1.frame = CGRectMake(textWidth + badgeGap, badgeY, badgeSize.width, badgeSize.height);
-        _badge2.frame = CGRectMake(travel + textWidth + badgeGap, badgeY, badgeSize.width, badgeSize.height);
+        _badge1.frame = CGRectMake(leadBadgeTotalW + textWidth + trailBadgeGap, trailBadgeY, trailBadgeSize.width, trailBadgeSize.height);
+        _badge2.frame = CGRectMake(travel + leadBadgeTotalW + textWidth + trailBadgeGap, trailBadgeY, trailBadgeSize.width, trailBadgeSize.height);
     } else {
         _badge1.hidden = YES;
         _badge2.hidden = YES;
