@@ -2982,12 +2982,12 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat maxSingleW = MAX(titleMeasureW, MAX(artistMeasureW, albumMeasureW));
 
     // Dynamic card width:
-    // Apple Music chevron: pointSize 20.0 yields full 8.0x14.33pt glyph at 15.0pt right margin
-    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold];
-    UIColor *chevColor = [UIColor colorWithRed:(90.0 / 255.0) green:(90.0 / 255.0) blue:(94.0 / 255.0) alpha:1.0];
+    // Apple Music chevron: delicate ~14.5pt glyph with subtle tertiary tint
+    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.5 weight:UIImageSymbolWeightRegular];
+    UIColor *chevColor = [UIColor colorWithWhite:1.0 alpha:0.32];
     UIImage *chevImg = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-    CGSize chevSize = chevImg ? chevImg.size : CGSizeMake(13.0, 20.0);
-    CGFloat fixedRightPadding = 12.0 + chevSize.width + 15.0;
+    CGSize chevSize = chevImg ? chevImg.size : CGSizeMake(9.0, 14.5);
+    CGFloat fixedRightPadding = 12.0 + chevSize.width + 16.0;
     CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(textX + maxSingleW + fixedRightPadding)));
     CGFloat textW = (cardW - fixedRightPadding) - textX;
 
@@ -3033,7 +3033,8 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }
     [self.view addSubview:art];
 
-    // Thin directional Liquid Glass rim over the artwork (artwork-reactive via plusL) matching Apple Music's preview card
+    // Delicate, subtle refractive rim over the artwork matching Apple Music:
+    // 0.55pt hairline with soft directional specular sheen, eliminating thick opaque edges
     CALayer *rimOverlay = [CALayer layer];
     rimOverlay.frame = art.frame;
     rimOverlay.cornerRadius = 16.0;
@@ -3041,40 +3042,38 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     rimOverlay.masksToBounds = YES;
     rimOverlay.compositingFilter = @"plusL";
 
-    CAGradientLayer *glare = [CAGradientLayer layer];
-    CAShapeLayer *glareMask = [CAShapeLayer layer];
-    CAShapeLayer *perimeter = [CAShapeLayer layer];
-    CAGradientLayer *specular = [CAGradientLayer layer];
-    CAShapeLayer *specularMask = [CAShapeLayer layer];
-    SGLegacyConfigureDirectionalRim(glare, glareMask, perimeter, specular, specularMask);
-    SGLegacyLayoutDirectionalRim(art.bounds, 16.0, glare, glareMask, perimeter, specular, specularMask);
+    CAGradientLayer *rimGrad = [CAGradientLayer layer];
+    rimGrad.frame = art.bounds;
+    rimGrad.startPoint = CGPointMake(0.0, 0.0);
+    rimGrad.endPoint = CGPointMake(1.0, 1.0);
+    rimGrad.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.20].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.04].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.03].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.12].CGColor];
+    rimGrad.locations = @[@0.0, @0.38, @0.62, @1.0];
 
-    CAGradientLayer *glow = [CAGradientLayer layer];
-    glow.startPoint = CGPointMake(0.0, 0.0);
-    glow.endPoint = CGPointMake(1.0, 1.0);
-    glow.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.18].CGColor,
-                    (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
-                    (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
-                    (id)[UIColor colorWithWhite:1.0 alpha:0.16].CGColor];
-    glow.locations = @[@0.0, @0.40, @0.60, @1.0];
-    glow.frame = art.bounds;
-    CAShapeLayer *glowMask = [CAShapeLayer layer];
-    glowMask.fillColor = nil;
-    glowMask.strokeColor = UIColor.whiteColor.CGColor;
-    glowMask.lineWidth = 1.6;
-    CGRect glowRect = CGRectInset(art.bounds, 0.80, 0.80);
-    glowMask.frame = glow.bounds;
-    glowMask.path = [UIBezierPath bezierPathWithRoundedRect:glowRect cornerRadius:MAX(0.0, 16.0 - 0.80)].CGPath;
-    glow.mask = glowMask;
+    CAShapeLayer *rimMask = [CAShapeLayer layer];
+    rimMask.fillColor = nil;
+    rimMask.strokeColor = UIColor.whiteColor.CGColor;
+    rimMask.lineWidth = 0.55;
+    CGRect rimRect = CGRectInset(art.bounds, 0.28, 0.28);
+    rimMask.frame = rimGrad.bounds;
+    rimMask.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0.0, 16.0 - 0.28)].CGPath;
+    rimGrad.mask = rimMask;
 
-    [rimOverlay addSublayer:glow];
-    [rimOverlay addSublayer:perimeter];
-    [rimOverlay addSublayer:glare];
-    [rimOverlay addSublayer:specular];
+    CAShapeLayer *ambientRim = [CAShapeLayer layer];
+    ambientRim.frame = art.bounds;
+    ambientRim.fillColor = nil;
+    ambientRim.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.06].CGColor;
+    ambientRim.lineWidth = 0.50;
+    ambientRim.path = rimMask.path;
+
+    [rimOverlay addSublayer:ambientRim];
+    [rimOverlay addSublayer:rimGrad];
     [self.view.layer addSublayer:rimOverlay];
 
     UIImageView *chev = [[UIImageView alloc] initWithImage:chevImg];
-    chev.frame = CGRectMake(cardW - 15.0 - chevSize.width, round((cardH - chevSize.height) * 0.5), chevSize.width, chevSize.height);
+    chev.frame = CGRectMake(cardW - 16.0 - chevSize.width, round((cardH - chevSize.height) * 0.5), chevSize.width, chevSize.height);
     chev.contentMode = UIViewContentModeCenter;
     chev.userInteractionEnabled = NO;
     chev.accessibilityElementsHidden = YES;
