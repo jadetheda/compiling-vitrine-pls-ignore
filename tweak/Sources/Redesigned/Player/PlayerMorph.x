@@ -65,15 +65,17 @@ static UIImage *captureMiniContent(UIView *container, CGRect cardInContainer, CG
     UIView *host = glass.superview;
     if (!host) return validCachedMiniContent(cardSize, uri);
 
+    CGRect cardInHost = (host == container) ? cardInContainer : [host convertRect:cardInContainer fromView:container];
     UIView *contentRoot = nil;
     for (UIView *sub in host.subviews) {
         if (sub == glass || [sub isKindOfClass:UIVisualEffectView.class] || [sub isKindOfClass:SGLegacyGlassView.class]) continue;
-        if (sub.subviews.count > 0 && !CGRectIsEmpty(sub.frame)) {
+        if (sub.hidden || sub.alpha < 0.01 || sub.subviews.count == 0 || CGRectIsEmpty(sub.frame)) continue;
+        if (CGRectIntersectsRect(cardInHost, sub.frame)) {
             contentRoot = sub;
             break;
         }
     }
-    if (!contentRoot || contentRoot.hidden || contentRoot.alpha < 0.01) {
+    if (!contentRoot) {
         return validCachedMiniContent(cardSize, uri);
     }
 
@@ -486,8 +488,9 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
             SGShapeGlass(_miniGlass, radius, NO);
             _lastGlassRadius = radius;
             _miniDim = SGRDarkenGlass(_miniGlass, &kMorphCardDimKey, radius, SGRBarDim);
-            _miniFilm = SGRGlassFilm(_sheet, &kMorphCardFilmKey, _miniGlass, radius);
         }
+        _miniFilm = SGRGlassFilm(_sheet, &kMorphCardFilmKey, _miniGlass, radius);
+        if (legacyCapsule && _miniFilm) _miniFilm.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
         _fieldFill = [[UIView alloc] initWithFrame:_sheet.bounds];
         _fieldFill.backgroundColor = fieldColor ? [fieldColor colorWithAlphaComponent:1] : UIColor.blackColor;
         _fieldFill.userInteractionEnabled = NO;
