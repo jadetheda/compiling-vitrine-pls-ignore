@@ -200,7 +200,7 @@ static NSAttributedString *SGRStripTruncatingParagraphStyle(NSAttributedString *
     CGFloat trailBadgeTotalW = hasTrailBadge ? (trailBadgeGap + trailBadgeSize.width) : 0.0;
 
     CGFloat itemWidth = leadBadgeTotalW + textWidth + trailBadgeTotalW;
-    CGFloat leadBadgeY = round(((size.height - leadBadgeSize.height) * 0.5 + 0.33) * 3.0) / 3.0;
+    CGFloat leadBadgeY = round(((size.height - leadBadgeSize.height) * 0.5 - 0.33) * 3.0) / 3.0;
     CGFloat trailBadgeY = round(((size.height - trailBadgeSize.height) * 0.5 + 0.33) * 3.0) / 3.0;
 
     CGFloat overflow = itemWidth - size.width;
