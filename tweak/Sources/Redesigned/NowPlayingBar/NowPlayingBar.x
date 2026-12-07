@@ -614,7 +614,7 @@ static void styleBarPlayButton(UIView *play) {
     }
     // In the Music app's mini player play stands 2 pt left of where Spotify's button centers it (its recording, 3x:
     // 888.5 px against 894.5), a little further from Next.
-    CGFloat inward = (SGRIsBarCompact() && SGRIsBarNextButtonEnabled() && !sg_inline) ? -2.0 : 0;
+    CGFloat inward = (SGRIsEffectiveCompact() && SGRIsBarNextButtonEnabled() && !sg_inline) ? -2.0 : 0;
     CGSize hostSize = host.bounds.size;
     if (hostSize.width >= 1 && hostSize.height >= 1) {
         glyph.center = CGPointMake(hostSize.width / 2.0 + inward, hostSize.height / 2.0);
