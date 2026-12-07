@@ -6530,7 +6530,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
     pStyle.lineSpacing = 2.0;
     pStyle.alignment = NSTextAlignmentLeft;
     _clearPromptTitleLabel.attributedText = [[NSAttributedString alloc] initWithString:promptText attributes:@{
-        NSFontAttributeName: SGRQueueDisplayFont(17.0, UIFontWeightSemibold),
+        NSFontAttributeName: SGRQueueDisplayFont(17.0, UIFontWeightRegular),
         NSForegroundColorAttributeName: UIColor.whiteColor,
         NSKernAttributeName: @(-0.43),
         NSParagraphStyleAttributeName: pStyle,
