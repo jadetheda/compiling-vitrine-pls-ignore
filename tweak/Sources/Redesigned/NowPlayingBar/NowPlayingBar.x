@@ -671,11 +671,11 @@ static UIImageView *makeSkipArrow(void) {
     [btn resetArrows];
     btn.isAccessibilityElement = YES;
     btn.accessibilityIdentifier = @"SPTNowPlayingNextTrackButton";
-    btn.accessibilityLabel = @"Next";
-    btn.accessibilityHint = @"Skips to the next track";
+    btn.accessibilityLabel = SGL(@"Next");
+    btn.accessibilityHint = SGL(@"Skips to the next track");
     btn.accessibilityTraits = UIAccessibilityTraitButton;
     btn.showsLargeContentViewer = YES;
-    btn.largeContentTitle = @"Next";
+    btn.largeContentTitle = SGL(@"Next");
     btn.largeContentImage = [UIImage systemImageNamed:@"forward.fill"] ?: btn->_leftArrow.image;
     [btn addInteraction:[UILargeContentViewerInteraction new]];
     [btn addTarget:btn action:@selector(sgr_skipNext) forControlEvents:UIControlEventTouchUpInside];
@@ -762,10 +762,11 @@ static UIImageView *makeSkipArrow(void) {
     }
     [self animateSkip];
     id player = SGPlayer();
+    SEL skipSel = NSSelectorFromString(@"skipToNextTrack");
     if ([player respondsToSelector:@selector(skipToNextTrackWithOptions:)]) {
         [(id<SPTPlayer>)player skipToNextTrackWithOptions:nil];
-    } else if ([player respondsToSelector:@selector(skipToNextTrack)]) {
-        [(id<SPTPlayer>)player skipToNextTrack];
+    } else if ([player respondsToSelector:skipSel]) {
+        ((void (*)(id, SEL))objc_msgSend)(player, skipSel);
     }
 }
 
