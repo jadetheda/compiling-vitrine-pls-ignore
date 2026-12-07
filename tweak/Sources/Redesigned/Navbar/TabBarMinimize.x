@@ -62,6 +62,7 @@ static BOOL sg_waitForTouch;
 // pass) comes back through -setContentOffset: and is not a scroll of the user's: answered, it could turn the bar
 // straight back and round again inside the one call, which is a hang.
 static BOOL sg_answering;
+static void attachPanWatcher(UIScrollView *scrollView);
 
 static BOOL inContainer(UIView *view) {
     for (UIResponder *r = view.nextResponder; r; r = r.nextResponder) if ([r isKindOfClass:sg_containerClass]) return YES;
@@ -94,6 +95,7 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
         }
         sg_page = scrollView;
         sg_track = (SGRMinimizeTrack){offset, currentMinimized};
+        attachPanWatcher(scrollView);
     }
     // The bar changed some other way (a tab, the player): the scroll counts from here.
     if (sg_track.minimized != currentMinimized) {
@@ -128,11 +130,37 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
 static void releaseSquishIfIdle(UIScrollView *scrollView) {
     if (!scrollView || scrollView != sg_page || SGRLegacyTabBarOn()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (sg_page && !sg_page.isTracking && !barMinimizedTarget()) {
+        if (sg_page == scrollView && !sg_page.isTracking && !barIsTransitioning() && !barMinimizedTarget()) {
             if (!sg_page.isDecelerating) sg_track.turn = sg_page.contentOffset.y;
             barSetScrollSquish(0, YES);
         }
     });
+}
+
+@interface SGRScrollPanWatcher : NSObject
+@property (nonatomic, weak) UIScrollView *scrollView;
+- (void)panChanged:(UIPanGestureRecognizer *)pan;
+@end
+
+@implementation SGRScrollPanWatcher
+- (void)panChanged:(UIPanGestureRecognizer *)pan {
+    UIGestureRecognizerState state = pan.state;
+    if (state == UIGestureRecognizerStateEnded ||
+        state == UIGestureRecognizerStateCancelled ||
+        state == UIGestureRecognizerStateFailed) {
+        releaseSquishIfIdle(self.scrollView);
+    }
+}
+@end
+
+static char kPanWatcherKey;
+static void attachPanWatcher(UIScrollView *scrollView) {
+    UIPanGestureRecognizer *pan = scrollView.panGestureRecognizer;
+    if (!pan || objc_getAssociatedObject(pan, &kPanWatcherKey)) return;
+    SGRScrollPanWatcher *watcher = [SGRScrollPanWatcher new];
+    watcher.scrollView = scrollView;
+    [pan addTarget:watcher action:@selector(panChanged:)];
+    objc_setAssociatedObject(pan, &kPanWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 %hook UIScrollView
