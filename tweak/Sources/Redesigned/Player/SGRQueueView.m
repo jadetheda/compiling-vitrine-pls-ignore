@@ -2949,10 +2949,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    // Dark mode (UIUserInterfaceStyleDark, #1C1C1E surface, and light-on-dark typography/chevron) is
-    // hardcoded here on purpose because Spotify across the board is always dark mode regardless of iOS
-    // system appearance. If Spotify or Vitrine ever gains a light mode, update this preview card to
-    // adapt dynamically and provide a light-mode surface/palette like Apple Music's card does.
+    // Fixed dark appearance matching Spotify's dark surface
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     CGFloat screenW = [UIScreen mainScreen].bounds.size.width;
     CGFloat maxCardW = MIN(343.0, screenW - 32.0);
@@ -2981,7 +2978,6 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat albumMeasureW = albumText.length ? ceil([albumText sizeWithAttributes:@{NSFontAttributeName: albumFont}].width) : 0.0;
     CGFloat maxSingleW = MAX(titleMeasureW, MAX(artistMeasureW, albumMeasureW));
 
-    // Dynamic card width:
     // Apple Music chevron: 14pt medium tertiary-gray disclosure glyph
     UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightMedium];
     UIColor *chevColor = [UIColor colorWithRed:(235.0 / 255.0) green:(235.0 / 255.0) blue:(245.0 / 255.0) alpha:0.30];
@@ -5607,9 +5603,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     return NO;
 }
 
-- (void)triggerHeaderDetentHapticOnce {
-    if (_hasTriggeredHeaderDetentHaptic) return;
-    _hasTriggeredHeaderDetentHaptic = YES;
+- (UIImpactFeedbackGenerator *)headerDetentFeedback {
     if (!_headerDetentFeedback) {
         if (@available(iOS 13.0, *)) {
             _headerDetentFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
@@ -5617,10 +5611,17 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
             _headerDetentFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         }
     }
+    return _headerDetentFeedback;
+}
+
+- (void)triggerHeaderDetentHapticOnce {
+    if (_hasTriggeredHeaderDetentHaptic) return;
+    _hasTriggeredHeaderDetentHaptic = YES;
+    UIImpactFeedbackGenerator *gen = [self headerDetentFeedback];
     if (@available(iOS 13.0, *)) {
-        [_headerDetentFeedback impactOccurredWithIntensity:0.45];
+        [gen impactOccurredWithIntensity:0.45];
     } else {
-        [_headerDetentFeedback impactOccurred];
+        [gen impactOccurred];
     }
 }
 
@@ -5628,18 +5629,10 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     [self closeParkedSwipeRowsExcept:nil animated:YES];
     _adjustingContentOffset = NO;
     _dragStartOffsetY = scrollView.contentOffset.y;
-    // Clamping detent at scrollY = 0 is active when dragging back toward Now Playing from either Queue or History
     _clampAtZeroOnDragOrDecel = (fabs(_dragStartOffsetY) > 2.0);
     _hasTriggeredHeaderDetentHaptic = NO;
     _inertiaBroken = (fabs(_dragStartOffsetY) > 2.0);
-    if (!_headerDetentFeedback) {
-        if (@available(iOS 13.0, *)) {
-            _headerDetentFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
-        } else {
-            _headerDetentFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-        }
-    }
-    [_headerDetentFeedback prepare];
+    [[self headerDetentFeedback] prepare];
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
@@ -6582,6 +6575,15 @@ static UIColor *SGRQueueClearCoralColor(void) {
     SGRDarkenGlass(_clearPromptGlass, &kClearPromptDimKey, 32.0, SGRBarDim);
 }
 
+- (void)setClearPromptOpacity:(CGFloat)alpha {
+    SGRShowGlass(_clearPromptGlass, alpha > 0.5);
+    _clearPromptDimView.alpha = alpha;
+    _clearPromptShadowView.alpha = alpha;
+    _clearPromptTitleLabel.alpha = alpha;
+    _clearPromptCancelControl.alpha = alpha;
+    _clearPromptConfirmControl.alpha = alpha;
+}
+
 - (void)hideClearPromptImmediately {
     if (!_clearPromptOverlay) return;
     _clearPromptGeneration++;
@@ -6589,12 +6591,7 @@ static UIColor *SGRQueueClearCoralColor(void) {
     _clearPromptOverlay.hidden = YES;
     _clearPromptCard.transform = CGAffineTransformIdentity;
     _clearPromptShadowView.transform = CGAffineTransformIdentity;
-    SGRShowGlass(_clearPromptGlass, NO);
-    _clearPromptDimView.alpha = 0.0;
-    _clearPromptShadowView.alpha = 0.0;
-    _clearPromptTitleLabel.alpha = 0.0;
-    _clearPromptCancelControl.alpha = 0.0;
-    _clearPromptConfirmControl.alpha = 0.0;
+    [self setClearPromptOpacity:0.0];
     [_clearPromptOverlay removeFromSuperview];
 }
 
@@ -6703,13 +6700,8 @@ static UIColor *SGRQueueClearCoralColor(void) {
         _clearPromptTitleLabel.userInteractionEnabled = NO;
         [_clearPromptCard addSubview:_clearPromptTitleLabel];
 
-        CGFloat sideMargin = 16.0;
-        CGFloat gap = 24.0;
-        CGFloat btnW = (cardW - (sideMargin * 2.0) - gap) * 0.5;
-        CGFloat btnH = 46.0;
-        CGFloat btnY = 84.0;
-
-        _clearPromptCancelControl = [self createClearPromptCapsuleWithFrame:CGRectMake(sideMargin, btnY, btnW, btnH)
+        CGRect capsuleFrame = CGRectMake(0.0, 0.0, 120.0, 46.0);
+        _clearPromptCancelControl = [self createClearPromptCapsuleWithFrame:capsuleFrame
                                                                       title:@"Cancel"
                                                                       color:UIColor.whiteColor
                                                                      action:@selector(handleCancelClearPromptTap)
@@ -6717,11 +6709,10 @@ static UIColor *SGRQueueClearCoralColor(void) {
         _clearPromptCancelControl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleRightMargin;
         [_clearPromptCard addSubview:_clearPromptCancelControl];
 
-        UIColor *coralColor = SGRQueueClearCoralColor();
         UILabel *confirmLbl = nil;
-        _clearPromptConfirmControl = [self createClearPromptCapsuleWithFrame:CGRectMake(sideMargin + btnW + gap, btnY, btnW, btnH)
+        _clearPromptConfirmControl = [self createClearPromptCapsuleWithFrame:capsuleFrame
                                                                        title:@"Clear"
-                                                                       color:coralColor
+                                                                       color:SGRQueueClearCoralColor()
                                                                       action:@selector(confirmClearPromptAction)
                                                                     outLabel:&confirmLbl];
         _clearPromptConfirmControl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
@@ -6767,29 +6758,16 @@ static UIColor *SGRQueueClearCoralColor(void) {
     _clearPromptOverlay.hidden = NO;
     _clearPromptOverlay.alpha = 1.0;
 
-    // Fade UIGlassEffect via SGRShowGlass (effect nil -> SGGlassEffect) rather than parent alpha
-    SGRShowGlass(_clearPromptGlass, NO);
-    _clearPromptDimView.alpha = 0.0;
-    _clearPromptShadowView.alpha = 0.0;
-    _clearPromptTitleLabel.alpha = 0.0;
-    _clearPromptCancelControl.alpha = 0.0;
-    _clearPromptConfirmControl.alpha = 0.0;
-    // Matches Apple Music's exact 1.09x -> 1.00x alert entrance scale
+    [self setClearPromptOpacity:0.0];
     CGAffineTransform enterScale = CGAffineTransformMakeScale(1.09, 1.09);
     _clearPromptCard.transform = enterScale;
     _clearPromptShadowView.transform = enterScale;
     [hostView bringSubviewToFront:_clearPromptOverlay];
 
-    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [gen impactOccurred];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 
     [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut animations:^{
-        SGRShowGlass(self->_clearPromptGlass, YES);
-        self->_clearPromptDimView.alpha = 1.0;
-        self->_clearPromptShadowView.alpha = 1.0;
-        self->_clearPromptTitleLabel.alpha = 1.0;
-        self->_clearPromptCancelControl.alpha = 1.0;
-        self->_clearPromptConfirmControl.alpha = 1.0;
+        [self setClearPromptOpacity:1.0];
         self->_clearPromptCard.transform = CGAffineTransformIdentity;
         self->_clearPromptShadowView.transform = CGAffineTransformIdentity;
     } completion:nil];
@@ -6810,14 +6788,8 @@ static UIColor *SGRQueueClearCoralColor(void) {
     }
     _clearPromptOverlay.userInteractionEnabled = NO;
     NSUInteger gen = ++_clearPromptGeneration;
-    // Matches Apple Music's exact 1.00x pure fade-out dismissal over 0.20s (no scale shrinking)
     [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-        SGRShowGlass(self->_clearPromptGlass, NO);
-        self->_clearPromptDimView.alpha = 0.0;
-        self->_clearPromptShadowView.alpha = 0.0;
-        self->_clearPromptTitleLabel.alpha = 0.0;
-        self->_clearPromptCancelControl.alpha = 0.0;
-        self->_clearPromptConfirmControl.alpha = 0.0;
+        [self setClearPromptOpacity:0.0];
     } completion:^(__unused BOOL finished) {
         if (self->_clearPromptGeneration == gen) {
             self->_clearPromptOverlay.hidden = YES;

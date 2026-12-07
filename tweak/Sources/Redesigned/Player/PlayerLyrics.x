@@ -1169,26 +1169,24 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
                 }
             };
-            if (animated && !SGRReduceMotion()) {
-                [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:done];
-                [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-                    overlay.stage.alpha = 0.0;
-                    if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
-                    if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
-                } completion:nil];
-                [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-                    [q setHeaderOpacity:1.0];
-                } completion:nil];
-                [UIView animateWithDuration:0.22 delay:0.06 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-                    [q setListOpacity:1.0];
-                } completion:nil];
-            } else {
-                springStep();
+            UIViewAnimationOptions fadeOpts = UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+            void (^fadeOutLyrics)(void) = ^{
                 overlay.stage.alpha = 0.0;
                 if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
-                [q setHeaderOpacity:1.0];
-                [q setListOpacity:1.0];
+            };
+            void (^fadeInHeader)(void) = ^{ [q setHeaderOpacity:1.0]; };
+            void (^fadeInList)(void) = ^{ [q setListOpacity:1.0]; };
+            if (animated && !SGRReduceMotion()) {
+                [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:done];
+                [UIView animateWithDuration:0.14 delay:0 options:fadeOpts animations:fadeOutLyrics completion:nil];
+                [UIView animateWithDuration:0.18 delay:0.04 options:fadeOpts animations:fadeInHeader completion:nil];
+                [UIView animateWithDuration:0.22 delay:0.06 options:fadeOpts animations:fadeInList completion:nil];
+            } else {
+                springStep();
+                fadeOutLyrics();
+                fadeInHeader();
+                fadeInList();
                 done(YES);
             }
             [sg_rest invalidate];
@@ -1245,28 +1243,26 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 }
             };
             setHeaderCenterHiddenForQueue(NO, animated, YES);
-            if (animated && !SGRReduceMotion()) {
-                [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:done];
-                [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-                    if (q) {
-                        [q setHeaderOpacity:0.0];
-                        [q setListOpacity:0.0];
-                    }
-                } completion:nil];
-                [UIView animateWithDuration:0.22 delay:0.06 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-                    overlay.stage.alpha = 1.0;
-                    overlay.lyrics.alpha = 1.0;
-                    if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
-                } completion:nil];
-            } else {
-                springStep();
+            UIViewAnimationOptions fadeOpts = UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+            void (^fadeOutQueue)(void) = ^{
                 if (q) {
                     [q setHeaderOpacity:0.0];
                     [q setListOpacity:0.0];
                 }
+            };
+            void (^fadeInLyrics)(void) = ^{
                 overlay.stage.alpha = 1.0;
                 overlay.lyrics.alpha = 1.0;
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+            };
+            if (animated && !SGRReduceMotion()) {
+                [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:done];
+                [UIView animateWithDuration:0.14 delay:0 options:fadeOpts animations:fadeOutQueue completion:nil];
+                [UIView animateWithDuration:0.22 delay:0.06 options:fadeOpts animations:fadeInLyrics completion:nil];
+            } else {
+                springStep();
+                fadeOutQueue();
+                fadeInLyrics();
                 done(YES);
             }
             restartRest();
