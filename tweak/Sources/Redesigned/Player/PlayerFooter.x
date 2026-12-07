@@ -860,14 +860,9 @@ void SGRPlayerLowerRow(UIView *row) {
     // Where the stack put the row, the row's own transform left out, and where it belongs.
     CGFloat middle = [stack convertPoint:row.center toView:player].y;
     CGFloat height = player.bounds.size.height;
-<<<<<<< HEAD
-    CGFloat target = height - MAX(window.safeAreaInsets.bottom + kRowAboveSafeArea, kRowMinBottom);
+    CGFloat target = height - MAX((window ? window.safeAreaInsets.bottom : 34.0) + kRowAboveSafeArea, kRowMinBottom);
     // An iPad's player is a column that scrolls on to the cards: its row stays where Spotify puts it.
     CGFloat move = row.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular ? 0 : MAX(0, round(target - middle));
-=======
-    CGFloat target = height - MAX((window ? window.safeAreaInsets.bottom : 34.0) + kRowAboveSafeArea, kRowMinBottom);
-    CGFloat move = MAX(0, round(target - middle));
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
     CGAffineTransform down = CGAffineTransformMakeTranslation(0, move);
     if (!CGAffineTransformEqualToTransform(row.transform, down)) row.transform = down;
 

@@ -68,7 +68,6 @@ void SGRAlbumSetSpotifyColor(UIView *view, UIColor *color);
 void SGRAlbumHoldPage(UIView *page);
 
 void SGRAlbumClearNavigationBar(UIView *page);
-<<<<<<< HEAD
 
 // AlbumCover.m. The picture the user picked for an album, stored by the album's base-62 id.
 // The id of the album page `page` is, or nil before its controller has the URI or when it is not an album's. Reads the
@@ -84,11 +83,10 @@ void SGRAlbumPickCover(NSString *albumID, void (^done)(UIImage *image));
 void SGRAlbumPickClip(NSString *albumID, void (^done)(UIImage *still, NSURL *clip));
 // The picture and the video; a pick of them still being scaled is dropped.
 void SGRAlbumRemoveCover(NSString *albumID);
-=======
+
 // Focus target track from queue preview card
 extern NSNotificationName const SGRAlbumTrackFocusRequestedNotification;
 void SGRSetAlbumTrackToFocus(NSString *uri, NSString *title);
 NSString *SGRFocusTrackTitle(void);
 NSString *SGRFocusTrackURI(void);
 void SGRClearAlbumTrackFocus(void);
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)

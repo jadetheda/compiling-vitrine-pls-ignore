@@ -380,10 +380,6 @@ static const CGFloat kSourcePanelWidth = 300, kSourcePanelMaxHeight = 440;
 }
 @end
 
-<<<<<<< HEAD
-// `anchor` is the button the menu opened from (the ⋯, or the lyrics button held), which the panel comes from.
-static UIAction *lyricsSourceItem(UIView *anchor) {
-=======
 void SGRPlayerShowLyricsSourcePanel(UIView *from) {
     NSString *track = SGKaraokePlayingTrack();
     if (!SGLyricsEnabled() || !track.length) return;
@@ -393,32 +389,23 @@ void SGRPlayerShowLyricsSourcePanel(UIView *from) {
     SGPresentPopover(panel, from ?: activeMoreAnchor());
 }
 
-static UIAction *lyricsSourceItem(void) {
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
+// `anchor` is the button the menu opened from (the ⋯, or the lyrics button held), which the panel comes from.
+static UIAction *lyricsSourceItem(UIView *anchor) {
     NSString *track = SGKaraokePlayingTrack();
     if (!SGLyricsEnabled() || !track.length || [sheetKind() isEqualToString:@"episode"]) return nil;
     __weak UIView *from = anchor;
     UIAction *open = [UIAction actionWithTitle:@"Lyrics Source" image:symbol(@"quote.bubble") identifier:SGRDropdownLyricsAction handler:^(UIAction *action) {
-        UIView *anchor = activeMoreAnchor();
+        UIView *target = from ?: activeMoreAnchor();
         if (SGBelowiOS26() && SGUseLegacyGlass()) {
             SGLyricsAskOffers(track);
-<<<<<<< HEAD
-            if (SGRDropdownPresentLiveRows(from, ^UIMenu *{ return ownedLyricsSourceRows(track); },
-=======
-            if (SGRDropdownPresentLiveRows(anchor, ^UIMenu *{ return ownedLyricsSourceRows(track); },
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
+            if (SGRDropdownPresentLiveRows(target, ^UIMenu *{ return ownedLyricsSourceRows(track); },
                                           SGLyricsOffersDidChangeNotification, track)) return;
         }
         SGRLyricsSourcePanel *panel = [SGRLyricsSourcePanel new];
         panel.track = track;
         panel.preferredContentSize = CGSizeMake(kSourcePanelWidth, 200);
-<<<<<<< HEAD
-        if (SGBelowiOS26() && SGRDropdownPresentAdaptiveContent(from, panel, panel.preferredContentSize)) return;
-        SGPresentPopover(panel, from);
-=======
-        if (SGBelowiOS26() && SGRDropdownPresentAdaptiveContent(anchor, panel, panel.preferredContentSize)) return;
-        SGPresentPopover(panel, anchor);
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
+        if (SGBelowiOS26() && SGRDropdownPresentAdaptiveContent(target, panel, panel.preferredContentSize)) return;
+        SGPresentPopover(panel, target);
     }];
     open.subtitle = SGLyricsCreditFor(track);
     return open;

@@ -574,19 +574,11 @@ static void applyRow(UIView *cell, UIView *page) {
         if (![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
     });
 
-<<<<<<< HEAD
     SGRTintPlayingRow(row, SGRAlbumFieldColor(cell));
     // Before the artist line, which measures the title in the room that is left.
     CGFloat inset = applyNumber((UICollectionViewCell *)cell, row, page);
     applyHairline(row, inset);
     if (hidesCredits()) applyCredit(cell, row, page, inset);
-    NSValue *sized = objc_getAssociatedObject(row, &kRowSizeKey);
-    if (!sized || !CGSizeEqualToSize(sized.CGSizeValue, row.bounds.size)) {
-        objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-=======
-    applyHairline(row);
-    if (hidesCredits()) applyCredit(cell, row, page);
 
     NSString *focus = SGRFocusTrackTitle();
     if (!sgr_lastAlbumCollectionView || !sgr_lastAlbumCollectionView.window || focus.length) {
@@ -610,8 +602,10 @@ static void applyRow(UIView *cell, UIView *page) {
             triggerFocusScanIfNeeded();
         }
     }
-    objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
+    NSValue *sized = objc_getAssociatedObject(row, &kRowSizeKey);
+    if (!sized || !CGSizeEqualToSize(sized.CGSizeValue, row.bounds.size)) {
+        objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 // The row can change size with no layout of its cell: the first row of an album is laid out 150 pt tall while the page

@@ -686,9 +686,10 @@ static void setAwake(BOOL on, NSString *why) {
 // coming back. The switch is read at those changes: its page cannot be reached with the lyrics open.
 static void syncAwake(void) {
     // Every player state report lands here, most with the lyrics shut and nothing held.
-    if (!sg_open && !sg_awake) return;
+    BOOL lyricsOpen = (sg_inlineMode == SGRPlayerInlineModeLyrics);
+    if (!lyricsOpen && !sg_awake) return;
     SPTPlayerState *state = SGPlayerState();
-    NSString *why = !sg_open ? @"lyrics closed" : !SGEnabled(SGRKeyLyricsKeepAwake) ? @"switch off"
+    NSString *why = !lyricsOpen ? @"lyrics closed" : !SGEnabled(SGRKeyLyricsKeepAwake) ? @"switch off"
                   : !(state.isPlaying && !state.isPaused) ? @"paused"
                   : UIApplication.sharedApplication.applicationState != UIApplicationStateActive ? @"app not active" : nil;
     setAwake(why == nil, why);
@@ -1083,6 +1084,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         SGRLyricsLayout oldL = layoutIn(host, prevMode);
         sg_inlineMode = targetMode;
         sg_moving = YES;
+        syncAwake();
         SGRPlayerLyricsChanged();
         SGRPlayerLandscapeModeChanged();
 
@@ -1212,6 +1214,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
     if (!open) setAlone(NO, NO);
     sg_inlineMode = targetMode;
+    syncAwake();
     SGRPlayerLandscapeModeChanged();
 
     // Dedicated Apple Music 0.40s (damping 0.85) matched-geometry spring for Queue Open & Close
