@@ -706,6 +706,7 @@ static void setOpen(BOOL open, BOOL animated) {
     if (!open) {
         setAlone(NO, NO);
         if (!animated || !l.ok) {
+            sg_moving = NO;
             sg_open = NO;
             syncAwake();
             SGRPlayerLyricsChanged();
@@ -921,6 +922,16 @@ static void replace(void) {
         restartRest();
     }
     SGRPlayerLyricsChanged();
+    replace();
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    sg_playerVisible = YES;
+    syncAwake();
+    if (sg_open && !sg_rest && !sg_alone) {
+        restartRest();
+    }
     replace();
 }
 %end
