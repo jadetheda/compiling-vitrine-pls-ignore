@@ -654,6 +654,7 @@ static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, 
     NSMutableDictionary<NSString *, NSNumber *> *_savedStateByURI;
     NSMutableDictionary<NSString *, NSNumber *> *_optimisticSavedUntilByURI;
     NSMutableSet<NSString *> *_checkingSavedURIs;
+    NSMutableSet<NSString *> *_dislikedURIs;
 
     SPTPlayerState *_uncappedState;
     NSString *_lastUncappedFetchKey;
@@ -695,6 +696,8 @@ static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, 
     _savedStateByURI = [NSMutableDictionary dictionary];
     _optimisticSavedUntilByURI = [NSMutableDictionary dictionary];
     _checkingSavedURIs = [NSMutableSet set];
+    NSArray *savedDisliked = [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"SGRQueueDislikedURIs"];
+    _dislikedURIs = savedDisliked ? [NSMutableSet setWithArray:savedDisliked] : [NSMutableSet set];
 
     SGAddPlayerStateObserver(self);
     SPTPlayerState *initial = SGPlayerState();
@@ -818,6 +821,38 @@ static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, 
         }
     }
     return nil;
+}
+
+- (BOOL)isTrackDisliked:(NSString *)uri {
+    if (!uri.length) return NO;
+    if ([_dislikedURIs containsObject:uri]) return YES;
+    SPTPlayerState *state = SGPlayerState();
+    if (state.track && [SGURIString(state.track.URI) isEqualToString:uri]) {
+        NSDictionary *meta = ([state.track respondsToSelector:@selector(metadata)] && [state.track.metadata isKindOfClass:NSDictionary.class]) ? state.track.metadata : nil;
+        if (meta) {
+            id banned = meta[@"is_banned"] ?: meta[@"collection.is_banned"] ?: meta[@"feedback.is_banned"];
+            if ([banned respondsToSelector:@selector(boolValue)] && [banned boolValue]) return YES;
+            id neg = meta[@"feedback.negative_alternative"];
+            if ([neg isKindOfClass:NSString.class] && [(NSString *)neg isEqualToString:@"true"]) return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)setTrackURI:(NSString *)uri disliked:(BOOL)disliked {
+    if (!uri.length) return;
+    if (disliked) {
+        [_dislikedURIs addObject:uri];
+        [self setTrackURI:uri saved:NO];
+    } else {
+        [_dislikedURIs removeObject:uri];
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:[_dislikedURIs allObjects] forKey:@"SGRQueueDislikedURIs"];
+    [[NSNotificationCenter defaultCenter] postNotificationName:SGRPlayerCoverAccentDidChangeNotification object:nil];
+}
+
+- (void)toggleDislikedForURI:(NSString *)uri {
+    [self setTrackURI:uri disliked:![self isTrackDisliked:uri]];
 }
 
 - (BOOL)isTrackSaved:(NSString *)uri {
@@ -4673,28 +4708,44 @@ static char kClearPromptDimKey;
     }
 }
 
-static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
+static UIImage *SGRNowPlayingSaveImage(BOOL isSaved, BOOL isDisliked) {
+    if (isDisliked) {
+        // Disliked track renders X icon matching Spotify's negative feedback
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
+        UIColor *tint = [UIColor colorWithWhite:1.0 alpha:0.65];
+        return [[UIImage systemImageNamed:@"xmark" withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
+    }
     BOOL plain = SGRPlainCheckOn();
     if (plain) {
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:21.0 weight:UIImageSymbolWeightBold];
-        NSString *sym = isSaved ? @"checkmark" : @"plus";
-        UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
-        return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (isSaved) {
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.0 weight:UIImageSymbolWeightBold];
+            return [[UIImage systemImageNamed:@"checkmark" withConfiguration:cfg] imageWithTintColor:SGRPlayerCurrentAccent() renderingMode:UIImageRenderingModeAlwaysOriginal];
+        } else {
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.5 weight:UIImageSymbolWeightMedium];
+            return [[UIImage systemImageNamed:@"plus" withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
     } else {
-        // Point size 22.5 produces exact 52x50px bounds at 2.37 scale matching Apple Music's star
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:22.5 weight:UIImageSymbolWeightRegular];
-        NSString *sym = isSaved ? @"checkmark.circle.fill" : @"plus.circle";
-        UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
-        return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (isSaved) {
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightMedium];
+            return [[UIImage systemImageNamed:@"checkmark.circle.fill" withConfiguration:cfg] imageWithTintColor:SGRPlayerCurrentAccent() renderingMode:UIImageRenderingModeAlwaysOriginal];
+        } else {
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightRegular];
+            return [[UIImage systemImageNamed:@"plus.circle" withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
     }
 }
 
 - (void)applyNowPlayingSaveStateForURI:(NSString *)trackURI {
     NSString *uri = trackURI ?: @"";
+    BOOL isDisliked = [[SGRQueueSession shared] isTrackDisliked:uri];
     BOOL isSaved = [[SGRQueueSession shared] isTrackSaved:uri];
-    [_npStarButton setImage:SGRNowPlayingSaveImage(isSaved) forState:UIControlStateNormal];
+    [_npStarButton setImage:SGRNowPlayingSaveImage(isSaved, isDisliked) forState:UIControlStateNormal];
     _npStarButton.hidden = (uri.length == 0);
-    _npStarButton.accessibilityLabel = isSaved ? @"Remove from Your Library" : @"Add to Your Library";
+    if (isDisliked) {
+        _npStarButton.accessibilityLabel = @"Disliked track. Tap to remove dislike";
+    } else {
+        _npStarButton.accessibilityLabel = isSaved ? @"Remove from Your Library" : @"Add to Your Library";
+    }
 }
 
 - (void)updateNowPlayingSaveStateOnly {
@@ -4745,12 +4796,10 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 
 - (void)updateNowPlayingCardWithItem:(SGRQueueItem *)item subtitle:(NSString *)subtitle {
     NSString *titleText = item.title.length ? item.title : @"Not Playing";
-    NSString *titleKey = [NSString stringWithFormat:@"%@|%d", titleText, item.isExplicit ? 1 : 0];
-    if (![_lastNPTitleKey isEqualToString:titleKey]) {
-        _lastNPTitleKey = [titleKey copy];
+    if (![_lastNPTitleKey isEqualToString:titleText]) {
+        _lastNPTitleKey = [titleText copy];
+        _npTitleLabel.trailingBadgeImage = nil;
         _npTitleLabel.text = titleText;
-        _npTitleLabel.trailingBadgeImage = item.isExplicit ? SGRExplicitBadgeImageNP() : nil;
-        _npTitleLabel.trailingBadgeGap = 6.33;
     }
 
     NSString *artistText = item.artist ?: @"";
@@ -4766,8 +4815,11 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
             }
         }
     }
-    if (![_lastNPArtistKey isEqualToString:artistText]) {
-        _lastNPArtistKey = [artistText copy];
+    NSString *artistKey = [NSString stringWithFormat:@"%@|%d", artistText, item.isExplicit ? 1 : 0];
+    if (![_lastNPArtistKey isEqualToString:artistKey]) {
+        _lastNPArtistKey = [artistKey copy];
+        _npArtistLabel.leadingBadgeImage = item.isExplicit ? SGRExplicitBadgeImageNP() : nil;
+        _npArtistLabel.leadingBadgeGap = 5.0;
         _npArtistLabel.text = artistText;
     }
     [self updateContinueHeaderContent];
@@ -5142,29 +5194,31 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _scrollView.frame = _viewportClipView.bounds;
     _scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, _landscapeMode ? 18.0 : 0.0);
 
-    // Section 1: Now Playing Card subviews (Portrait shows artwork + save button; Landscape puts artwork in left column + ... button)
+    // Section 1: Now Playing Card subviews (Portrait shows artwork + save/check button + more button matching Apple Music)
     _npArtView.hidden = _landscapeMode;
     _npArtView.frame = CGRectMake(margin, 0.0, 72.0, 72.0);
     _npDetailsView.bounds = CGRectMake(0.0, 0.0, w, 72.0);
     _npDetailsView.center = CGPointMake(w * 0.5, 36.0);
     CGFloat moreW = 44.0;
     CGFloat starW = 44.0;
-    CGFloat moreCenterX = w - margin - 17.0;
-    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (w - margin - 14.0);
+    CGFloat moreCenterX = w - margin - 16.0;
+    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (moreCenterX - 40.0);
     CGFloat npBtnCenterY = _landscapeMode ? 22.83 : 36.0;
-    _npMoreButton.hidden = !_landscapeMode;
+    _npMoreButton.hidden = NO;
     _npMoreButton.bounds = CGRectMake(0.0, 0.0, moreW, moreW);
     _npMoreButton.center = CGPointMake(moreCenterX, npBtnCenterY);
     _npStarButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
     _npStarButton.center = CGPointMake(starCenterX, npBtnCenterY);
 
-    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 16.0);
-    CGFloat npMaxRight = starCenterX - (_landscapeMode ? 17.0 : 18.0);
+    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 14.0);
+    CGFloat npMaxRight = starCenterX - 22.0 - 6.0;
     CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
-    CGFloat titleY = _landscapeMode ? 1.2 : 17.2;
-    CGFloat titleH = _landscapeMode ? 21.0 : 20.33;
+    CGFloat titleY = _landscapeMode ? 1.2 : 16.0;
+    CGFloat titleH = 21.0;
+    CGFloat artistY = _landscapeMode ? 24.0 : 38.0;
+    CGFloat artistH = 19.0;
     _npTitleLabel.frame = CGRectMake(npTextLeft, titleY, npAvailW, titleH);
-    _npArtistLabel.frame = CGRectMake(npTextLeft, _landscapeMode ? 23.0 : 37.3, npAvailW, 19.0);
+    _npArtistLabel.frame = CGRectMake(npTextLeft, artistY, npAvailW, artistH);
 
     // Section 2 Header subviews: pills stretched evenly across [margin .. w - margin] + Continue Playing title & subtitle
     NSArray<NSNumber *> *activeSlots = [self activePillSlots];
@@ -6252,15 +6306,17 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
 - (void)handleNowPlayingStarTap {
     NSString *trackURI = _currentItem.uri ?: @"";
     if (!trackURI.length) return;
-    BOOL wasSaved = [[SGRQueueSession shared] isTrackSaved:trackURI];
-    BOOL newSaved = !wasSaved;
-    [[SGRQueueSession shared] setTrackURI:trackURI saved:newSaved];
-
-    [_npStarButton setImage:SGRNowPlayingSaveImage(newSaved) forState:UIControlStateNormal];
-    _npStarButton.accessibilityLabel = newSaved ? @"Remove from Your Library" : @"Add to Your Library";
+    if ([[SGRQueueSession shared] isTrackDisliked:trackURI]) {
+        [[SGRQueueSession shared] setTrackURI:trackURI disliked:NO];
+    } else {
+        BOOL wasSaved = [[SGRQueueSession shared] isTrackSaved:trackURI];
+        BOOL newSaved = !wasSaved;
+        [[SGRQueueSession shared] setTrackURI:trackURI saved:newSaved];
+    }
+    [self updateNowPlayingSaveStateOnly];
 
     [UIView animateWithDuration:0.12 animations:^{
-        self->_npStarButton.transform = CGAffineTransformMakeScale(1.22, 1.22);
+        self->_npStarButton.transform = CGAffineTransformMakeScale(1.18, 1.18);
     } completion:^(BOOL finished) {
         [UIView animateWithDuration:0.15 animations:^{
             self->_npStarButton.transform = CGAffineTransformIdentity;
@@ -7211,6 +7267,14 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         [[SGRQueueSession shared] setTrackURI:trackURI saved:!isSaved];
     }];
 
+    BOOL isDisliked = [[SGRQueueSession shared] isTrackDisliked:trackURI];
+    UIAction *dislikeAct = [UIAction actionWithTitle:isDisliked ? @"Remove Dislike" : @"Dislike"
+                                               image:[UIImage systemImageNamed:isDisliked ? @"hand.thumbsdown.fill" : @"hand.thumbsdown"]
+                                          identifier:nil
+                                             handler:^(__unused __kindof UIAction *action) {
+        [[SGRQueueSession shared] setTrackURI:trackURI disliked:!isDisliked];
+    }];
+
     UIAction *playNextAct = [UIAction actionWithTitle:@"Play Next"
                                                 image:[UIImage systemImageNamed:@"text.line.first.and.arrowtriangle.forward"]
                                            identifier:nil
@@ -7237,7 +7301,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         }
     }];
 
-    UIMenu *topRowMenu = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[likeAct, playNextAct, shareAct]];
+    UIMenu *topRowMenu = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[likeAct, dislikeAct, playNextAct, shareAct]];
     if (@available(iOS 16.0, *)) {
         topRowMenu.preferredElementSize = UIMenuElementSizeMedium;
     }
