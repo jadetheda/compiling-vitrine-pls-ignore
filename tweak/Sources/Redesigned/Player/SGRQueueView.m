@@ -364,7 +364,7 @@ static NSString *SGRTrackAlbumTitle(SPTPlayerTrack *track, NSDictionary *meta) {
 static NSString *SGRTrackAlbumURI(SPTPlayerTrack *track, NSDictionary *meta, NSString *fallbackContextURI) {
     NSString *albumURI = SGURIString([track respondsToSelector:@selector(albumURI)] ? track.albumURI : nil);
     if (!albumURI.length && [meta[@"album_uri"] isKindOfClass:NSString.class]) albumURI = meta[@"album_uri"];
-    if (!albumURI.length && [fallbackContextURI hasPrefix:@"spotify:album:"]) albumURI = fallbackContextURI;
+    if (!albumURI.length && ([fallbackContextURI hasPrefix:@"spotify:album:"] || [fallbackContextURI hasPrefix:@"spotify:show:"])) albumURI = fallbackContextURI;
     return albumURI ?: @"";
 }
 
@@ -3228,6 +3228,7 @@ static char kClearPromptDimKey;
     NSString *_loadedNPArtURL;
     NSString *_lastNPTitleKey;
     NSString *_lastNPArtistKey;
+    NSString *_lastNPSaveDislikeKey;
     NSString *_lastStateFingerprint;
     BOOL _lastRenderedShuffling;
     BOOL _transitionArtHidden;
@@ -4734,18 +4735,24 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 - (void)applyNowPlayingSaveStateForURI:(NSString *)trackURI {
     NSString *uri = trackURI ?: @"";
     BOOL isSaved = [self isNowPlayingTrackSavedForURI:uri];
+    UIView *banBtn = (uri.length > 0) ? SGRPlayerInfoDislikeButton() : nil;
+    BOOL nextDislikeHidden = (banBtn == nil);
+    NSString *banLabel = (!nextDislikeHidden && banBtn.accessibilityLabel.length) ? banBtn.accessibilityLabel : @"";
+    BOOL banSelected = (!nextDislikeHidden && [banBtn isKindOfClass:UIControl.class]) ? ((UIControl *)banBtn).isSelected : NO;
+    NSString *stateKey = [NSString stringWithFormat:@"%@|%d|%d|%d|%@", uri, isSaved ? 1 : 0, nextDislikeHidden ? 1 : 0, banSelected ? 1 : 0, banLabel];
+    if ([_lastNPSaveDislikeKey isEqualToString:stateKey]) return;
+    _lastNPSaveDislikeKey = [stateKey copy];
+
     [_npStarButton setImage:SGRNowPlayingSaveImage(isSaved) forState:UIControlStateNormal];
     _npStarButton.hidden = (uri.length == 0);
     _npStarButton.accessibilityLabel = isSaved ? @"Remove from Your Library" : @"Add to Your Library";
 
-    UIView *banBtn = (uri.length > 0) ? SGRPlayerInfoDislikeButton() : nil;
     BOOL wasDislikeHidden = _npDislikeButton.hidden;
-    BOOL nextDislikeHidden = (banBtn == nil);
     _npDislikeButton.hidden = nextDislikeHidden;
     if (!nextDislikeHidden) {
         [_npDislikeButton setImage:SGRNowPlayingDislikeImageFromControl(banBtn) forState:UIControlStateNormal];
-        if (banBtn.accessibilityLabel.length) {
-            _npDislikeButton.accessibilityLabel = banBtn.accessibilityLabel;
+        if (banLabel.length) {
+            _npDislikeButton.accessibilityLabel = banLabel;
         }
     }
     if (wasDislikeHidden != nextDislikeHidden) {
@@ -4767,6 +4774,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 }
 
 - (void)refreshAccentDependentUIAnimated:(BOOL)animated {
+    _lastNPSaveDislikeKey = nil;
     [self updateNowPlayingSaveStateOnly];
     if (_isEditMode) {
         [self updateEditHeaderTitles];
@@ -6339,6 +6347,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     if (!uri.length && track) {
         uri = SGRTrackAlbumURI(track, nil, [SGRQueueSession shared].activeContextURI);
     }
+    if (!uri.length) uri = _currentItem.uri ?: @"";
     if (!uri.length) return;
     SGRPlayerMinimizeIfOpen();
     SGOpenSpotifyURI([NSURL URLWithString:uri]);
@@ -6361,11 +6370,20 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [gen impactOccurred];
     SGRActivate(banBtn);
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        s->_lastNPSaveDislikeKey = nil;
+        [s updateNowPlayingSaveStateOnly];
+    });
     [UIView animateWithDuration:0.12 animations:^{
-        self->_npDislikeButton.transform = CGAffineTransformMakeScale(1.15, 1.15);
+        __strong typeof(weakSelf) s = weakSelf;
+        if (s) s->_npDislikeButton.transform = CGAffineTransformMakeScale(1.15, 1.15);
     } completion:^(__unused BOOL finished) {
         [UIView animateWithDuration:0.15 animations:^{
-            self->_npDislikeButton.transform = CGAffineTransformIdentity;
+            __strong typeof(weakSelf) s = weakSelf;
+            if (s) s->_npDislikeButton.transform = CGAffineTransformIdentity;
         }];
     }];
 }
@@ -6382,9 +6400,13 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         if (!wasSaved) {
             [_npStarButton setImage:SGRNowPlayingSaveImage(YES) forState:UIControlStateNormal];
         }
+        _lastNPSaveDislikeKey = nil;
         __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf updateNowPlayingSaveStateOnly];
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return;
+            s->_lastNPSaveDislikeKey = nil;
+            [s updateNowPlayingSaveStateOnly];
         });
     } else {
         BOOL wasSaved = [[SGRQueueSession shared] isTrackSaved:trackURI];
