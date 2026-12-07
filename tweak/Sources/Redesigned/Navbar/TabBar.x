@@ -801,9 +801,13 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
 static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     if (sources.count < 2) return nil;
     for (UIView *source in [sources reverseObjectEnumerator]) {
+        UIView *live = iconIn(source);
+        id icon = live ? encoreIconOf(live) : nil;
+        NSString *glyph = live ? appleGlyphOf(live, icon) : nil;
+        if ([glyph isEqualToString:@"search"]) return source;
         NSString *title = labelIn(source).text.lowercaseString;
-        NSString *icon = iconName(encoreIconOf(iconIn(source))).lowercaseString;
-        if ([title isEqualToString:@"search"] || [icon hasPrefix:@"search"]) {
+        NSString *iconStr = iconName(icon).lowercaseString;
+        if ([title isEqualToString:@"search"] || [iconStr hasPrefix:@"search"]) {
             return source;
         }
     }
