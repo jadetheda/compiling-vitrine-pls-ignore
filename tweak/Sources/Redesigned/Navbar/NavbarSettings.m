@@ -810,8 +810,8 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 }
 
 - (NSString *)headerFor:(NSInteger)section {
-    if (section == SGRNavbarSectionCompact) return @"Minimize";
-    return section == SGRNavbarSectionTabs ? @"Tabs" : nil;
+    if (section == SGRNavbarSectionCompact) return SGL(@"Minimize");
+    return section == SGRNavbarSectionTabs ? SGL(@"Tabs") : nil;
 }
 
 - (NSString *)footerFor:(NSInteger)section {
@@ -947,10 +947,10 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
         }
         case SGRNavbarSectionCompact: {
             BOOL isCompactRow = path.row == 0;
-            NSString *title = isCompactRow ? @"Compact tab bar" : @"Split Search when minimized";
-            NSString *subtitle = isCompactRow
+            NSString *title = SGL(isCompactRow ? @"Compact tab bar" : @"Split Search when minimized");
+            NSString *subtitle = SGL(isCompactRow
                 ? @"48 pt circles and scaled glyphs when minimized"
-                : @"Set Search apart on the right to sandwich the mini player";
+                : @"Set Search apart on the right to sandwich the mini player");
             SGFillCell(cell, title, subtitle, nil, nil);
             UISwitch *toggle = [UISwitch new];
             toggle.onTintColor = SGGreen();
@@ -1160,7 +1160,8 @@ UIViewController *SGRNavbarEditorPage(void) {
 
 NSArray<NSString *> *SGRNavbarSearchTerms(void) {
     NSMutableArray<NSString *> *terms = [NSMutableArray arrayWithArray:@[
-        @"Custom tab bar", @"Icons and names", @"Icons only", @"Add a tab", @"Split tabs", @"Use Spotify's tabs"
+        @"Custom tab bar", @"Icons and names", @"Icons only", @"Compact tab bar", @"Split Search when minimized",
+        @"Add a tab", @"Split tabs", @"Use Spotify's tabs"
     ]];
     [terms addObject:SGRLegacyTabBarOn() ? @"Tabs in the accent" : @"Fade under the bar"];
     if (!SGRLegacyTabBarOn()) [terms addObject:@"Apple-style icons"];
