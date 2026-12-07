@@ -6,7 +6,14 @@
 // finger resting on the glass, not a scroll. Reaching the top always expands it. Pulling past either end is
 // not counted, so the page springing back from its foot does not read as a scroll up, and a page with less
 // than kSGRMinimizeRange to scroll leaves the bar as it is.
+#if defined(__APPLE__)
 #include <CoreGraphics/CGBase.h>
+#else
+#ifndef CGFLOAT_DEFINED
+typedef double CGFloat;
+#define CGFLOAT_DEFINED 1
+#endif
+#endif
 #include <math.h>
 #include <stdbool.h>
 
@@ -40,4 +47,13 @@ static inline bool SGRMinimizeStepEx(SGRMinimizeTrack *track, CGFloat offset, CG
 
 static inline bool SGRMinimizeStep(SGRMinimizeTrack *track, CGFloat offset, CGFloat top, CGFloat bottom) {
     return SGRMinimizeStepEx(track, offset, top, bottom, true);
+}
+
+// Interactive pre-minimize scroll progress (0 at rest, up to 1 right before SGRMinimizeStep flips to minimized)
+// while expanded and scrolling down.
+static inline CGFloat SGRMinimizeProgress(const SGRMinimizeTrack *track, CGFloat offset, CGFloat top, CGFloat bottom) {
+    if (track->minimized || bottom - top < kSGRMinimizeRange) return 0;
+    offset = fmin(fmax(offset, top), bottom);
+    if (offset <= top + 1 || offset <= track->turn) return 0;
+    return fmin(1, fmax(0, (offset - track->turn) / kSGRMinimizeTravel));
 }
