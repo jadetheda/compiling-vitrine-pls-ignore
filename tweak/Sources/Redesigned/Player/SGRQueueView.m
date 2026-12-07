@@ -1518,7 +1518,7 @@ static BOOL SGRIsNonContextURI(NSString *ctxURI) {
         if (prevWasEpisode == nextIsEpisode && nextBucket.count > 0 && [nextBucket.lastObject.uri isEqualToString:newURI]) {
             // User skipped backward into the most recent History item: pop it cleanly
             [nextBucket removeLastObject];
-        } else if (_nowPlayingItem) {
+        } else if (_nowPlayingItem && ![_nowPlayingItem.uri hasPrefix:@"spotify:ad:"]) {
             // Track/episode advanced: append previously playing item chronologically to its media bucket
             [prevBucket addObject:_nowPlayingItem];
             if (prevBucket.count > 100) {
