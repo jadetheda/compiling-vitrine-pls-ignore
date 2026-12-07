@@ -129,8 +129,11 @@ static NSString *appleGlyphOf(UIView *live, id icon) {
     NSString *name = iconName(icon);
     if (name) return [name hasSuffix:@"Active"] ? [name substringToIndex:name.length - 6] : name;
     Class wrapperClass = NSClassFromString(@"SPTEncoreIcon");
-    Ivar held = class_getInstanceVariable(live.class, "icon");
-    void *shown = held ? *(void **)((uint8_t *)(__bridge void *)live + ivar_getOffset(held)) : NULL;
+    Ivar held = live ? class_getInstanceVariable(live.class, "icon") : NULL;
+    ptrdiff_t heldOffset = held ? ivar_getOffset(held) : -1;
+    void *shown = (held && heldOffset >= 0 && (size_t)heldOffset + sizeof(void *) <= class_getInstanceSize(live.class))
+        ? *(void **)((uint8_t *)(__bridge void *)live + heldOffset)
+        : NULL;
     if (!shown || !wrapperClass) return nil;
     unsigned int count = 0;
     Ivar *ivars = class_copyIvarList(wrapperClass, &count);
@@ -141,9 +144,10 @@ static NSString *appleGlyphOf(UIView *live, id icon) {
             if (![wrapperClass respondsToSelector:selector]) continue;
             id wrapper = ((id (*)(id, SEL))objc_msgSend)(wrapperClass, selector);
             if (![wrapper isKindOfClass:wrapperClass]) continue;
+            size_t wrapperSize = class_getInstanceSize(wrapperClass);
             for (unsigned int i = 0; i < count && !found; i++) {
                 ptrdiff_t offset = ivar_getOffset(ivars[i]);
-                if (offset + sizeof(void *) > class_getInstanceSize(wrapperClass)) continue;
+                if (offset < 0 || (size_t)offset + sizeof(void *) > wrapperSize) continue;
                 if (*(void **)((uint8_t *)(__bridge void *)wrapper + offset) == shown) found = glyph;
             }
         }
