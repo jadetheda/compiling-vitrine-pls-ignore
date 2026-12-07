@@ -3239,6 +3239,8 @@ static char kClearPromptDimKey;
     // Scroll Detent State (scrollY = 0 pt anchor, steady contentInset.top = histH with zero mid-drag mutation)
     CGFloat _dragStartOffsetY;
     BOOL _clampAtZeroOnDragOrDecel;
+    BOOL _hasTriggeredHeaderDetentHaptic;
+    BOOL _inertiaBroken;
     BOOL _didSetInitialOffset;
     CGFloat _pendingScrollOffset;
     BOOL _hasPendingScrollOffset;
@@ -5534,22 +5536,34 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     _dragStartOffsetY = scrollView.contentOffset.y;
     // Clamping detent at scrollY = 0 is active when dragging back toward Now Playing from either Queue or History
     _clampAtZeroOnDragOrDecel = (fabs(_dragStartOffsetY) > 2.0);
+    _hasTriggeredHeaderDetentHaptic = NO;
+    _inertiaBroken = (fabs(_dragStartOffsetY) > 2.0);
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     CGFloat y = scrollView.contentOffset.y;
 
-    // Hard stop at scrollY = 0 whenever returning towards "Now Playing" from either direction
+    // 1. Scrolling INTO place (returning toward scrollY = 0 from either direction)
     if (_clampAtZeroOnDragOrDecel) {
-        if (_dragStartOffsetY > 2.0 && y < 0.0) {
+        if (_dragStartOffsetY > 2.0 && y <= 0.0) {
             scrollView.contentOffset = CGPointZero;
+            if (!_hasTriggeredHeaderDetentHaptic) {
+                UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                [feedback impactOccurred];
+                _hasTriggeredHeaderDetentHaptic = YES;
+            }
             if (!scrollView.isTracking) {
                 _clampAtZeroOnDragOrDecel = NO;
             }
             [self updateStickyHeadersAndClipping];
             return;
-        } else if (_dragStartOffsetY < -2.0 && y > 0.0) {
+        } else if (_dragStartOffsetY < -2.0 && y >= 0.0) {
             scrollView.contentOffset = CGPointZero;
+            if (!_hasTriggeredHeaderDetentHaptic) {
+                UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                [feedback impactOccurred];
+                _hasTriggeredHeaderDetentHaptic = YES;
+            }
             if (!scrollView.isTracking) {
                 _clampAtZeroOnDragOrDecel = NO;
             }
@@ -5558,17 +5572,58 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         }
     }
 
+    // 2. Scrolling OUT OF place (starting near home scrollY = 0)
+    // Apple Music has resistance/inertia when pushing gently/slowly out of home position.
+    // Overcoming the inertia threshold breaks free and triggers a subtle vibration.
+    // Swiping fast is never impeded, but passing the threshold still notes inertia cancellation with vibration.
+    if (scrollView.isTracking && fabs(_dragStartOffsetY) <= 2.0) {
+        CGPoint vel = [scrollView.panGestureRecognizer velocityInView:scrollView];
+        BOOL isGentle = (fabs(vel.y) < 280.0);
+        if (!_inertiaBroken) {
+            if (isGentle) {
+                if (fabs(y) < 16.0) {
+                    CGFloat dampedY = y * 0.45;
+                    if (fabs(dampedY - y) > 0.5) {
+                        scrollView.contentOffset = CGPointMake(0.0, dampedY);
+                        [self updateStickyHeadersAndClipping];
+                        return;
+                    }
+                } else {
+                    _inertiaBroken = YES;
+                    if (!_hasTriggeredHeaderDetentHaptic) {
+                        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                        [feedback impactOccurred];
+                        _hasTriggeredHeaderDetentHaptic = YES;
+                    }
+                }
+            } else {
+                if (fabs(y) >= 12.0) {
+                    _inertiaBroken = YES;
+                    if (!_hasTriggeredHeaderDetentHaptic) {
+                        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                        [feedback impactOccurred];
+                        _hasTriggeredHeaderDetentHaptic = YES;
+                    }
+                }
+            }
+        }
+    }
+
     [self updateStickyHeadersAndClipping];
 }
 
 - (void)scrollViewDidEndDecelerating:(__unused UIScrollView *)scrollView {
     _clampAtZeroOnDragOrDecel = NO;
+    _inertiaBroken = NO;
+    _hasTriggeredHeaderDetentHaptic = NO;
     [self applyHistoryInsetPreservingOffset];
 }
 
 - (void)scrollViewDidEndDragging:(__unused UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
     if (!decelerate) {
         _clampAtZeroOnDragOrDecel = NO;
+        _inertiaBroken = NO;
+        _hasTriggeredHeaderDetentHaptic = NO;
         [self applyHistoryInsetPreservingOffset];
     }
 }
