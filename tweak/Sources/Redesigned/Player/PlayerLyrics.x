@@ -67,7 +67,9 @@ static BOOL sg_touching;                    // a finger is on the player, which 
 static NSTimer *sg_rest;
 static __weak UIGestureRecognizer *sg_wake; // on the player, on while alone: the tap that brings the controls back
 static CGRect sg_lastValidCoverFrame;       // fallback while the player's cover list is hidden or laying out
+static CGFloat sg_lastValidCoverWidth;      // host width when sg_lastValidCoverFrame was captured
 static BOOL sg_thumbKeptHidden;             // hidden by PlayerMorph while a stand-in cover flies to/from it
+static BOOL sg_playerVisible;               // YES while the player view controller is presented on screen
 static __weak UIView *sg_coverList;         // Spotify's cover carousel hidden while lyrics are open, kept weak so closing offscreen still restores it
 
 SGRLyricsHide SGRLyricsHideMode(void) {
@@ -197,9 +199,10 @@ static CGRect validCoverFrameIn(UIView *host) {
     CGRect cover = SGRPlayerCoverFrameIn(host);
     if (!CGRectIsNull(cover) && cover.size.width >= 150.0) {
         sg_lastValidCoverFrame = cover;
+        sg_lastValidCoverWidth = host.bounds.size.width;
         return cover;
     }
-    if (sg_lastValidCoverFrame.size.width >= 150.0) {
+    if (sg_lastValidCoverFrame.size.width >= 150.0 && fabs(sg_lastValidCoverWidth - host.bounds.size.width) < 1.0) {
         return sg_lastValidCoverFrame;
     }
     CGFloat side = MIN(310.0, MAX(220.0, host.bounds.size.width - 80.0));
@@ -221,7 +224,12 @@ static SGRLyricsLayout layoutIn(UIView *host) {
     // The thumbnail takes the title's own leading edge, so the two line up down the page.
     CGFloat leading = title ? CGRectGetMinX(untransformed(title, host)) : CGRectGetMinX(area) + SGRSideMargin;
     l.cover = cover;
-    l.thumb = CGRectMake(leading, CGRectGetMinY(area) + kThumbTop, kThumbSide, kThumbSide);
+    // Never over the header row: in an iPad's player column the nearest view as wide as the player is the whole
+    // column, so the band began at its top and the thumbnail and title covered the header's buttons.
+    UIView *header = sg_header.viewIfLoaded;
+    CGFloat bandTop = CGRectGetMinY(area);
+    if (header.window == host.window) bandTop = MAX(bandTop, CGRectGetMaxY(untransformed(header, host)));
+    l.thumb = CGRectMake(leading, bandTop + kThumbTop, kThumbSide, kThumbSide);
     // Beside the thumbnail when the title can be moved clear of it, under it when it cannot be found.
     CGFloat top = title ? CGRectGetMidY(l.thumb) - row.size.height / 2 : CGRectGetMaxY(l.thumb) + SGRGrid;
     l.lift = top - CGRectGetMinY(row);
@@ -330,6 +338,35 @@ void SGRPlayerSetLyricsThumbHidden(BOOL hidden) {
     SGRPlayerLyricsOverlay *overlay = host ? objc_getAssociatedObject(host, &kOverlayKey) : nil;
     if (!overlay) return;
     overlay.thumb.alpha = (hidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
+}
+
+#pragma mark - the screen stays on
+
+// Whether this feature holds the idle timer off. It lets go only of a hold it took, and takes the hold again when
+// something else (the driver's own timer) has let go of it meanwhile.
+static BOOL sg_awake;
+
+static void setAwake(BOOL on, NSString *why) {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (on == sg_awake && (!on || app.idleTimerDisabled)) return;
+    sg_awake = on;
+    app.idleTimerDisabled = on;
+    if (on) SGLog(@"redesign lyrics: screen kept on");
+    else SGLog(@"redesign lyrics: screen released (%@)", why);
+}
+
+// Main thread. Asked at each change of what it depends on: the lyrics open or shut, player visibility,
+// the player's state, the app coming back. The switch is read at those changes: its page cannot be reached with the lyrics open.
+static void syncAwake(void) {
+    // Every player state report lands here, most with the lyrics shut and nothing held.
+    if (!sg_open && !sg_awake) return;
+    SPTPlayerState *state = SGPlayerState();
+    NSString *why = !sg_open ? @"lyrics closed"
+                  : !sg_playerVisible ? @"player minimized"
+                  : !SGEnabled(SGRKeyLyricsKeepAwake) ? @"switch off"
+                  : !(state.isPlaying && !state.isPaused) ? @"paused"
+                  : UIApplication.sharedApplication.applicationState != UIApplicationStateActive ? @"app not active" : nil;
+    setAwake(why == nil, why);
 }
 
 // Puts the overlay's own views where the measurements say, without animating. The thumbnail is laid out
@@ -666,8 +703,29 @@ static void setOpen(BOOL open, BOOL animated) {
         SGLog(@"redesign player: no artwork read yet, the lyrics stay down");
         return;
     }
-    if (!open) setAlone(NO, NO);
+    if (!open) {
+        setAlone(NO, NO);
+        if (!animated || !l.ok) {
+            sg_open = NO;
+            syncAwake();
+            SGRPlayerLyricsChanged();
+            placeTitleRow(l);
+            sg_floating.viewIfLoaded.alpha = 1;
+            UIView *coverList = SGRPlayerCoverList() ?: sg_coverList;
+            coverList.alpha = 1;
+            sg_coverList = nil;
+            SGRPlayerLyricsOverlay *existingOverlay = objc_getAssociatedObject(host, &kOverlayKey);
+            [existingOverlay removeFromSuperview];
+            [sg_rest invalidate];
+            sg_rest = nil;
+            SGLog(@"redesign player: lyrics away");
+            return;
+        }
+    } else if (host.window) {
+        sg_playerVisible = YES;
+    }
     sg_open = open;
+    syncAwake();
     SGRPlayerLyricsChanged();
 
     SGRPlayerLyricsOverlay *overlay = overlayIn(host);
@@ -825,6 +883,7 @@ static void replace(void) {
     sg_player = (UIViewController *)self;
     if (sg_host != host) {
         sg_host = host;
+        if (host.window) sg_playerVisible = YES;
         [host addGestureRecognizer:[SGRPlayerTouchWatcher new]];
         SGRPlayerWake *wake = [SGRPlayerWake new];
         [host addGestureRecognizer:wake];
@@ -836,6 +895,8 @@ static void replace(void) {
 
 // Preserve the open lyrics stage while minimizing and reopening the Now Playing player.
 - (void)viewWillDisappear:(BOOL)animated {
+    sg_playerVisible = NO;
+    syncAwake();
     [sg_rest invalidate];
     sg_rest = nil;
     // The landscape screen outlives the lines for a track without lyrics, but not the player.
@@ -852,8 +913,10 @@ static void replace(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    sg_playerVisible = YES;
     UIView *host = ((UIViewController *)self).viewIfLoaded;
     if (host) sg_host = host;
+    syncAwake();
     if (sg_open && !sg_rest && !sg_alone) {
         restartRest();
     }
@@ -997,6 +1060,7 @@ static void durationUnitLaidOut(UIViewController *unit) {
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    syncAwake();
     // A pause brings the controls back and keeps them; playing again starts the clock.
     if (state.isPaused) {
         setAlone(NO, YES);
@@ -1048,16 +1112,19 @@ BOOL SGRPlayerLyricsNone(void) {
             setAlone(NO, NO);
             [sg_rest invalidate];
             sg_rest = nil;
+            setAwake(NO, @"app resigned active");
         });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         onMain(^{
             restartRest();
+            syncAwake();
             // The lyrics button asked again on the way back and twice after, as the lines can land in the meantime;
             // it stayed dimmed after an instrumental heard in the background.
             SGRPlayerLyricsChanged();
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
+            for (NSNumber *wait in @[@1, @3]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGRPlayerLyricsChanged(); });
+            }
         });
     }];
     // VoiceOver keeps the controls up: turned on, it brings them back.
@@ -1070,8 +1137,10 @@ BOOL SGRPlayerLyricsNone(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         onMain(^{
             if (!sg_open) return;
+            UIImage *art = SGRNowPlayingArtwork(NULL, NULL);
+            if (!art) return;
             SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
-            overlay.cover.image = SGRNowPlayingArtwork(NULL, NULL);
+            overlay.cover.image = art;
         });
     }];
     SGRequireClasses(@[
