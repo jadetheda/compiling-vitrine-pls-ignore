@@ -160,6 +160,17 @@ static inline BOOL SGRPlayerQueueSeparateSections(void) {
     return SGFlag(SGRKeyQueueSeparateSections, YES);
 }
 
+// Show/hide the Autoplay and AutoMix quick toggles above the inline queue (both on by default). Applies live.
+#define SGRKeyQueueShowAutoplay @"spotifyglass.redesign.queue.showAutoplay"
+#define SGRKeyQueueShowTransitions @"spotifyglass.redesign.queue.showTransitions"
+#define SGRPlayerQueuePillsVisibilityDidChangeNotification @"SGRPlayerQueuePillsVisibilityDidChangeNotification"
+static inline BOOL SGRPlayerQueueShowAutoplayEnabled(void) {
+    return SGFlag(SGRKeyQueueShowAutoplay, YES);
+}
+static inline BOOL SGRPlayerQueueShowTransitionsEnabled(void) {
+    return SGFlag(SGRKeyQueueShowTransitions, YES);
+}
+
 // Choice for upper section in queue: Listening history or previous context tracks.
 #define SGRKeyQueueHistoryMode @"spotifyglass.redesign.queue.historyMode"
 typedef NS_ENUM(NSInteger, SGRQueueHistoryMode) {

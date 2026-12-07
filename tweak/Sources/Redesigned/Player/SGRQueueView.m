@@ -3354,6 +3354,7 @@ static char kClearPromptDimKey;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleNowPlayingArtworkChanged:) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleSessionUpdated:) name:SGRQueueSessionDidUpdateNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePillsChanged:) name:SGRPlayerOuterControlsVisibilityDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePillsChanged:) name:SGRPlayerQueuePillsVisibilityDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleAccentChanged:) name:SGRPlayerCoverAccentDidChangeNotification object:nil];
     [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
     return self;
@@ -3377,18 +3378,20 @@ static char kClearPromptDimKey;
         if (slot == 1) return SGRQueuePillSpeedPitch;
         return SGRQueuePillNone;
     }
+    BOOL showAutoplay = SGRPlayerQueueShowAutoplayEnabled();
+    BOOL showTransitions = SGRPlayerQueueShowTransitionsEnabled();
     if (includeOuter) {
         switch (slot) {
             case 0: return SGRQueuePillShuffle;
             case 1: return SGRQueuePillRepeat;
-            case 2: return SGRQueuePillAutoplay;
-            case 3: return SGRQueuePillTransitions;
+            case 2: return showAutoplay ? SGRQueuePillAutoplay : SGRQueuePillNone;
+            case 3: return showTransitions ? SGRQueuePillTransitions : SGRQueuePillNone;
             default: return SGRQueuePillNone;
         }
     }
     switch (slot) {
-        case 0: return SGRQueuePillAutoplay;
-        case 1: return SGRQueuePillTransitions;
+        case 0: return showAutoplay ? SGRQueuePillAutoplay : SGRQueuePillNone;
+        case 1: return showTransitions ? SGRQueuePillTransitions : SGRQueuePillNone;
         default: return SGRQueuePillNone;
     }
 }
@@ -3463,9 +3466,13 @@ static char kClearPromptDimKey;
     [self refreshActivePillSlotsCache];
     _lastPillRenderSize = CGSizeZero;
     _lastSleepMenuKey = nil;
+    _lastStateFingerprint = nil;
     [self setNeedsLayout];
     [self updatePlaybackPillsWithState:SGPlayerState()];
     [self updatePillTimerForVisibility];
+    if (self.window && self.bounds.size.width >= 100.0 && self.bounds.size.height >= 100.0) {
+        [self layoutIfNeeded];
+    }
 }
 
 - (void)handleNowPlayingArtworkChanged:(__unused NSNotification *)note {
@@ -4579,11 +4586,14 @@ static char kClearPromptDimKey;
     NSArray<SGRQueueItem *> *next = session.continuePlayingItems;
 
     BOOL podcastMode = SGRIsPodcastState(SGPlayerState(), np, session.activeContextURI);
-    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|P:%d|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|",
+    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|P:%d|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|PB:%d%d%d|",
                            np.uri ?: @"", np.title ?: @"", (unsigned long)session.metadataRevision,
                            podcastMode ? 1 : 0, (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
                            session.isShuffling ? 1 : 0, SGFlag(SGRKeyQueueAutoplay, YES) ? 1 : 0,
-                           (long)SGRPlayerQueueHistoryMode(), SGRPlayerQueueSeparateSections() ? 1 : 0];
+                           (long)SGRPlayerQueueHistoryMode(), SGRPlayerQueueSeparateSections() ? 1 : 0,
+                           SGRPlayerHideOuterControlsEnabled() ? 1 : 0,
+                           SGRPlayerQueueShowAutoplayEnabled() ? 1 : 0,
+                           SGRPlayerQueueShowTransitionsEnabled() ? 1 : 0];
     for (NSUInteger i = 0; i < MIN((NSUInteger)40, uq.count); i++) {
         [fp appendFormat:@"Q%@:%@,", uq[i].key, uq[i].title ?: @""];
     }
