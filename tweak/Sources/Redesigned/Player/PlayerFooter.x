@@ -274,9 +274,15 @@ static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size, BOOL spotifyIcons) 
     if (spotifyIcons && cachedSpotify && CGSizeEqualToSize(cachedSpotifySize, size)) return cachedSpotify;
     if (!spotifyIcons && cachedApple && CGSizeEqualToSize(cachedAppleSize, size)) return cachedApple;
 
-    __block BOOL usedSpotify = NO;
-    CGSize spotifySymSize = CGSizeZero;
-    UIImage *spotifySym = spotifyIcons ? SGRQueueSpotifyGlyphImage(&spotifySymSize) : nil;
+    CGSize symSize = CGSizeZero;
+    UIImage *sym = spotifyIcons ? SGRQueueSpotifyGlyphImage(&symSize) : nil;
+    BOOL usedSpotify = (sym && symSize.width > 0 && symSize.height > 0);
+    if (!usedSpotify) {
+        // Knockout SF Symbol list.bullet via transparency layer so UIImage's internal draw doesn't override DestinationOut with Normal.
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.8 weight:UIImageSymbolWeightMedium];
+        sym = [[UIImage systemImageNamed:@"list.bullet" withConfiguration:cfg] imageWithTintColor:UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        symSize = sym.size;
+    }
 
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
     fmt.opaque = NO;
@@ -288,16 +294,6 @@ static UIImage *SGRQueueActiveKnockoutIconImage(CGSize size, BOOL spotifyIcons) 
         [[UIColor colorWithWhite:1.0 alpha:0.65] setFill];
         [circle fill];
 
-        UIImage *sym = spotifySym;
-        CGSize symSize = spotifySymSize;
-        if (sym && symSize.width > 0 && symSize.height > 0) {
-            usedSpotify = YES;
-        } else {
-            // Knockout SF Symbol list.bullet via transparency layer so UIImage's internal draw doesn't override DestinationOut with Normal.
-            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.8 weight:UIImageSymbolWeightMedium];
-            sym = [[UIImage systemImageNamed:@"list.bullet" withConfiguration:cfg] imageWithTintColor:UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-            symSize = sym.size;
-        }
         if (sym) {
             CGRect symRect = CGRectMake((size.width - symSize.width) * 0.5, (size.height - symSize.height) * 0.5, symSize.width, symSize.height);
             CGContextSaveGState(cg);
@@ -367,32 +363,24 @@ void SGRPlayerQueueChanged(void) {
             glyph.glyph.hidden = NO;
             glyph.glyph.image = SGRQueueActiveKnockoutIconImage(CGSizeMake(38.0, 38.0), spotify);
             glyph.glyph.tintColor = nil;
-            glyph.backgroundColor = UIColor.clearColor;
-            glyph.layer.compositingFilter = nil;
-        } else if (spotify) {
-            if (!activeEncore) {
+        } else {
+            if (spotify && !activeEncore) {
                 activeEncore = (SPTEncoreIconView *)SGRPlayerEncoreGlyphIn(glyph, @"queue");
                 if (activeEncore) activeEncore.transform = CGAffineTransformMakeScale(0.85, 0.85);
             }
-            if (activeEncore) {
+            if (spotify && activeEncore) {
                 activeEncore.hidden = NO;
                 activeEncore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
                 glyph.glyph.hidden = YES;
             } else {
+                if (activeEncore) activeEncore.hidden = YES;
                 glyph.glyph.hidden = NO;
                 glyph.glyph.image = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
                 glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
             }
-            glyph.backgroundColor = UIColor.clearColor;
-            glyph.layer.compositingFilter = nil;
-        } else {
-            if (activeEncore) activeEncore.hidden = YES;
-            glyph.glyph.hidden = NO;
-            glyph.glyph.image = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
-            glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
-            glyph.backgroundColor = UIColor.clearColor;
-            glyph.layer.compositingFilter = nil;
         }
+        glyph.backgroundColor = UIColor.clearColor;
+        glyph.layer.compositingFilter = nil;
         glyph.layer.cornerRadius = 19.0;
         glyph.layer.cornerCurve = kCACornerCurveContinuous;
         glyph.clipsToBounds = YES;
