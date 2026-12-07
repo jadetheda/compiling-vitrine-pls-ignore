@@ -1741,7 +1741,9 @@ static void replace(void) {
     }
     consumePendingOpenQueue();
     replace();
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerInfoDidUpdateNotification object:nil];
+    if (SGRPlayerQueueOpen()) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerInfoDidUpdateNotification object:nil];
+    }
 }
 
 // The bar morphs back out of a full size cover as the player closes, so the thumbnail is put away first.
