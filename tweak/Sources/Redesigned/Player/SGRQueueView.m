@@ -2982,9 +2982,9 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     CGFloat maxSingleW = MAX(titleMeasureW, MAX(artistMeasureW, albumMeasureW));
 
     // Dynamic card width:
-    // Apple Music chevron: delicate ~14.5pt glyph with subtle tertiary tint
-    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.5 weight:UIImageSymbolWeightRegular];
-    UIColor *chevColor = [UIColor colorWithWhite:1.0 alpha:0.32];
+    // Apple Music chevron: 14pt medium tertiary-gray disclosure glyph
+    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightMedium];
+    UIColor *chevColor = [UIColor colorWithRed:(235.0 / 255.0) green:(235.0 / 255.0) blue:(245.0 / 255.0) alpha:0.30];
     UIImage *chevImg = [[UIImage systemImageNamed:@"chevron.right" withConfiguration:chevCfg] imageWithTintColor:chevColor renderingMode:UIImageRenderingModeAlwaysOriginal];
     CGSize chevSize = chevImg ? chevImg.size : CGSizeMake(9.0, 14.5);
     CGFloat fixedRightPadding = 12.0 + chevSize.width + 16.0;
@@ -3046,25 +3046,25 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     rimGrad.frame = art.bounds;
     rimGrad.startPoint = CGPointMake(0.0, 0.0);
     rimGrad.endPoint = CGPointMake(1.0, 1.0);
-    rimGrad.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.20].CGColor,
-                       (id)[UIColor colorWithWhite:1.0 alpha:0.04].CGColor,
-                       (id)[UIColor colorWithWhite:1.0 alpha:0.03].CGColor,
-                       (id)[UIColor colorWithWhite:1.0 alpha:0.12].CGColor];
+    rimGrad.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.15].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
+                       (id)[UIColor colorWithWhite:1.0 alpha:0.10].CGColor];
     rimGrad.locations = @[@0.0, @0.38, @0.62, @1.0];
 
     CAShapeLayer *rimMask = [CAShapeLayer layer];
     rimMask.fillColor = nil;
     rimMask.strokeColor = UIColor.whiteColor.CGColor;
-    rimMask.lineWidth = 0.55;
-    CGRect rimRect = CGRectInset(art.bounds, 0.28, 0.28);
+    rimMask.lineWidth = 0.50;
+    CGRect rimRect = CGRectInset(art.bounds, 0.25, 0.25);
     rimMask.frame = rimGrad.bounds;
-    rimMask.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0.0, 16.0 - 0.28)].CGPath;
+    rimMask.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0.0, 16.0 - 0.25)].CGPath;
     rimGrad.mask = rimMask;
 
     CAShapeLayer *ambientRim = [CAShapeLayer layer];
     ambientRim.frame = art.bounds;
     ambientRim.fillColor = nil;
-    ambientRim.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.06].CGColor;
+    ambientRim.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.04].CGColor;
     ambientRim.lineWidth = 0.50;
     ambientRim.path = rimMask.path;
 
