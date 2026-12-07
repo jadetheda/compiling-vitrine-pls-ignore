@@ -59,7 +59,8 @@ static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4;
 
-static char kOverlayKey, kPlateKey, kTitleKey, kStackKey, kDurationSliderKey, kHeaderCenterHiddenKey;
+NSNotificationName const SGRPlayerInfoDidUpdateNotification = @"SGRPlayerInfoDidUpdateNotification";
+static char kOverlayKey, kPlateKey, kTitleKey, kStackKey, kDurationSliderKey, kHeaderCenterHiddenKey, kInfoAddKey;
 typedef NS_ENUM(NSInteger, SGRPlayerInlineMode) {
     SGRPlayerInlineModeNone = 0,
     SGRPlayerInlineModeLyrics,
@@ -601,6 +602,67 @@ UIView *SGRPlayerHost(void) {
     return sg_host;
 }
 
+static BOOL isInteractiveInfoControl(UIView *view) {
+    if (!view || view.hidden || view.alpha < 0.01) return NO;
+    if ([view isKindOfClass:UIControl.class]) return YES;
+    __block BOOL found = NO;
+    SGForEachView(view, ^(UIView *sub) {
+        if (!found && !sub.hidden && sub.alpha >= 0.01 &&
+            ([sub isKindOfClass:UIControl.class] || (sub.userInteractionEnabled && sub.gestureRecognizers.count > 0))) {
+            found = YES;
+        }
+    });
+    return found || (view.userInteractionEnabled && view.gestureRecognizers.count > 0) || view.isAccessibilityElement;
+}
+
+UIView *SGRPlayerInfoAddButton(void) {
+    UIView *info = sg_info.viewIfLoaded;
+    if (!info) return nil;
+    UIView *add = SGRFindByIdentifier(info, @"Components.UI.AddToButton", &kInfoAddKey);
+    if (add && !add.hidden && add.alpha >= 0.01) return add;
+    UIStackView *row = SGRowIn(info);
+    for (UIView *item in row.arrangedSubviews) {
+        if (!item.hidden && item.alpha >= 0.01 &&
+            ([item.accessibilityIdentifier isEqualToString:@"Components.UI.AddToButton"] || SGHasClass(item, @"AddToButton"))) {
+            return item;
+        }
+    }
+    return nil;
+}
+
+UIView *SGRPlayerInfoDislikeButton(void) {
+    UIView *info = sg_info.viewIfLoaded;
+    UIView *title = sg_titleElement;
+    if (!info || !title) return nil;
+    UIView *addBtn = SGRPlayerInfoAddButton();
+    UIStackView *row = SGRowIn(info);
+    if (!row) return nil;
+    CGFloat titleRight = CGRectGetMaxX(untransformed(title, info));
+    for (UIView *item in row.arrangedSubviews) {
+        if (!item || item == title || item.hidden || item.alpha < 0.01) continue;
+        if (addBtn && (item == addBtn || [item isDescendantOfView:addBtn])) continue;
+        if (addBtn && [addBtn isDescendantOfView:item]) {
+            for (UIView *sub in item.subviews) {
+                if (!sub || sub == addBtn || [addBtn isDescendantOfView:sub]) continue;
+                if (sub.bounds.size.width >= 16.0 && sub.bounds.size.width <= 64.0 &&
+                    sub.bounds.size.height >= 16.0 && sub.bounds.size.height <= 64.0 &&
+                    isInteractiveInfoControl(sub)) {
+                    return sub;
+                }
+            }
+            continue;
+        }
+        CGRect f = untransformed(item, info);
+        if (CGRectGetMinX(f) >= titleRight - 8.0 &&
+            f.size.width >= 16.0 && f.size.width <= 64.0 &&
+            f.size.height >= 16.0 && f.size.height <= 64.0 &&
+            isInteractiveInfoControl(item)) {
+            return item;
+        }
+    }
+    return nil;
+}
+
 UIView *SGRPlayerSnapshotQueueTransport(void) {
     UIView *host = sg_host;
     if (!host || host.bounds.size.height < kLivingHeight) return nil;
@@ -1039,12 +1101,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
         SGRLyricsLayout newL = layoutIn(host, targetMode);
         place(overlay, host, newL);
-        overlay.thumb.hidden = NO;
-        overlay.thumb.alpha = 1.0;
-        if (oldL.ok) {
-            overlay.thumb.transform = thumbTransform(oldL);
-            overlay.cover.layer.cornerRadius = thumbRadius(oldL, YES);
-        }
+        CGAffineTransform enterScale = SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kLyricsEnterScale, kLyricsEnterScale);
 
         if (targetMode == SGRPlayerInlineModeQueue) {
             SGRQueueView *q = overlay.queue;
@@ -1057,21 +1114,28 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             q.transform = CGAffineTransformIdentity;
             SGRPlayerSetCoverHidden(YES);
             [q prepareForOpenTransition];
-            [q setTransitionArtworkHidden:NO];
-            [q setHeaderOpacity:1.0];
+            [q setTransitionArtworkHidden:YES];
+            [q setHeaderOpacity:0.0];
             [q setListSlideOffset:(SGRReduceMotion() ? 0.0 : 20.0)];
             [q setListOpacity:0.0];
-
-            void (^swap)(void) = ^{
-                SGRPlayerQueueChanged();
-                [q setListSlideOffset:0.0];
-                [q setListOpacity:1.0];
-                overlay.stage.alpha = 0.0;
-                if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
-                overlay.thumb.alpha = 0.0;
-                overlay.thumb.transform = thumbTransform(newL);
+            overlay.thumb.hidden = NO;
+            overlay.thumb.alpha = 1.0;
+            if (oldL.ok) {
+                overlay.thumb.transform = thumbTransformToRect(newL.cover, oldL.thumb);
                 overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
-                if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
+            }
+            [UIView performWithoutAnimation:^{
+                placeTitleRow(newL);
+            }];
+            CGRect destArtRect = [q visibleNowPlayingArtworkFrameInView:host];
+
+            void (^springStep)(void) = ^{
+                SGRPlayerQueueChanged();
+                overlay.thumb.transform = thumbTransformToRect(newL.cover, destArtRect);
+                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                overlay.thumb.alpha = 1.0;
+                overlay.stage.transform = enterScale;
+                [q setListSlideOffset:0.0];
                 placeTitleRow(newL);
                 setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
             };
@@ -1086,15 +1150,32 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     overlay.thumb.alpha = 0.0;
                     overlay.thumb.hidden = YES;
                     overlay.stage.hidden = YES;
+                    overlay.stage.transform = CGAffineTransformIdentity;
                     if (overlay.existingLyrics) overlay.existingLyrics.hidden = YES;
                     if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
                     setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
                 }
             };
             if (animated && !SGRReduceMotion()) {
-                [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:swap completion:done];
+                [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:done];
+                [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                    overlay.stage.alpha = 0.0;
+                    if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
+                    if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
+                } completion:nil];
+                [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                    [q setHeaderOpacity:1.0];
+                } completion:nil];
+                [UIView animateWithDuration:0.22 delay:0.06 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                    [q setListOpacity:1.0];
+                } completion:nil];
             } else {
-                swap();
+                springStep();
+                overlay.stage.alpha = 0.0;
+                if (overlay.existingLyrics) overlay.existingLyrics.alpha = 0.0;
+                if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
+                [q setHeaderOpacity:1.0];
+                [q setListOpacity:1.0];
                 done(YES);
             }
             [sg_rest invalidate];
@@ -1103,17 +1184,21 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             SGRPlayerCoverList().alpha = 0.0;
             SGRPlayerSetCoverHidden(NO);
             SGRQueueView *q = overlay.existingQueue;
+            BOOL artVisible = q ? [q isNowPlayingArtworkFullyVisible] : NO;
+            CGRect startArtRect = artVisible ? [q visibleNowPlayingArtworkFrameInView:host] : newL.thumb;
             if (q) {
-                [q setTransitionArtworkHidden:NO];
+                [q setTransitionArtworkHidden:artVisible];
                 [q setHeaderOpacity:1.0];
+                [q setListOpacity:1.0];
+                [q setListSlideOffset:0.0];
             }
             overlay.thumb.hidden = NO;
-            overlay.thumb.alpha = 0.0;
-            overlay.thumb.transform = thumbTransform(newL);
+            overlay.thumb.alpha = artVisible ? 1.0 : 0.0;
+            overlay.thumb.transform = artVisible ? thumbTransformToRect(newL.cover, startArtRect) : thumbTransform(newL);
             overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
             overlay.stage.hidden = NO;
             overlay.stage.alpha = 0.0;
-            overlay.stage.transform = CGAffineTransformIdentity;
+            overlay.stage.transform = enterScale;
             overlay.lyrics.hidden = NO;
             overlay.lyrics.alpha = 1.0;
             overlay.lyrics.frame = overlay.stage.bounds;
@@ -1121,19 +1206,19 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 if (!onward) setAlone(NO, YES);
                 else if (!UIAccessibilityIsVoiceOverRunning() && !coveredBySheet()) setAlone(YES, YES);
             };
-            void (^swap)(void) = ^{
-                SGRPlayerQueueChanged();
-                overlay.stage.alpha = 1.0;
-                overlay.lyrics.alpha = 1.0;
-                overlay.thumb.alpha = 1.0;
-                if (q) {
-                    [q setListSlideOffset:(SGRReduceMotion() ? 0.0 : 20.0)];
-                    [q setListOpacity:0.0];
-                    [q setHeaderOpacity:0.0];
-                }
-                if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+            // Pre-position sg_info silently at its Lyrics target while still alpha 0 so it crossfades in place.
+            [UIView performWithoutAnimation:^{
+                if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
                 placeTitleRow(newL);
-                setHeaderCenterHiddenForQueue(NO, NO, YES);
+            }];
+            void (^springStep)(void) = ^{
+                SGRPlayerQueueChanged();
+                overlay.thumb.transform = thumbTransform(newL);
+                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                overlay.thumb.alpha = 1.0;
+                overlay.stage.transform = CGAffineTransformIdentity;
+                if (q) [q setListSlideOffset:(SGRReduceMotion() ? 0.0 : 20.0)];
+                placeTitleRow(newL);
             };
             void (^done)(BOOL) = ^(__unused BOOL finished) {
                 if (transitionID != sg_transitionID) return;
@@ -1146,10 +1231,29 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     setHeaderCenterHiddenForQueue(NO, NO, YES);
                 }
             };
+            setHeaderCenterHiddenForQueue(NO, animated, YES);
             if (animated && !SGRReduceMotion()) {
-                [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:swap completion:done];
+                [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:done];
+                [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                    if (q) {
+                        [q setHeaderOpacity:0.0];
+                        [q setListOpacity:0.0];
+                    }
+                } completion:nil];
+                [UIView animateWithDuration:0.22 delay:0.06 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                    overlay.stage.alpha = 1.0;
+                    overlay.lyrics.alpha = 1.0;
+                    if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+                } completion:nil];
             } else {
-                swap();
+                springStep();
+                if (q) {
+                    [q setHeaderOpacity:0.0];
+                    [q setListOpacity:0.0];
+                }
+                overlay.stage.alpha = 1.0;
+                overlay.lyrics.alpha = 1.0;
+                if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 done(YES);
             }
             restartRest();
@@ -1568,6 +1672,7 @@ static void replace(void) {
     }
     consumePendingOpenQueue();
     replace();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerInfoDidUpdateNotification object:nil];
 }
 
 // The bar morphs back out of a full size cover as the player closes, so the thumbnail is put away first.

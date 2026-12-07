@@ -654,7 +654,6 @@ static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, 
     NSMutableDictionary<NSString *, NSNumber *> *_savedStateByURI;
     NSMutableDictionary<NSString *, NSNumber *> *_optimisticSavedUntilByURI;
     NSMutableSet<NSString *> *_checkingSavedURIs;
-    NSMutableSet<NSString *> *_dislikedURIs;
 
     SPTPlayerState *_uncappedState;
     NSString *_lastUncappedFetchKey;
@@ -696,8 +695,6 @@ static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, 
     _savedStateByURI = [NSMutableDictionary dictionary];
     _optimisticSavedUntilByURI = [NSMutableDictionary dictionary];
     _checkingSavedURIs = [NSMutableSet set];
-    NSArray *savedDisliked = [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"SGRQueueDislikedURIs"];
-    _dislikedURIs = savedDisliked ? [NSMutableSet setWithArray:savedDisliked] : [NSMutableSet set];
 
     SGAddPlayerStateObserver(self);
     SPTPlayerState *initial = SGPlayerState();
@@ -821,38 +818,6 @@ static BOOL SGRIsPodcastState(SPTPlayerState *state, SGRQueueItem *currentItem, 
         }
     }
     return nil;
-}
-
-- (BOOL)isTrackDisliked:(NSString *)uri {
-    if (!uri.length) return NO;
-    if ([_dislikedURIs containsObject:uri]) return YES;
-    SPTPlayerState *state = SGPlayerState();
-    if (state.track && [SGURIString(state.track.URI) isEqualToString:uri]) {
-        NSDictionary *meta = ([state.track respondsToSelector:@selector(metadata)] && [state.track.metadata isKindOfClass:NSDictionary.class]) ? state.track.metadata : nil;
-        if (meta) {
-            id banned = meta[@"is_banned"] ?: meta[@"collection.is_banned"] ?: meta[@"feedback.is_banned"];
-            if ([banned respondsToSelector:@selector(boolValue)] && [banned boolValue]) return YES;
-            id neg = meta[@"feedback.negative_alternative"];
-            if ([neg isKindOfClass:NSString.class] && [(NSString *)neg isEqualToString:@"true"]) return YES;
-        }
-    }
-    return NO;
-}
-
-- (void)setTrackURI:(NSString *)uri disliked:(BOOL)disliked {
-    if (!uri.length) return;
-    if (disliked) {
-        [_dislikedURIs addObject:uri];
-        [self setTrackURI:uri saved:NO];
-    } else {
-        [_dislikedURIs removeObject:uri];
-    }
-    [[NSUserDefaults standardUserDefaults] setObject:[_dislikedURIs allObjects] forKey:@"SGRQueueDislikedURIs"];
-    [[NSNotificationCenter defaultCenter] postNotificationName:SGRPlayerCoverAccentDidChangeNotification object:nil];
-}
-
-- (void)toggleDislikedForURI:(NSString *)uri {
-    [self setTrackURI:uri disliked:![self isTrackDisliked:uri]];
 }
 
 - (BOOL)isTrackSaved:(NSString *)uri {
@@ -2206,7 +2171,7 @@ static UIImage *SGRRenderExplicitBadgeImage(CGFloat side, CGFloat cornerRadius, 
 static UIImage *SGRExplicitBadgeImageNP(void) {
     static UIImage *badge = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ badge = SGRRenderExplicitBadgeImage(12.0, 2.50, 0.58); });
+    dispatch_once(&onceToken, ^{ badge = SGRRenderExplicitBadgeImage(12.0, 2.50, 0.62); });
     return badge;
 }
 
@@ -3207,6 +3172,7 @@ static char kClearPromptDimKey;
     UIView *_npDetailsView;
     SGMarqueeLabel *_npTitleLabel;
     SGMarqueeLabel *_npArtistLabel;
+    UIButton *_npDislikeButton;
     UIButton *_npStarButton;
     UIButton *_npMoreButton;
 
@@ -3394,6 +3360,7 @@ static char kClearPromptDimKey;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePillsChanged:) name:SGRPlayerOuterControlsVisibilityDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePillsChanged:) name:SGRPlayerQueuePillsVisibilityDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleAccentChanged:) name:SGRPlayerCoverAccentDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handlePlayerInfoUpdated:) name:SGRPlayerInfoDidUpdateNotification object:nil];
     [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
     return self;
 }
@@ -3625,15 +3592,27 @@ static char kClearPromptDimKey;
     _npTitleLabel = [[SGMarqueeLabel alloc] initWithFrame:CGRectZero];
     _npTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
     _npTitleLabel.textColor = UIColor.whiteColor;
+    _npTitleLabel.userInteractionEnabled = YES;
+    [_npTitleLabel addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleNowPlayingTitleTap)]];
     [_npDetailsView addSubview:_npTitleLabel];
 
     _npArtistLabel = [[SGMarqueeLabel alloc] initWithFrame:CGRectZero];
     _npArtistLabel.font = SGRQueueFont(15.0, UIFontWeightRegular);
     _npArtistLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.62];
     _npArtistLabel.layer.compositingFilter = @"plusL";
+    _npArtistLabel.userInteractionEnabled = YES;
+    [_npArtistLabel addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleNowPlayingArtistTap)]];
     [_npDetailsView addSubview:_npArtistLabel];
 
-    // Spotify checkmark UI icon matching Apple Music's Now Playing mini-card star position & size (center x = 295 pt)
+    // Occasional negative-feedback X button synced from Spotify's live InformationElementsUnit
+    _npDislikeButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _npDislikeButton.backgroundColor = UIColor.clearColor;
+    _npDislikeButton.hidden = YES;
+    _npDislikeButton.accessibilityLabel = @"Hide this song";
+    [_npDislikeButton addTarget:self action:@selector(handleNowPlayingDislikeTap) forControlEvents:UIControlEventTouchUpInside];
+    [_npDetailsView addSubview:_npDislikeButton];
+
+    // Spotify checkmark UI icon sized to match Apple Music's Now Playing star (22pt visual span)
     _npStarButton = [UIButton buttonWithType:UIButtonTypeCustom];
     _npStarButton.backgroundColor = UIColor.clearColor;
     [_npStarButton addTarget:self action:@selector(handleNowPlayingStarTap) forControlEvents:UIControlEventTouchUpInside];
@@ -4710,44 +4689,73 @@ static char kClearPromptDimKey;
     }
 }
 
-static UIImage *SGRNowPlayingSaveImage(BOOL isSaved, BOOL isDisliked) {
-    if (isDisliked) {
-        // Disliked track renders X icon matching Spotify's negative feedback
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightSemibold];
-        UIColor *tint = [UIColor colorWithWhite:1.0 alpha:0.65];
-        return [[UIImage systemImageNamed:@"xmark" withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
-    }
+static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     BOOL plain = SGRPlainCheckOn();
     if (plain) {
-        if (isSaved) {
-            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.0 weight:UIImageSymbolWeightBold];
-            return [[UIImage systemImageNamed:@"checkmark" withConfiguration:cfg] imageWithTintColor:SGRPlayerCurrentAccent() renderingMode:UIImageRenderingModeAlwaysOriginal];
-        } else {
-            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19.5 weight:UIImageSymbolWeightMedium];
-            return [[UIImage systemImageNamed:@"plus" withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-        }
-    } else {
-        if (isSaved) {
-            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightMedium];
-            return [[UIImage systemImageNamed:@"checkmark.circle.fill" withConfiguration:cfg] imageWithTintColor:SGRPlayerCurrentAccent() renderingMode:UIImageRenderingModeAlwaysOriginal];
-        } else {
-            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightRegular];
-            return [[UIImage systemImageNamed:@"plus.circle" withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-        }
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:(isSaved ? UIImageSymbolWeightBold : UIImageSymbolWeightMedium)];
+        NSString *sym = isSaved ? @"checkmark" : @"plus";
+        UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
+        return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
     }
+    // 20.0pt circled SF Symbol renders ~22pt diameter matching Apple Music's 22x21pt star
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:(isSaved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular)];
+    NSString *sym = isSaved ? @"checkmark.circle.fill" : @"plus.circle";
+    UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
+    return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
+    __block UIImage *extracted = nil;
+    if (banBtn) {
+        SGForEachView(banBtn, ^(UIView *sub) {
+            if (extracted || ![sub isKindOfClass:UIImageView.class] || sub.hidden) return;
+            UIImage *img = ((UIImageView *)sub).image;
+            if (img && img.renderingMode == UIImageRenderingModeAlwaysTemplate &&
+                img.size.width >= 12.0 && img.size.width <= 40.0) {
+                extracted = [img imageWithTintColor:[UIColor colorWithWhite:1.0 alpha:0.85] renderingMode:UIImageRenderingModeAlwaysOriginal];
+            }
+        });
+    }
+    if (extracted) return extracted;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:18.5 weight:UIImageSymbolWeightMedium];
+    return [[UIImage systemImageNamed:@"xmark" withConfiguration:cfg] imageWithTintColor:[UIColor colorWithWhite:1.0 alpha:0.85] renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+- (BOOL)isNowPlayingTrackSavedForURI:(NSString *)uri {
+    if (!uri.length) return NO;
+    UIView *addBtn = SGRPlayerInfoAddButton();
+    NSString *liveURI = SGURIString(SGPlayerState().track.URI);
+    if (addBtn && [addBtn isKindOfClass:UIControl.class] && (!liveURI.length || [liveURI isEqualToString:uri])) {
+        return ((UIControl *)addBtn).isSelected;
+    }
+    return [[SGRQueueSession shared] isTrackSaved:uri];
 }
 
 - (void)applyNowPlayingSaveStateForURI:(NSString *)trackURI {
     NSString *uri = trackURI ?: @"";
-    BOOL isDisliked = [[SGRQueueSession shared] isTrackDisliked:uri];
-    BOOL isSaved = [[SGRQueueSession shared] isTrackSaved:uri];
-    [_npStarButton setImage:SGRNowPlayingSaveImage(isSaved, isDisliked) forState:UIControlStateNormal];
+    BOOL isSaved = [self isNowPlayingTrackSavedForURI:uri];
+    [_npStarButton setImage:SGRNowPlayingSaveImage(isSaved) forState:UIControlStateNormal];
     _npStarButton.hidden = (uri.length == 0);
-    if (isDisliked) {
-        _npStarButton.accessibilityLabel = @"Disliked track. Tap to remove dislike";
-    } else {
-        _npStarButton.accessibilityLabel = isSaved ? @"Remove from Your Library" : @"Add to Your Library";
+    _npStarButton.accessibilityLabel = isSaved ? @"Remove from Your Library" : @"Add to Your Library";
+
+    UIView *banBtn = (uri.length > 0) ? SGRPlayerInfoDislikeButton() : nil;
+    BOOL wasDislikeHidden = _npDislikeButton.hidden;
+    BOOL nextDislikeHidden = (banBtn == nil);
+    _npDislikeButton.hidden = nextDislikeHidden;
+    if (!nextDislikeHidden) {
+        [_npDislikeButton setImage:SGRNowPlayingDislikeImageFromControl(banBtn) forState:UIControlStateNormal];
+        if (banBtn.accessibilityLabel.length) {
+            _npDislikeButton.accessibilityLabel = banBtn.accessibilityLabel;
+        }
     }
+    if (wasDislikeHidden != nextDislikeHidden) {
+        [self setNeedsLayout];
+    }
+}
+
+- (void)handlePlayerInfoUpdated:(__unused NSNotification *)note {
+    if (self.hidden || !self.window) return;
+    [self updateNowPlayingSaveStateOnly];
 }
 
 - (void)updateNowPlayingSaveStateOnly {
@@ -5196,28 +5204,32 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved, BOOL isDisliked) {
     _scrollView.frame = _viewportClipView.bounds;
     _scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, _landscapeMode ? 18.0 : 0.0);
 
-    // Section 1: Now Playing Card subviews (Portrait shows artwork + save/check button + more button matching Apple Music)
+    // Section 1: Now Playing Card subviews (Portrait matches sg_info trailing controls: optional X + Save button; Landscape adds ...)
     _npArtView.hidden = _landscapeMode;
     _npArtView.frame = CGRectMake(margin, 0.0, 72.0, 72.0);
     _npDetailsView.bounds = CGRectMake(0.0, 0.0, w, 72.0);
     _npDetailsView.center = CGPointMake(w * 0.5, 36.0);
     CGFloat moreW = 44.0;
     CGFloat starW = 44.0;
-    CGFloat moreCenterX = w - margin - 16.0;
-    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (moreCenterX - 40.0);
+    CGFloat moreCenterX = w - margin - 17.0;
+    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (w - margin - 14.0);
+    CGFloat dislikeCenterX = starCenterX - 38.0;
     CGFloat npBtnCenterY = _landscapeMode ? 22.83 : 36.0;
-    _npMoreButton.hidden = NO;
+    _npMoreButton.hidden = !_landscapeMode;
     _npMoreButton.bounds = CGRectMake(0.0, 0.0, moreW, moreW);
     _npMoreButton.center = CGPointMake(moreCenterX, npBtnCenterY);
     _npStarButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
     _npStarButton.center = CGPointMake(starCenterX, npBtnCenterY);
+    _npDislikeButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
+    _npDislikeButton.center = CGPointMake(dislikeCenterX, npBtnCenterY);
 
-    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 14.0);
-    CGFloat npMaxRight = starCenterX - 22.0 - 6.0;
+    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 16.0);
+    CGFloat leadingBtnCenterX = (!_npDislikeButton.hidden && !_landscapeMode) ? dislikeCenterX : starCenterX;
+    CGFloat npMaxRight = leadingBtnCenterX - 18.0;
     CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
     CGFloat titleY = _landscapeMode ? 1.2 : 16.0;
     CGFloat titleH = 21.0;
-    CGFloat artistY = _landscapeMode ? 24.0 : 38.0;
+    CGFloat artistY = _landscapeMode ? 24.0 : 38.5;
     CGFloat artistH = 19.0;
     _npTitleLabel.frame = CGRectMake(npTextLeft, titleY, npAvailW, titleH);
     _npArtistLabel.frame = CGRectMake(npTextLeft, artistY, npAvailW, artistH);
@@ -6318,21 +6330,68 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved, BOOL isDisliked) {
     SGRPlayerToggleQueue();
 }
 
+- (void)handleNowPlayingTitleTap {
+    SPTPlayerTrack *track = _currentItem.playerTrack ?: SGPlayerState().track;
+    NSString *uri = _currentItem.albumURI ?: @"";
+    if (!uri.length && track) {
+        uri = SGRTrackAlbumURI(track, nil, [SGRQueueSession shared].activeContextURI);
+    }
+    if (!uri.length) return;
+    SGRPlayerMinimizeIfOpen();
+    SGOpenSpotifyURI([NSURL URLWithString:uri]);
+}
+
+- (void)handleNowPlayingArtistTap {
+    SPTPlayerTrack *track = _currentItem.playerTrack ?: SGPlayerState().track;
+    NSString *uri = _currentItem.artistURI ?: @"";
+    if (!uri.length && track) {
+        uri = SGRTrackArtistURI(track, nil);
+    }
+    if (!uri.length) return;
+    SGRPlayerMinimizeIfOpen();
+    SGOpenSpotifyURI([NSURL URLWithString:uri]);
+}
+
+- (void)handleNowPlayingDislikeTap {
+    UIView *banBtn = SGRPlayerInfoDislikeButton();
+    if (!banBtn) return;
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [gen impactOccurred];
+    SGRActivate(banBtn);
+    [UIView animateWithDuration:0.12 animations:^{
+        self->_npDislikeButton.transform = CGAffineTransformMakeScale(1.15, 1.15);
+    } completion:^(__unused BOOL finished) {
+        [UIView animateWithDuration:0.15 animations:^{
+            self->_npDislikeButton.transform = CGAffineTransformIdentity;
+        }];
+    }];
+}
+
 - (void)handleNowPlayingStarTap {
     NSString *trackURI = _currentItem.uri ?: @"";
     if (!trackURI.length) return;
-    if ([[SGRQueueSession shared] isTrackDisliked:trackURI]) {
-        [[SGRQueueSession shared] setTrackURI:trackURI disliked:NO];
+    UIView *addBtn = SGRPlayerInfoAddButton();
+    NSString *liveURI = SGURIString(SGPlayerState().track.URI);
+    if (addBtn && (!liveURI.length || [liveURI isEqualToString:trackURI])) {
+        BOOL wasSaved = [self isNowPlayingTrackSavedForURI:trackURI];
+        SGRActivate(addBtn);
+        // Optimistically update image immediately when adding; follow Spotify's live state right after.
+        if (!wasSaved) {
+            [_npStarButton setImage:SGRNowPlayingSaveImage(YES) forState:UIControlStateNormal];
+        }
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf updateNowPlayingSaveStateOnly];
+        });
     } else {
         BOOL wasSaved = [[SGRQueueSession shared] isTrackSaved:trackURI];
-        BOOL newSaved = !wasSaved;
-        [[SGRQueueSession shared] setTrackURI:trackURI saved:newSaved];
+        [[SGRQueueSession shared] setTrackURI:trackURI saved:!wasSaved];
+        [self updateNowPlayingSaveStateOnly];
     }
-    [self updateNowPlayingSaveStateOnly];
 
     [UIView animateWithDuration:0.12 animations:^{
         self->_npStarButton.transform = CGAffineTransformMakeScale(1.18, 1.18);
-    } completion:^(BOOL finished) {
+    } completion:^(__unused BOOL finished) {
         [UIView animateWithDuration:0.15 animations:^{
             self->_npStarButton.transform = CGAffineTransformIdentity;
         }];
@@ -7282,13 +7341,13 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         [[SGRQueueSession shared] setTrackURI:trackURI saved:!isSaved];
     }];
 
-    BOOL isDisliked = [[SGRQueueSession shared] isTrackDisliked:trackURI];
-    UIAction *dislikeAct = [UIAction actionWithTitle:isDisliked ? @"Remove Dislike" : @"Dislike"
-                                               image:[UIImage systemImageNamed:isDisliked ? @"hand.thumbsdown.fill" : @"hand.thumbsdown"]
-                                          identifier:nil
-                                             handler:^(__unused __kindof UIAction *action) {
-        [[SGRQueueSession shared] setTrackURI:trackURI disliked:!isDisliked];
-    }];
+    UIView *liveDislikeBtn = (!row && item == _currentItem) ? SGRPlayerInfoDislikeButton() : nil;
+    UIAction *dislikeAct = liveDislikeBtn ? [UIAction actionWithTitle:@"Hide Song"
+                                                                image:[UIImage systemImageNamed:@"xmark.circle"]
+                                                           identifier:nil
+                                                              handler:^(__unused __kindof UIAction *action) {
+        SGRActivate(liveDislikeBtn);
+    }] : nil;
 
     UIAction *playNextAct = [UIAction actionWithTitle:@"Play Next"
                                                 image:[UIImage systemImageNamed:@"text.line.first.and.arrowtriangle.forward"]
@@ -7316,7 +7375,8 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         }
     }];
 
-    UIMenu *topRowMenu = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[likeAct, dislikeAct, playNextAct, shareAct]];
+    NSArray<UIAction *> *topActions = dislikeAct ? @[likeAct, dislikeAct, playNextAct, shareAct] : @[likeAct, playNextAct, shareAct];
+    UIMenu *topRowMenu = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:topActions];
     if (@available(iOS 16.0, *)) {
         topRowMenu.preferredElementSize = UIMenuElementSizeMedium;
     }

@@ -370,3 +370,8 @@ void SGRPlayerShowLyricsSourcePanel(UIView *from);
 NSString *SGRPlayerSleepTimerSummary(BOOL *activeOut);
 // Builds the Sleep Timer UIMenu (with optional submenu title and post-selection callback).
 UIMenu *SGRPlayerSleepTimerMenu(NSString *title, void (^onChange)(void));
+
+// Posted when InformationElementsUnit lays out or updates trailing controls (Save, optional negative X).
+extern NSNotificationName const SGRPlayerInfoDidUpdateNotification;
+UIView *SGRPlayerInfoAddButton(void);
+UIView *SGRPlayerInfoDislikeButton(void);
