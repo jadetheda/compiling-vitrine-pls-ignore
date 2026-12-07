@@ -721,19 +721,49 @@ static UIView *trailingSource(NSArray<UIView *> *items) {
     return apartCount >= items.count ? nil : trail;
 }
 
+static BOOL isSearchIconView(UIView *live) {
+    if (!live) return NO;
+    Ivar ivar = class_getInstanceVariable(live.class, "icon");
+    if (!ivar) return NO;
+    const char *type = ivar_getTypeEncoding(ivar);
+    if (type && type[0] == '@') {
+        id icon = object_getIvar(live, ivar);
+        id name = [icon respondsToSelector:@selector(name)] ? [icon name] : nil;
+        return [name isKindOfClass:NSString.class] && [((NSString *)name).lowercaseString hasPrefix:@"search"];
+    }
+    ptrdiff_t heldOffset = ivar_getOffset(ivar);
+    if (heldOffset < 0 || (size_t)heldOffset + sizeof(void *) > class_getInstanceSize(live.class)) return NO;
+    void *shown = *(void **)((uint8_t *)(__bridge void *)live + heldOffset);
+    Class wrapperClass = NSClassFromString(@"SPTEncoreIcon");
+    if (!shown || !wrapperClass) return NO;
+    unsigned int count = 0;
+    Ivar *ivars = class_copyIvarList(wrapperClass, &count);
+    BOOL matched = NO;
+    size_t instanceSize = class_getInstanceSize(wrapperClass);
+    for (NSString *variant in @[@"search", @"searchActive"]) {
+        SEL selector = NSSelectorFromString(variant);
+        if (![wrapperClass respondsToSelector:selector]) continue;
+        id wrapper = ((id (*)(id, SEL))objc_msgSend)(wrapperClass, selector);
+        if (![wrapper isKindOfClass:wrapperClass]) continue;
+        for (unsigned int i = 0; i < count && !matched; i++) {
+            ptrdiff_t offset = ivar_getOffset(ivars[i]);
+            if (offset < 0 || (size_t)offset + sizeof(void *) > instanceSize) continue;
+            if (*(void **)((uint8_t *)(__bridge void *)wrapper + offset) == shown) matched = YES;
+        }
+        if (matched) break;
+    }
+    free(ivars);
+    return matched;
+}
+
 static UIView *autoSplitTrailingSource(NSArray<UIView *> *items) {
     if (items.count < 2) return nil;
     for (UIView *item in [items reverseObjectEnumerator]) {
+        if (isSearchIconView(iconIn(item))) return item;
         NSString *title = labelIn(item).text.lowercaseString;
         if ([title isEqualToString:@"search"]) return item;
         NSString *acc = item.accessibilityLabel.lowercaseString;
         if ([acc isEqualToString:@"search"]) return item;
-        UIView *live = iconIn(item);
-        Ivar ivar = live ? class_getInstanceVariable(live.class, "icon") : NULL;
-        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
-        id icon = (type && type[0] == '@') ? object_getIvar(live, ivar) : nil;
-        id name = [icon respondsToSelector:@selector(name)] ? [icon name] : nil;
-        if ([name isKindOfClass:NSString.class] && [((NSString *)name).lowercaseString hasPrefix:@"search"]) return item;
     }
     return items.lastObject;
 }

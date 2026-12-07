@@ -384,10 +384,12 @@ static UIView *platterIn(UIView *bar) {
             if (isLitCopy(v, self)) [litButtons addObject:v];
             else [buttons addObject:v];
         });
+        BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
         NSComparisonResult (^byX)(UIView *, UIView *) = ^NSComparisonResult(UIView *a, UIView *b) {
-            CGFloat ax = [self convertPoint:a.bounds.origin fromView:a].x;
-            CGFloat bx = [self convertPoint:b.bounds.origin fromView:b].x;
-            return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+            CGFloat ax = CGRectGetMidX([self convertRect:a.bounds fromView:a]);
+            CGFloat bx = CGRectGetMidX([self convertRect:b.bounds fromView:b]);
+            if (ax == bx) return NSOrderedSame;
+            return (rtl ? ax > bx : ax < bx) ? NSOrderedAscending : NSOrderedDescending;
         };
         [buttons sortUsingComparator:byX];
         [litButtons sortUsingComparator:byX];
@@ -743,23 +745,26 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
                 objc_setAssociatedObject(item, &kGlyphNamesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             } else {
                 id lit = activeVariantOf(icon);
+                NSString *litName = iconName(lit);
+                NSArray<NSString *> *glyphNames = name ? (litName ? @[name, litName] : @[name]) : nil;
                 if (activeMinimized) {
                     UIImage *image = drawGlyph(live, lit ?: icon, YES, YES);
                     if (image) {
                         UIImage *tinted = tintedGlyph(image, accent);
                         setGlyphs(item, tinted, tinted);
                         largeImage = image;
+                        objc_setAssociatedObject(item, &kGlyphNamesKey, glyphNames, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         drew = YES;
+                    } else {
+                        objc_setAssociatedObject(item, &kGlyphNamesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     }
-                    objc_setAssociatedObject(item, &kGlyphNamesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 } else {
                     UIImage *norm = drawGlyph(live, icon, NO, minimized);
                     UIImage *sel = drawGlyph(live, lit ?: icon, YES, minimized);
                     setGlyphs(item, norm, sel);
                     largeImage = norm;
-                    NSString *litName = iconName(lit);
                     if (item.image && item.selectedImage) {
-                        objc_setAssociatedObject(item, &kGlyphNamesKey, name ? (litName ? @[name, litName] : @[name]) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        objc_setAssociatedObject(item, &kGlyphNamesKey, glyphNames, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         drew = YES;
                     }
                 }
@@ -1482,7 +1487,12 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     // held the circle's one item, its platter a circle: "Your Library" stayed cut. So they are made a second time,
     // the platters now the full row's, and the names are whole all the way.
     [UIView performWithoutAnimation:^{
-        if (minimized && apartBar) ((SGRSystemTabBar *)apartBar).sources = nil;
+        if (minimized && apartBar) {
+            ((SGRSystemTabBar *)apartBar).sources = nil;
+            SGForEachView(apartBar, ^(UIView *v) {
+                if (isTabButton(v)) v.hidden = NO;
+            });
+        }
         syncBar(stockBar);
         [host layoutIfNeeded];
         if (!minimized) {
