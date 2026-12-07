@@ -157,9 +157,10 @@ static Class plainOuterSlotClass(void) {
 static void ensureOuterSlotHook(UIView *slot) {
     if (!slot) return;
     Class runtimeCls = object_getClass(slot);
+    Class plainCls = plainOuterSlotClass();
+    if (runtimeCls == plainCls) return;
     if (runtimeCls == UIView.class) {
-        Class subCls = plainOuterSlotClass();
-        if (subCls) object_setClass(slot, subCls);
+        if (plainCls) object_setClass(slot, plainCls);
         return;
     }
     Class cls = slot.class;
@@ -273,6 +274,9 @@ static void hideOuterControls(UIView *host, UIStackView *row) {
     UIView *play = SGRFindByIdentifier(host, @"SPTNowPlayingPlayButton", &kPlayKey);
     if (sg_hideOuter && arranged.count == 5 && play && [play isDescendantOfView:arranged[2]]) {
         setSlotHidden(arranged[0], YES);
+        for (NSUInteger i = 1; i <= 3; i++) {
+            setSlotHidden(arranged[i], NO);
+        }
         setSlotHidden(arranged[4], YES);
         spreadControls(host, row, arranged);
     } else {
