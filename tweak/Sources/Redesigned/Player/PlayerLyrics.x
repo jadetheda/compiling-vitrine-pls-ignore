@@ -468,16 +468,12 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     // The thumbnail takes the title's own leading edge, so the two line up down the page.
     CGFloat leading = title ? CGRectGetMinX(untransformed(title, host)) : CGRectGetMinX(area) + SGRSideMargin;
     l.cover = cover;
-<<<<<<< HEAD
     // Never over the header row: in an iPad's player column the nearest view as wide as the player is the whole
     // column, so the band began at its top and the thumbnail and title covered the header's buttons.
     UIView *header = sg_header.viewIfLoaded;
     CGFloat bandTop = CGRectGetMinY(area);
     if (header.window == host.window) bandTop = MAX(bandTop, CGRectGetMaxY(untransformed(header, host)));
-    l.thumb = CGRectMake(leading, bandTop + kThumbTop, kThumbSide, kThumbSide);
-=======
-    l.thumb = CGRectMake(leading, CGRectGetMinY(area) + thumbTop, thumbSide, thumbSide);
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
+    l.thumb = CGRectMake(leading, bandTop + thumbTop, thumbSide, thumbSide);
     // Beside the thumbnail when the title can be moved clear of it, under it when it cannot be found.
     CGFloat top = title ? CGRectGetMidY(l.thumb) - row.size.height / 2 : CGRectGetMaxY(l.thumb) + SGRGrid;
     l.lift = top - CGRectGetMinY(row);
@@ -667,9 +663,10 @@ static void setAwake(BOOL on, NSString *why) {
 // coming back. The switch is read at those changes: its page cannot be reached with the lyrics open.
 static void syncAwake(void) {
     // Every player state report lands here, most with the lyrics shut and nothing held.
-    if (!sg_open && !sg_awake) return;
+    BOOL lyricsOpen = (sg_inlineMode == SGRPlayerInlineModeLyrics);
+    if (!lyricsOpen && !sg_awake) return;
     SPTPlayerState *state = SGPlayerState();
-    NSString *why = !sg_open ? @"lyrics closed" : !SGEnabled(SGRKeyLyricsKeepAwake) ? @"switch off"
+    NSString *why = !lyricsOpen ? @"lyrics closed" : !SGEnabled(SGRKeyLyricsKeepAwake) ? @"switch off"
                   : !(state.isPlaying && !state.isPaused) ? @"paused"
                   : UIApplication.sharedApplication.applicationState != UIApplicationStateActive ? @"app not active" : nil;
     setAwake(why == nil, why);
@@ -1023,13 +1020,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         SGLog(@"redesign player: no artwork read yet, stage stays down");
         return;
     }
-<<<<<<< HEAD
-    if (!open) setAlone(NO, NO);
-    sg_open = open;
-    syncAwake();
-    SGRPlayerLyricsChanged();
-=======
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
+
 
     SGRPlayerLyricsOverlay *overlay = overlayIn(host);
     if (picture) overlay.cover.image = picture;
@@ -1042,6 +1033,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         SGRLyricsLayout oldL = layoutIn(host, prevMode);
         sg_inlineMode = targetMode;
         sg_moving = YES;
+        syncAwake();
         SGRPlayerLyricsChanged();
         SGRPlayerLandscapeModeChanged();
 
@@ -1171,6 +1163,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
     if (!open) setAlone(NO, NO);
     sg_inlineMode = targetMode;
+    syncAwake();
     SGRPlayerLandscapeModeChanged();
 
     // Dedicated Apple Music 0.40s (damping 0.85) matched-geometry spring for Queue Open & Close
@@ -1745,14 +1738,11 @@ static void durationUnitLaidOut(UIViewController *unit) {
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-<<<<<<< HEAD
     syncAwake();
-=======
     if (sg_inlineMode == SGRPlayerInlineModeQueue) {
         SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
         [overlay.existingQueue updateWithState:state];
     }
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
     // A pause brings the controls back and keeps them; playing again starts the clock.
     if (state.isPaused) {
         setAlone(NO, YES);

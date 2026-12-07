@@ -253,13 +253,10 @@ UIView *SGRPlayerEncoreGlyphIn(SGRGlyphButton *button, NSString *name);
 // The lyrics or the queue turn sideways with the phone onto a landscape screen of their own (PlayerLandscape.x). On
 // until switched off. Shown or put away by hand for the harness.
 #define SGRKeyLyricsLandscape @"spotifyglass.redesign.lyrics.landscape"
-<<<<<<< HEAD
 // The screen stays on while the lyrics are open and a song plays (PlayerLyrics.x). On until switched off. Applies when the
 // lyrics next open or the player next changes.
 #define SGRKeyLyricsKeepAwake @"spotifyglass.redesign.lyrics.keepAwake"
-=======
 #define SGRKeyQueueLandscape @"spotifyglass.redesign.queue.landscape"
->>>>>>> 48c481f5 (feat(player): Apple Music inline queue and edit mode polish)
 void SGRPlayerShowLandscape(BOOL show);
 // The playing track's lines came in, or turned out to be none: the landscape screen lays out for it.
 void SGRPlayerLandscapeLinesChanged(void);
