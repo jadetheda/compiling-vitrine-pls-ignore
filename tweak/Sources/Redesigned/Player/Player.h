@@ -372,3 +372,25 @@ UIMenu *SGRPlayerSleepTimerMenu(NSString *title, void (^onChange)(void));
 extern NSNotificationName const SGRPlayerInfoDidUpdateNotification;
 UIView *SGRPlayerInfoAddButton(void);
 UIView *SGRPlayerInfoDislikeButton(void);
+
+typedef struct {
+    BOOL valid;
+    CGFloat textLeft;
+    CGFloat textMaxRight;
+    CGRect titleFrame;
+    CGRect subtitleFrame;
+    BOOL hasAddButton;
+    CGPoint addButtonCenter;
+    BOOL hasDislikeButton;
+    CGPoint dislikeButtonCenter;
+} SGRPlayerInfoLayoutMetrics;
+
+// Reads live header geometry, fonts, colors, and trailing control centers from InformationElementsUnit
+// mapped into the 72pt Portrait Queue Now Playing card coordinate space.
+BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
+                                    UIFont * __autoreleasing *outTitleFont,
+                                    UIColor * __autoreleasing *outTitleColor,
+                                    UIFont * __autoreleasing *outSubtitleFont,
+                                    UIColor * __autoreleasing *outSubtitleColor);
+// Syncs live overlay.thumb and InformationElementsUnit visibility when Portrait Queue scrolls away from or returns to scrollY=0.
+void SGRPlayerSyncLiveHeaderForQueueScroll(BOOL atTopHome);
