@@ -3206,6 +3206,7 @@ static char kClearPromptDimKey;
 
     // Section 2B: Continue Playing Sticky Header & Rows
     UIView *_continueHeaderView;
+    UIControl *_continueContextControl;
     UILabel *_continueTitleLabel;
     UILabel *_continueSubtitleLabel;
     UILabel *_emptyQueuePromptLabel;
@@ -3719,7 +3720,13 @@ static char kClearPromptDimKey;
         [_pillsBarView addSubview:_pillButtons[i]];
     }
 
+    _continueContextControl = [[UIControl alloc] initWithFrame:CGRectZero];
+    _continueContextControl.backgroundColor = UIColor.clearColor;
+    [_continueContextControl addTarget:self action:@selector(handleContinueHeaderContextTap) forControlEvents:UIControlEventTouchUpInside];
+    [_continueHeaderView addSubview:_continueContextControl];
+
     _continueTitleLabel = [self createSectionTitleLabelWithText:@"Continue Playing"];
+    _continueTitleLabel.userInteractionEnabled = NO;
     [_continueHeaderView addSubview:_continueTitleLabel];
 
     _continueSubtitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -3727,6 +3734,7 @@ static char kClearPromptDimKey;
     _continueSubtitleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
     _continueSubtitleLabel.layer.compositingFilter = @"plusL";
     _continueSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _continueSubtitleLabel.userInteractionEnabled = NO;
     [_continueHeaderView addSubview:_continueSubtitleLabel];
 
     _continueClearButton = [self createSectionClearButtonWithAction:@selector(handleClearContinueTap)];
@@ -5320,8 +5328,13 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     CGFloat continueRightReserve = hasUserQueue
         ? (showContinueFallbackDone ? (doneW + 8.0) : 0.0)
         : (_isEditMode ? (doneW + 8.0 + clearW + 8.0) : (isDJ ? 180.0 : 60.0));
-    _continueTitleLabel.frame = CGRectMake(margin, separateSections ? 0.0 : 3.0, MAX(80.0, w - margin * 2.0 - continueRightReserve), separateSections ? 21.0 : 22.0);
-    _continueSubtitleLabel.frame = CGRectMake(margin, 20.2, w - margin * 2.0, 17.0);
+    CGFloat contContextW = MAX(80.0, w - margin * 2.0 - continueRightReserve);
+    _continueTitleLabel.frame = CGRectMake(margin, separateSections ? 0.0 : 3.0, contContextW, separateSections ? 21.0 : 22.0);
+    _continueSubtitleLabel.frame = CGRectMake(margin, 20.2, contContextW, 17.0);
+    _continueContextControl.frame = CGRectMake(margin, 0.0, contContextW, 38.0);
+    _continueContextControl.userInteractionEnabled = !_isEditMode;
+    _continueContextControl.accessibilityTraits = UIAccessibilityTraitButton;
+    _continueContextControl.accessibilityLabel = _continueSubtitleLabel.text.length ? [NSString stringWithFormat:@"Continue Playing, %@", _continueSubtitleLabel.text] : @"Continue Playing";
     if (!_activeAutoplayToggleAnimation && _activeDeleteAnimations == 0) {
         _continueSubtitleLabel.hidden = !separateSections || (_isEditMode && !hasUserQueue) || (!hasContinue || queueEmpty);
     }
@@ -6351,6 +6364,20 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     NSString *uri = _currentItem.artistURI ?: @"";
     if (!uri.length && track) {
         uri = SGRTrackArtistURI(track, nil);
+    }
+    if (!uri.length) return;
+    SGRPlayerMinimizeIfOpen();
+    SGOpenSpotifyURI([NSURL URLWithString:uri]);
+}
+
+- (void)handleContinueHeaderContextTap {
+    if (_isEditMode) return;
+    NSString *uri = [SGRQueueSession shared].activeContextURI ?: @"";
+    if (!uri.length) uri = SGURIString(SGPlayerState().contextURI);
+    if (!uri.length && _currentItem.albumURI.length) uri = _currentItem.albumURI;
+    if (!uri.length) {
+        SPTPlayerTrack *track = _currentItem.playerTrack ?: SGPlayerState().track;
+        if (track) uri = SGRTrackAlbumURI(track, nil, nil);
     }
     if (!uri.length) return;
     SGRPlayerMinimizeIfOpen();
