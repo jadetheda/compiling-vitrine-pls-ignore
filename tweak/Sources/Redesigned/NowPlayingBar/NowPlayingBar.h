@@ -28,7 +28,7 @@ typedef NS_ENUM(NSInteger, SGRBarArtworkShape) {
 #define SGRKeyBarArtworkShape @"spotifyglass.redesign.nowPlayingBar.artworkShape"
 
 // The bar's rows, the Mini player section of the Player page (Redesigned/Player/PlayerSettings.m):
-// Minimize on scroll (Redesigned/Navbar/Navbar.h), the device button in that
+// Apple Music style (Redesigned/Navbar/Navbar.h), the device button in that
 // row, and the device button hidden on the full card.
 NSArray<SGModRow *> *SGRNowPlayingBarRows(void);
 
@@ -45,9 +45,6 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host);
 void SGRNowPlayingBarFollowTabBar(void);
 // Restyle the real mini card after an interactive player open is cancelled.
 void SGRNowPlayingBarRestoreLegacyCard(void);
-// Interactive pre-minimize scroll progress (0 at rest, 1 at the minimize threshold): scales the expanded
-// bar card slightly down with the tab bar as the user gently scrolls down before crossing the threshold.
-void SGRNowPlayingBarSetScrollSquish(CGFloat progress);
 // The player's morph keeps the real tab bar where it is and drops Spotify's tab bar stand-in (BarTransition.x).
 void SGRTabBarStandInDropped(UIView *standIn);
 // How far the bar stands below where Spotify puts it, in the minimized tab bar's row; 0 with the tab bar expanded. The

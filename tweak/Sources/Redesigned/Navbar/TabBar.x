@@ -26,7 +26,7 @@ static inline BOOL SGRIsNavbarCompact(void) {
 }
 
 static inline BOOL SGRIsSandwichCompact(void) {
-    return SGRIsNavbarCompact();
+    return SGRIsNavbarCompact() || SGHidden(SGRKeyBarCompact);
 }
 
 static inline BOOL SGRIsBarAutoSplit(void) {

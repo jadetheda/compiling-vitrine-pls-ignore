@@ -42,11 +42,7 @@ static inline BOOL SGRIsBarCompact(void) {
 }
 
 static inline BOOL SGRIsSandwichCompact(void) {
-#ifdef SGRKeyNavbarCompact
     return SGRIsBarCompact() || SGHidden(SGRKeyNavbarCompact);
-#else
-    return SGRIsBarCompact();
-#endif
 }
 
 // Compact 48pt card styling applies whenever Compact mini player is on, or when minimized into a compact sandwich.
@@ -87,7 +83,6 @@ static __weak UIView *sg_progress;
 static __weak UIViewController *sg_container;
 // The container's view while it stands in the minimized tab bar's row, below the page that holds it.
 static __weak UIView *sg_inline;
-static CGFloat sg_scrollSquish;
 static BOOL sg_stylingBar;
 // The tab bar's moves under way (one can start before the last one ends), and the relayout owed to their end.
 static NSInteger sg_barMoves;
@@ -1173,38 +1168,13 @@ static BOOL edgesTo(UIView *bar, CGRect r, CGPoint origin) {
     return !CGRectIsNull(r) && setEdges(bar, CGRectGetMinX(r) - origin.x, CGRectGetMaxX(r) - origin.x);
 }
 
-// Under a slow downward scroll before crossing the minimize threshold, the mini player card compresses and
-// pulls slightly down toward the tab bar with physical rubber-band resistance alongside the tab bar.
+// Centers the 48 pt compact pill vertically inside Spotify's taller track when not docked inline.
 static CGAffineTransform uninlineTransform(UIView *bar) {
     BOOL compact = SGRIsEffectiveCompact();
     CGFloat trackH = bar ? MAX(0, bar.bounds.size.height - SGRNowPlayingStripHeight()) : 0;
     CGFloat dy = (compact && trackH > 48.0 && trackH <= 80.0) ? round((trackH - 48.0) / 2.0) : 0;
-    CGFloat r = (!sg_inline && sg_scrollSquish > 0) ? (sg_scrollSquish / (1.0 + 0.45 * sg_scrollSquish)) : 0;
-    CGFloat scale = 1.0 - 0.036 * r;
-    CGFloat totalDy = dy + 4.0 * r;
-    CGAffineTransform t = fabs(totalDy) > 0.01 ? CGAffineTransformMakeTranslation(0, totalDy) : CGAffineTransformIdentity;
-    if (r > 0.0005) {
-        t = CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale), t);
-    }
-    return t;
+    return fabs(dy) > 0.01 ? CGAffineTransformMakeTranslation(0, dy) : CGAffineTransformIdentity;
 }
-
-void SGRNowPlayingBarSetScrollSquish(CGFloat progress) {
-    progress = MIN(1.0, MAX(0.0, progress));
-    if (fabs(progress - sg_scrollSquish) < 0.001) return;
-    sg_scrollSquish = progress;
-    UIViewController *container = sg_container;
-    if (!container.isViewLoaded || sg_inline) return;
-    UIView *bar = container.childViewControllers.firstObject.viewIfLoaded;
-    CGAffineTransform rest = uninlineTransform(bar);
-    if (!CGAffineTransformEqualToTransform(container.view.transform, rest)) container.view.transform = rest;
-}
-
-@interface SGRBarSquishTarget : NSObject
-@end
-@implementation SGRBarSquishTarget
-+ (void)setScrollSquish:(CGFloat)progress { SGRNowPlayingBarSetScrollSquish(progress); }
-@end
 
 static void placeInline(UIViewController *container) {
     UIView *view = container.view;
@@ -1239,7 +1209,6 @@ static void placeInline(UIViewController *container) {
     CGAffineTransform move = CGAffineTransformMakeTranslation(0, CGRectGetMidY(slot) - origin.y - CGRectGetMidY(track));
     if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
     sg_inline = view;
-    sg_scrollSquish = 0;
     tuckExtras(bar, YES);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
