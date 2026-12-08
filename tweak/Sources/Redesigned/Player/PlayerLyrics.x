@@ -73,12 +73,6 @@ static CFTimeInterval sg_openQueuePendingUntil;
 static inline BOOL isStageOpen(void) {
     return sg_inlineMode != SGRPlayerInlineModeNone;
 }
-static BOOL queueUsesLiveHeader(void) {
-    if (sg_inlineMode != SGRPlayerInlineModeQueue || !sg_host) return NO;
-    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
-    SGRQueueView *q = overlay.existingQueue;
-    return (q && !q.landscapeMode && q.usingLivePlayerHeader);
-}
 static BOOL sg_moving;                      // the transition is in flight, so no layout pass may re-place it
 static BOOL sg_headerCenterHidden;          // center context title in sg_header hidden while visible in Continue Playing
 static BOOL sg_headerCenterAnimating;
@@ -98,7 +92,6 @@ SGRLyricsHide SGRLyricsHideMode(void) {
     return stored >= 0 ? stored : SGEnabled(SGRKeyLyricsAutoHide) ? SGRLyricsHideAll : SGRLyricsHideOff;
 }
 
-static BOOL isStageOpen(void);
 static BOOL queueUsesLiveHeader(void);
 
 // Alone, the lines leave the header row, the thumbnail and the title row where they are, the way the Music
@@ -257,6 +250,13 @@ static BOOL keepsTitle(void) {
 }
 
 @end
+
+static BOOL queueUsesLiveHeader(void) {
+    if (sg_inlineMode != SGRPlayerInlineModeQueue || !sg_host) return NO;
+    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
+    SGRQueueView *q = overlay.existingQueue;
+    return (q && !q.landscapeMode && q.usingLivePlayerHeader);
+}
 
 static SGRPlayerLyricsOverlay *ensureOverlayObject(UIView *host) {
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
