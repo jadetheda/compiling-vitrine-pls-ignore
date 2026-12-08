@@ -275,6 +275,7 @@ static void restyleCardContent(UIView *card, CGRect pillRect) {
             CGSize size = v.bounds.size;
             BOOL square = size.width >= 32 && size.width <= 48 && fabs(size.width - size.height) < 2;
             if (!square || SGFrameIn(v, card).origin.x > 36) return;
+            if (!compact && isCircle && v.layer.cornerRadius <= 0 && !objc_getAssociatedObject(v, &kArtLockKey)) return;
             foundView = v;
         });
     }
@@ -345,6 +346,14 @@ static void restyleCardContent(UIView *card, CGRect pillRect) {
             }
             if (ownedMask && progress.layer.mask == ownedMask) {
                 progress.layer.mask = nil;
+            }
+            if (showProgress) {
+                CGRect target = CGRectMake(52, card.bounds.size.height - 6, MAX(0, card.bounds.size.width - 160), 2);
+                if (!CGRectEqualToRect(progress.frame, target)) {
+                    progress.frame = target;
+                    [progress setNeedsLayout];
+                    [progress layoutIfNeeded];
+                }
             }
         } else if (progress.superview && !CGRectIsNull(pillRect) && pillRect.size.width > 1.0 && pillRect.size.height > 1.0) {
             CGSize pBounds = progress.bounds.size;
@@ -592,7 +601,9 @@ static SGRBarPlayWatcher *sg_barPlayWatcher;
 
 static void styleBarPlayButton(UIView *play) {
     if (!play) return;
-    SPTPlayerState *state = SGPlayerState();
+    BOOL useCustomGlyph = SGRIsEffectiveCompact() || SGRIsBarNextButtonEnabled();
+    SGRGlyphView *glyph = objc_getAssociatedObject(play, &kPlayGlyphKey);
+    if (!useCustomGlyph && !glyph) return;
     __block UIControl *control = [play isKindOfClass:UIControl.class] ? (UIControl *)play : nil;
     if (!control) {
         SGForEachView(play, ^(UIView *v) {
@@ -600,13 +611,26 @@ static void styleBarPlayButton(UIView *play) {
         });
     }
     UIView *host = control ?: play;
+    if (!useCustomGlyph) {
+        [glyph removeFromSuperview];
+        objc_setAssociatedObject(play, &kPlayGlyphKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGForEachView(host, ^(UIView *v) {
+            if (v == host) return;
+            if ([v isKindOfClass:UIImageView.class] || [NSStringFromClass(v.class) containsString:@"IconView"]) {
+                v.alpha = 1;
+            }
+        });
+        if (sg_barPlayView == play) sg_barPlayView = nil;
+        if (sg_barPlayGlyph == glyph) sg_barPlayGlyph = nil;
+        return;
+    }
+    SPTPlayerState *state = SGPlayerState();
     if (host.bounds.size.width < 1) {
         [UIView performWithoutAnimation:^{
             [play setNeedsLayout];
             [play layoutIfNeeded];
         }];
     }
-    SGRGlyphView *glyph = objc_getAssociatedObject(play, &kPlayGlyphKey);
     if (!glyph) {
         BOOL paused = state ? state.isPaused : YES;
         glyph = [[SGRGlyphView alloc] initWithSymbol:(paused ? @"play.fill" : @"pause.fill")
@@ -806,6 +830,16 @@ static UIImageView *makeSkipArrow(void) {
 static SGRBarNextButton *ensureNextButton(UIView *bar) {
     if (!bar) return nil;
     SGRBarNextButton *next = objc_getAssociatedObject(bar, &kNextButtonKey);
+    BOOL showNext = SGRIsBarNextButtonEnabled();
+    BOOL customPlay = SGRIsEffectiveCompact() || showNext;
+    if (!showNext && next) {
+        if (next.fallbackPlayView) next.fallbackPlayView.transform = CGAffineTransformIdentity;
+        [next removeFromSuperview];
+        objc_setAssociatedObject(bar, &kNextButtonKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (sg_barNextButton == next) sg_barNextButton = nil;
+        next = nil;
+    }
+    if (!showNext && !customPlay && !sg_barPlayGlyph) return nil;
     __block UIView *play = nil;
     SGForEachView(bar, ^(UIView *v) {
         if (!play && [v.accessibilityIdentifier isEqualToString:@"SPTNowPlayingPlayButton"]) play = v;
@@ -821,17 +855,14 @@ static SGRBarNextButton *ensureNextButton(UIView *bar) {
     }
     if (!play) return next;
     styleBarPlayButton(play);
+    if (!showNext) return nil;
 
     if (!next) {
         next = [SGRBarNextButton button];
         objc_setAssociatedObject(bar, &kNextButtonKey, next, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     sg_barNextButton = next;
-    BOOL showNext = SGRIsBarNextButtonEnabled();
-    if (!showNext) {
-        next.hidden = YES;
-        next.alpha = 0;
-    } else if (!next.hidden && ![next.layer animationForKey:@"opacity"]) {
+    if (!next.hidden && ![next.layer animationForKey:@"opacity"]) {
         [next updateAvailability:NO];
     }
 
@@ -988,6 +1019,7 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
 // so the text is read from them and drawn over them page by page. The page reads its own VoiceOver label.
 @interface SGRBarText : UIView
 @property (nonatomic, readonly) SGMarqueeLabel *title, *artists;
+@property (nonatomic) BOOL inRow;
 @end
 
 @implementation SGRBarText
@@ -1021,14 +1053,15 @@ static void tuckExtras(UIView *bar, BOOL tuck) {
         BOOL compact = SGRIsEffectiveCompact();
         UIColor *primary = SGRPrimary();
         if (![_title.textColor isEqual:primary]) _title.textColor = primary;
-        UIColor *artistColor = SGRIncreaseContrast() ? SGRSecondary() : artistGray;
+        UIColor *artistColor = (compact && !SGRIncreaseContrast()) ? artistGray : SGRSecondary();
         if (![_artists.textColor isEqual:artistColor]) _artists.textColor = artistColor;
         UIFont *titleFont = compact ? compactTitleFont : SGRFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
         UIFont *artistsFont = compact ? compactArtistsFont : SGRFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryLarge);
         if (_title.font != titleFont && ![_title.font isEqual:titleFont]) _title.font = titleFont;
         if (_artists.font != artistsFont && ![_artists.font isEqual:artistsFont]) _artists.font = artistsFont;
         CGFloat titleHeight = ceil(_title.font.lineHeight), artistsHeight = ceil(_artists.font.lineHeight);
-        BOOL two = _artists.text.length > 0;
+        // Outside compact mode the minimized row keeps the title alone, matching upstream.
+        BOOL two = (compact || !_inRow) && _artists.text.length > 0;
         // The lines share 1.5pt of their leading in compact (~14.5pt baseline-to-baseline), 2pt normally.
         CGFloat shared = compact ? 1.5 : 2.0;
         CGFloat totalH = titleHeight + (two ? artistsHeight - shared : 0);
@@ -1129,6 +1162,7 @@ static void placeText(UIView *page) {
         if (!CGRectEqualToRect(text.frame, frame)) text.frame = frame;
         text.title.text = title;
         text.artists.text = artists ?: @"";
+        text.inRow = sg_inline != nil;
         // Every pass: the artists can come in after the title.
         [text setNeedsLayout];
         [text layoutIfNeeded];
