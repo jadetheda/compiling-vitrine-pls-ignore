@@ -4513,7 +4513,7 @@ static char kClearPromptDimKey;
     if (self.bounds.size.width >= 100.0 && self.bounds.size.height >= 100.0) {
         _didSetInitialOffset = YES;
         _scrollView.contentInset = UIEdgeInsetsMake([self historyTotalHeight], 0.0, 36.0, 0.0);
-        _scrollView.contentOffset = CGPointZero;
+        [_scrollView setContentOffset:CGPointZero animated:NO];
         _hasPendingScrollOffset = NO;
         [self updateStickyHeadersAndClipping];
     }
@@ -7699,7 +7699,7 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         [animator addCompletion:performAction];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), performAction);
     } else {
-        dispatch_async(dispatch_get_main_queue(), performAction);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), performAction);
     }
 }
 

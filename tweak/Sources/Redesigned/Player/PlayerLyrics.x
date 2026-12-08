@@ -613,7 +613,8 @@ static UILabel *findPrimaryLabelIn(UIView *view) {
         if (![sub isKindOfClass:UILabel.class] || sub.hidden || sub.alpha < 0.01) return;
         UILabel *lbl = (UILabel *)sub;
         if ([lbl.text isEqualToString:@"E"] && lbl.bounds.size.width < 18.0) return;
-        if (!best || lbl.font.pointSize > best.font.pointSize || lbl.bounds.size.width > best.bounds.size.width) {
+        if (!best || lbl.font.pointSize > best.font.pointSize + 0.1 ||
+            (fabs(lbl.font.pointSize - best.font.pointSize) <= 0.1 && lbl.bounds.size.width > best.bounds.size.width)) {
             best = lbl;
         }
     });
@@ -629,7 +630,7 @@ BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
     UIView *host = sg_host;
     UIView *info = sg_info.viewIfLoaded;
     UIView *titleEl = sg_titleElement;
-    if (!host || !info || !titleEl) return NO;
+    if (!host || !info || !titleEl || ![titleEl isDescendantOfView:info]) return NO;
     SGRLyricsLayout l = layoutIn(host, SGRPlayerInlineModeQueue);
     if (!l.ok) return NO;
 
@@ -644,7 +645,7 @@ BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
     UIView *banBtn = SGRPlayerInfoDislikeButton();
     BOOL hasAdd = NO;
     CGPoint addCenter = CGPointZero;
-    if (addBtn) {
+    if (addBtn && [addBtn isDescendantOfView:info]) {
         CGRect r = [info convertRect:addBtn.bounds fromView:addBtn];
         if (r.size.width >= 12.0 && r.size.height >= 12.0) {
             hasAdd = YES;
@@ -653,7 +654,7 @@ BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
     }
     BOOL hasBan = NO;
     CGPoint banCenter = CGPointZero;
-    if (banBtn) {
+    if (banBtn && [banBtn isDescendantOfView:info]) {
         CGRect r = [info convertRect:banBtn.bounds fromView:banBtn];
         if (r.size.width >= 12.0 && r.size.height >= 12.0) {
             hasBan = YES;
@@ -672,12 +673,12 @@ BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
     UILabel *sLabel = findPrimaryLabelIn(subView);
 
     CGRect titleFrame = CGRectMake(textLeft, 14.0, availW, 25.0);
-    if (titleView && titleView.bounds.size.height >= 12.0) {
+    if (titleView && [titleView isDescendantOfView:info] && titleView.bounds.size.height >= 12.0) {
         CGRect r = [info convertRect:titleView.bounds fromView:titleView];
         titleFrame = CGRectMake(textLeft, r.origin.y + dyToHeaderTop, availW, r.size.height);
     }
     CGRect subFrame = CGRectMake(textLeft, CGRectGetMaxY(titleFrame) + 1.0, availW, 19.0);
-    if (subView && subView.bounds.size.height >= 10.0) {
+    if (subView && [subView isDescendantOfView:info] && subView.bounds.size.height >= 10.0) {
         CGRect r = [info convertRect:subView.bounds fromView:subView];
         subFrame = CGRectMake(textLeft, r.origin.y + dyToHeaderTop, availW, r.size.height);
     }
