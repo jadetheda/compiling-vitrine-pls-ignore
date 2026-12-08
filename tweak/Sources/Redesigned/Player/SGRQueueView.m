@@ -3657,7 +3657,7 @@ static char kClearPromptDimKey;
     [_npDislikeButton addTarget:self action:@selector(handleNowPlayingDislikeTap) forControlEvents:UIControlEventTouchUpInside];
     [_npDetailsView addSubview:_npDislikeButton];
 
-    // Spotify checkmark UI icon sized to match Apple Music's Now Playing star (22pt visual span)
+    // Spotify checkmark UI icon sized to match Apple Music's Now Playing star (~24pt visual span)
     _npStarButton = [UIButton buttonWithType:UIButtonTypeCustom];
     _npStarButton.backgroundColor = UIColor.clearColor;
     [_npStarButton addTarget:self action:@selector(handleNowPlayingStarTap) forControlEvents:UIControlEventTouchUpInside];
@@ -4762,15 +4762,14 @@ static char kClearPromptDimKey;
 
 static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     BOOL plain = SGRPlainCheckOn();
-    if (plain) {
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:(isSaved ? UIImageSymbolWeightBold : UIImageSymbolWeightMedium)];
-        NSString *sym = isSaved ? @"checkmark" : @"plus";
-        UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
-        return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
-    }
-    // 21.5pt circled SF Symbol renders ~24pt diameter matching Spotify's live AddToButton and Apple Music's star span
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:21.5 weight:(isSaved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular)];
-    NSString *sym = isSaved ? @"checkmark.circle.fill" : @"plus.circle";
+    CGFloat ptSize = plain ? 20.0 : 21.5;
+    UIImageSymbolWeight weight = plain
+        ? (isSaved ? UIImageSymbolWeightBold : UIImageSymbolWeightMedium)
+        : (isSaved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular);
+    NSString *sym = plain
+        ? (isSaved ? @"checkmark" : @"plus")
+        : (isSaved ? @"checkmark.circle.fill" : @"plus.circle");
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:ptSize weight:weight];
     UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
     return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
 }
