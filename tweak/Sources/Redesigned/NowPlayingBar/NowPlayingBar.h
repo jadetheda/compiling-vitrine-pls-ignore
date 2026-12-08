@@ -42,6 +42,7 @@ UIView *SGRNowPlayingBarGlassPane(void);
 CGRect SGRNowPlayingArtworkFrameIn(UIView *host);
 // Corner radius for card artwork of `width`, matching the mini player's selected artwork shape.
 CGFloat SGRNowPlayingArtworkCornerRadius(CGFloat width);
+void SGRNowPlayingBarSetScrollSquish(CGFloat progress);
 // Lays the bar out again at once, into the minimized tab bar's slot or back above the bar
 // (Navbar.h's SGRTabBarInlineSlot); TabBar.x calls it inside its own animation.
 void SGRNowPlayingBarFollowTabBar(void);

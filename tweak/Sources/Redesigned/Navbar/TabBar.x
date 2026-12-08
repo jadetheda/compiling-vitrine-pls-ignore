@@ -42,6 +42,7 @@ static CGRect sg_glassRow = {{INFINITY, INFINITY}, {0, 0}};
 static CGRect sg_inlineSlot = {{INFINITY, INFINITY}, {0, 0}};
 // See "minimized". sg_keepApart holds the second bar on screen while the main one grows back under it.
 static BOOL sg_minimized, sg_minimizedTarget, sg_keepApart, sg_transitioning;
+static CGFloat sg_scrollSquish;
 
 @interface SGRSystemTabBar : UITabBar <UITabBarDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIView *stockBar;
@@ -1011,6 +1012,7 @@ void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
     NSUInteger request = ++sg_request;
     sg_minimizedTarget = minimized;
     if (!animated) {
+        sg_scrollSquish = 0;
         [UIView performWithoutAnimation:^{ applyMinimized(minimized, NO); }];
         return;
     }
@@ -1021,6 +1023,47 @@ void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (request == sg_request) applyMinimized(minimized, YES);
     });
+}
+
+// Interactive pre-minimize scroll compression with physical rubber-band resistance: gently dragging down
+// before crossing the minimize threshold proportionally compresses both the mini player card and the tab bar.
+static const CGFloat kScrollSquishScale = 0.036;
+static const CGFloat kScrollSquishDrop = 2.5;
+
+static CGFloat rubberBandSquish(CGFloat progress) {
+    if (progress <= 0) return 0;
+    return progress / (1.0 + 0.45 * progress);
+}
+
+static void applyScrollSquish(UIView *host, CGFloat progress) {
+    CGFloat r = (!sg_minimized && progress > 0) ? rubberBandSquish(progress) : 0;
+    CGFloat scale = 1.0 - kScrollSquishScale * r;
+    CGFloat dy = kScrollSquishDrop * r;
+    CGAffineTransform transform = r > 0.0005
+        ? CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale), CGAffineTransformMakeTranslation(0, dy))
+        : CGAffineTransformIdentity;
+    if (host && !CGAffineTransformEqualToTransform(host.transform, transform)) {
+        host.transform = transform;
+    }
+}
+
+void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated) {
+    if (SGRLegacyTabBarOn()) return;
+    progress = MIN(1.0, MAX(0.0, progress));
+    if (sg_minimized) progress = 0;
+    if (fabs(progress - sg_scrollSquish) < 0.001) return;
+    sg_scrollSquish = progress;
+    UIView *stockBar = sg_stockBar;
+    UIView *host = stockBar ? objc_getAssociatedObject(stockBar, &kHostKey) : nil;
+    void (^apply)(void) = ^{
+        applyScrollSquish(host, progress);
+        SGRNowPlayingBarSetScrollSquish(progress);
+    };
+    if (animated && host.window) {
+        SGRAnimate(SGRIsSandwichCompact() ? SGRMotionCompactBar : SGRMotionBar, apply, nil);
+    } else {
+        [UIView performWithoutAnimation:apply];
+    }
 }
 
 #pragma mark - one move
@@ -1427,7 +1470,12 @@ static void setMinimized(BOOL minimized, BOOL animated) {
             syncBar(stockBar);
             [host layoutIfNeeded];
         }
-        if (!animated) SGRNowPlayingBarFollowTabBar();
+        if (!animated) {
+            sg_scrollSquish = 0;
+            applyScrollSquish(host, 0);
+            SGRNowPlayingBarSetScrollSquish(0);
+            SGRNowPlayingBarFollowTabBar();
+        }
     }];
     if (!animated) {
         sg_transitioning = NO;
@@ -1440,6 +1488,9 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     NSString *apartName = trailItem.accessibilityLabel ?: trailItem.title;
     BOOL splitTransition = !hasPermanentSplit && (minimized ? willAutoSplit : wasShowingApart);
     moveFrom(host, before, bar, apartName, splitTransition, ^{
+        sg_scrollSquish = 0;
+        applyScrollSquish(host, 0);
+        SGRNowPlayingBarSetScrollSquish(0);
         SGRNowPlayingBarFollowTabBar();
     }, ^(BOOL finished) {
         SGRNowPlayingBarMoving(NO);
