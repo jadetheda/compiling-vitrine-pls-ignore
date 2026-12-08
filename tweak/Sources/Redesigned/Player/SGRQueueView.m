@@ -3154,7 +3154,7 @@ static inline BOOL SGRIsDJSession(void) {
     return NO;
 }
 
-@interface SGRQueueView () <UIScrollViewDelegate, SGRQueueRowViewDelegate, UIContextMenuInteractionDelegate>
+@interface SGRQueueView () <UIScrollViewDelegate, SGRQueueRowViewDelegate, UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate>
 @end
 
 @interface SGRQueuePassThroughView : UIView
@@ -3188,6 +3188,7 @@ static char kClearPromptDimKey;
     UIView *_nowPlayingClipView;
     CAGradientLayer *_nowPlayingTopFadeMask;
     UIView *_nowPlayingCard;
+    SGRShadowPlate *_npArtShadow;
     UIImageView *_npArtView;
     UIView *_npDetailsView;
     SGMarqueeLabel *_npTitleLabel;
@@ -3195,6 +3196,7 @@ static char kClearPromptDimKey;
     UIButton *_npDislikeButton;
     UIButton *_npStarButton;
     UIButton *_npMoreButton;
+    UITapGestureRecognizer *_npCardTap;
 
     // 4-Pill Playback Mode Bar (Pinned at top of viewport when scrolling)
     UIView *_pillsBarView;
@@ -3253,6 +3255,8 @@ static char kClearPromptDimKey;
     NSString *_lastStateFingerprint;
     BOOL _lastRenderedShuffling;
     BOOL _transitionArtHidden;
+    BOOL _usingLivePlayerHeader;
+    CGFloat _headerOpacity;
 
     // Cached Pill Render Size & Refresh Timer
     CGSize _lastPillRenderSize;
@@ -3323,6 +3327,7 @@ static char kClearPromptDimKey;
 
 @synthesize portraitSideMargin = _portraitSideMargin;
 @synthesize landscapeMode = _landscapeMode;
+@synthesize usingLivePlayerHeader = _usingLivePlayerHeader;
 
 + (void)startSessionIfNeeded {
     [SGRQueueSession shared];
@@ -3349,6 +3354,7 @@ static char kClearPromptDimKey;
     if (_didSetInitialOffset && _scrollView) {
         [self applyHistoryInsetPreservingOffset];
     }
+    [self syncLivePlayerHeaderMode];
     [self updatePlaybackPillsWithState:SGPlayerState()];
     [self updateNowPlayingCardWithItem:_currentItem subtitle:[SGRQueueSession shared].contextSubtitle];
     [self updatePillTimerForVisibility];
@@ -3375,6 +3381,7 @@ static char kClearPromptDimKey;
     _dyingContinueRows = [NSMutableArray array];
     _dyingRemoveRows = [NSMutableArray array];
     _lastRenderedAutoplayOn = SGFlag(SGRKeyQueueAutoplay, YES);
+    _headerOpacity = 1.0;
     _selectedItemKeys = [NSMutableSet set];
     _emptyPromptConfiguredMode = -1;
 
@@ -3588,12 +3595,11 @@ static char kClearPromptDimKey;
     _historyClearButton.accessibilityLabel = @"Clear History";
     [_historyHeaderView addSubview:_historyClearButton];
 
-    // 4. Section 1: Now Playing Card inside top-clipped plane (feathered top fade over artwork)
+    // 4. Section 1: Now Playing Card inside top-clipped plane (feathered top fade when scrolled)
     _nowPlayingClipView = [[UIView alloc] initWithFrame:CGRectZero];
-    _nowPlayingClipView.clipsToBounds = YES;
+    _nowPlayingClipView.clipsToBounds = NO;
     _nowPlayingClipView.backgroundColor = UIColor.clearColor;
     _nowPlayingTopFadeMask = [self createSectionTopFadeMask];
-    _nowPlayingClipView.layer.mask = _nowPlayingTopFadeMask;
     [_scrollView addSubview:_nowPlayingClipView];
 
     _nowPlayingCard = [[UIView alloc] initWithFrame:CGRectZero];
@@ -3601,7 +3607,18 @@ static char kClearPromptDimKey;
     UIContextMenuInteraction *npCardMenu = [[UIContextMenuInteraction alloc] initWithDelegate:self];
     _npCardMenu = npCardMenu;
     [_nowPlayingCard addInteraction:npCardMenu];
+    _npCardTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleNowPlayingCardTap:)];
+    _npCardTap.delegate = self;
+    _npCardTap.cancelsTouchesInView = NO;
+    [_nowPlayingCard addGestureRecognizer:_npCardTap];
     [_nowPlayingClipView addSubview:_nowPlayingCard];
+
+    _npArtShadow = [[SGRShadowPlate alloc] initWithFrame:CGRectMake(kSideMargin, 0.0, 72.0, 72.0)];
+    _npArtShadow.cornerRadius = SGRRadiusCover;
+    _npArtShadow.layer.shadowRadius = 7.5;
+    _npArtShadow.layer.shadowOffset = CGSizeMake(0.0, 2.8);
+    _npArtShadow.layer.shadowOpacity = 0.45;
+    [_nowPlayingCard addSubview:_npArtShadow];
 
     _npArtView = [[UIImageView alloc] initWithFrame:CGRectMake(kSideMargin, 0.0, 72.0, 72.0)];
     _npArtView.contentMode = UIViewContentModeScaleAspectFill;
@@ -4551,12 +4568,29 @@ static char kClearPromptDimKey;
     }
 }
 
+- (void)syncLivePlayerHeaderMode {
+    BOOL nextLive = (!_landscapeMode && !_transitionArtHidden && _scrollView != nil && fabs(_scrollView.contentOffset.y) <= 0.5);
+    _usingLivePlayerHeader = nextLive;
+    if (nextLive) {
+        _npArtView.alpha = 0.0;
+        _npArtShadow.alpha = 0.0;
+        _npDetailsView.alpha = 0.0;
+    } else {
+        _npArtView.alpha = _transitionArtHidden ? 0.0 : 1.0;
+        _npArtShadow.alpha = _transitionArtHidden ? 0.0 : 1.0;
+        _npDetailsView.alpha = _headerOpacity;
+    }
+    if (!_landscapeMode && self.window != nil && !self.hidden) {
+        SGRPlayerSyncLiveHeaderForQueueScroll(nextLive);
+    }
+}
+
 - (void)setTransitionArtworkHidden:(BOOL)hidden {
     _transitionArtHidden = hidden;
-    _npArtView.alpha = hidden ? 0.0 : 1.0;
     if (hidden && _clearPromptOverlay && !_clearPromptOverlay.hidden) {
         [self hideClearPromptImmediately];
     }
+    [self syncLivePlayerHeaderMode];
 }
 
 - (void)setListSlideOffset:(CGFloat)listOffsetY {
@@ -4583,13 +4617,15 @@ static char kClearPromptDimKey;
 }
 
 - (void)setHeaderOpacity:(CGFloat)headerOpacity {
-    _npDetailsView.alpha = headerOpacity;
+    _headerOpacity = headerOpacity;
+    _npDetailsView.alpha = _usingLivePlayerHeader ? 0.0 : headerOpacity;
 }
 
 - (void)setContentSlideOffset:(CGFloat)offsetY opacity:(CGFloat)opacity {
     [self setHeaderOpacity:opacity];
     [self setListSlideOffset:offsetY];
     [self setListOpacity:opacity];
+    [self syncLivePlayerHeaderMode];
 }
 
 - (BOOL)isNowPlayingArtworkFullyVisible {
@@ -4732,8 +4768,8 @@ static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
         UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
         return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
     }
-    // 20.0pt circled SF Symbol renders ~22pt diameter matching Apple Music's 22x21pt star
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:(isSaved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular)];
+    // 21.5pt circled SF Symbol renders ~24pt diameter matching Spotify's live AddToButton and Apple Music's star span
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:21.5 weight:(isSaved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular)];
     NSString *sym = isSaved ? @"checkmark.circle.fill" : @"plus.circle";
     UIColor *tint = isSaved ? SGRPlayerCurrentAccent() : UIColor.whiteColor;
     return [[UIImage systemImageNamed:sym withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
@@ -4797,6 +4833,22 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 - (void)handlePlayerInfoUpdated:(__unused NSNotification *)note {
     if (self.hidden || !self.window) return;
     [self updateNowPlayingSaveStateOnly];
+    if (!_landscapeMode) {
+        SGRPlayerInfoLayoutMetrics m = {0};
+        UIFont *tFont = nil, *sFont = nil;
+        UIColor *tColor = nil, *sColor = nil;
+        if (SGRPlayerReadInfoLayoutMetrics(&m, &tFont, &tColor, &sFont, &sColor) && m.valid) {
+            BOOL changed = !CGRectEqualToRect(_npTitleLabel.frame, m.titleFrame)
+                        || !CGRectEqualToRect(_npArtistLabel.frame, m.subtitleFrame)
+                        || (tFont && ![_npTitleLabel.font isEqual:tFont])
+                        || (sFont && ![_npArtistLabel.font isEqual:sFont])
+                        || (m.hasAddButton && hypot(_npStarButton.center.x - m.addButtonCenter.x, _npStarButton.center.y - m.addButtonCenter.y) > 0.5)
+                        || (m.hasDislikeButton && hypot(_npDislikeButton.center.x - m.dislikeButtonCenter.x, _npDislikeButton.center.y - m.dislikeButtonCenter.y) > 0.5);
+            if (changed) {
+                [self setNeedsLayout];
+            }
+        }
+    }
 }
 
 - (void)updateNowPlayingSaveStateOnly {
@@ -4898,7 +4950,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
             });
         }
     }
-    _npArtView.alpha = _transitionArtHidden ? 0.0 : 1.0;
+    [self syncLivePlayerHeaderMode];
 }
 
 - (void)reconcileStaticSectionItems:(NSArray<SGRQueueItem *> *)items
@@ -5246,17 +5298,34 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     _scrollView.frame = _viewportClipView.bounds;
     _scrollView.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, _landscapeMode ? 18.0 : 0.0);
 
-    // Section 1: Now Playing Card subviews (Portrait matches sg_info trailing controls: optional X + Save button; Landscape adds ...)
+    // Section 1: Now Playing Card subviews (Portrait mirrors sg_info's exact live geometry, fonts & controls; Landscape keeps compact layout)
     _npArtView.hidden = _landscapeMode;
     _npArtView.frame = CGRectMake(margin, 0.0, 72.0, 72.0);
+    _npArtShadow.hidden = _landscapeMode;
+    _npArtShadow.frame = _npArtView.frame;
     _npDetailsView.bounds = CGRectMake(0.0, 0.0, w, 72.0);
     _npDetailsView.center = CGPointMake(w * 0.5, 36.0);
+
+    SGRPlayerInfoLayoutMetrics infoMetrics = {0};
+    UIFont *liveTitleFont = nil, *liveSubtitleFont = nil;
+    UIColor *liveTitleColor = nil, *liveSubtitleColor = nil;
+    if (!_landscapeMode) {
+        SGRPlayerReadInfoLayoutMetrics(&infoMetrics, &liveTitleFont, &liveTitleColor, &liveSubtitleFont, &liveSubtitleColor);
+    }
+
     CGFloat moreW = 44.0;
     CGFloat starW = 44.0;
     CGFloat moreCenterX = w - margin - 17.0;
-    CGFloat starCenterX = _landscapeMode ? (w - margin - 64.67) : (w - margin - 14.0);
-    CGFloat dislikeCenterX = starCenterX - 38.0;
-    CGFloat npBtnCenterY = _landscapeMode ? 22.83 : 36.0;
+    CGFloat starCenterX = _landscapeMode
+        ? (w - margin - 64.67)
+        : ((infoMetrics.valid && infoMetrics.hasAddButton) ? infoMetrics.addButtonCenter.x : (w - margin - 14.0));
+    CGFloat dislikeCenterX = (!_landscapeMode && infoMetrics.valid && infoMetrics.hasDislikeButton)
+        ? infoMetrics.dislikeButtonCenter.x
+        : (starCenterX - 38.0);
+    CGFloat npBtnCenterY = _landscapeMode
+        ? 22.83
+        : ((infoMetrics.valid && infoMetrics.hasAddButton) ? infoMetrics.addButtonCenter.y : 36.0);
+
     _npMoreButton.hidden = !_landscapeMode;
     _npMoreButton.bounds = CGRectMake(0.0, 0.0, moreW, moreW);
     _npMoreButton.center = CGPointMake(moreCenterX, npBtnCenterY);
@@ -5265,16 +5334,37 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     _npDislikeButton.bounds = CGRectMake(0.0, 0.0, starW, starW);
     _npDislikeButton.center = CGPointMake(dislikeCenterX, npBtnCenterY);
 
-    CGFloat npTextLeft = _landscapeMode ? margin : (margin + 72.0 + 16.0);
-    CGFloat leadingBtnCenterX = !_npDislikeButton.hidden ? dislikeCenterX : starCenterX;
-    CGFloat npMaxRight = leadingBtnCenterX - 18.0;
-    CGFloat npAvailW = MAX(40.0, npMaxRight - npTextLeft);
-    CGFloat titleY = _landscapeMode ? 1.2 : 16.0;
-    CGFloat titleH = 21.0;
-    CGFloat artistY = _landscapeMode ? 24.0 : 38.5;
-    CGFloat artistH = 19.0;
-    _npTitleLabel.frame = CGRectMake(npTextLeft, titleY, npAvailW, titleH);
-    _npArtistLabel.frame = CGRectMake(npTextLeft, artistY, npAvailW, artistH);
+    if (!_landscapeMode && infoMetrics.valid) {
+        _npTitleLabel.font = liveTitleFont ?: SGRQueueFont(20.0, UIFontWeightBold);
+        _npTitleLabel.textColor = liveTitleColor ?: UIColor.whiteColor;
+        _npArtistLabel.font = liveSubtitleFont ?: SGRQueueFont(15.0, UIFontWeightRegular);
+        _npArtistLabel.textColor = liveSubtitleColor ?: [UIColor colorWithWhite:1.0 alpha:0.65];
+        _npArtistLabel.layer.compositingFilter = nil;
+        _npTitleLabel.frame = infoMetrics.titleFrame;
+        _npArtistLabel.frame = infoMetrics.subtitleFrame;
+    } else if (!_landscapeMode) {
+        CGFloat npTextLeft = margin + 72.0 + 16.0;
+        CGFloat leadingBtnCenterX = !_npDislikeButton.hidden ? dislikeCenterX : starCenterX;
+        CGFloat npAvailW = MAX(40.0, (leadingBtnCenterX - 18.0) - npTextLeft);
+        _npTitleLabel.font = SGRQueueFont(20.0, UIFontWeightBold);
+        _npTitleLabel.textColor = UIColor.whiteColor;
+        _npArtistLabel.font = SGRQueueFont(15.0, UIFontWeightRegular);
+        _npArtistLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+        _npArtistLabel.layer.compositingFilter = nil;
+        _npTitleLabel.frame = CGRectMake(npTextLeft, 14.0, npAvailW, 25.0);
+        _npArtistLabel.frame = CGRectMake(npTextLeft, 40.0, npAvailW, 19.0);
+    } else {
+        CGFloat npTextLeft = margin;
+        CGFloat leadingBtnCenterX = !_npDislikeButton.hidden ? dislikeCenterX : starCenterX;
+        CGFloat npAvailW = MAX(40.0, (leadingBtnCenterX - 18.0) - npTextLeft);
+        _npTitleLabel.font = SGRQueueFont(17.0, UIFontWeightSemibold);
+        _npTitleLabel.textColor = UIColor.whiteColor;
+        _npArtistLabel.font = SGRQueueFont(15.0, UIFontWeightRegular);
+        _npArtistLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.62];
+        _npArtistLabel.layer.compositingFilter = @"plusL";
+        _npTitleLabel.frame = CGRectMake(npTextLeft, 1.2, npAvailW, 21.0);
+        _npArtistLabel.frame = CGRectMake(npTextLeft, 24.0, npAvailW, 19.0);
+    }
 
     // Section 2 Header subviews: pills stretched evenly across [margin .. w - margin] + Continue Playing title & subtitle
     NSArray<NSNumber *> *activeSlots = [self activePillSlots];
@@ -5600,7 +5690,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         _queueRowsContainerView.frame = CGRectMake(0.0, rowsStartY - contClipTop, w, rowCountForClip * kQueueRowPitch);
     }
 
-    // 3. Section 1: Now Playing Card clipped strictly between top clip plane and rising pill bar / header
+    // 3. Section 1: Now Playing Card clipped strictly when scrolled up under pinned pill bar; unclipped at/below scrollY=0 so drop shadow is preserved
     CGFloat topPinnedBoundary = hasPills ? pillsPinDocY : subHeaderPinTop;
     CGFloat npClipTopDocY = (scrollY > 0.0) ? (scrollY + pinOffset) : 0.0;
     CGFloat npClipBottomDocY = MIN(kNowPlayingDocY + kNowPlayingHeight, topPinnedBoundary);
@@ -5608,8 +5698,15 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     _nowPlayingClipView.frame = CGRectMake(0.0, npClipTopDocY, w, npClipH);
     _nowPlayingClipView.hidden = (npClipH <= 0.5);
     _nowPlayingCard.frame = CGRectMake(0.0, kNowPlayingDocY - npClipTopDocY, w, kNowPlayingHeight);
-    CGFloat npFadeH = (scrollY > 0.0) ? MIN((_landscapeMode ? 10.0 : 14.0), scrollY) : 0.0;
-    [self updateTopFadeMask:_nowPlayingTopFadeMask forBounds:_nowPlayingClipView.bounds fadeHeight:npFadeH];
+    BOOL needsNPClip = (scrollY > 0.5 || npClipBottomDocY < kNowPlayingDocY + kNowPlayingHeight - 0.5);
+    _nowPlayingClipView.clipsToBounds = needsNPClip;
+    CGFloat npFadeH = (scrollY > 0.5) ? MIN((_landscapeMode ? 10.0 : 14.0), scrollY - 0.5) : 0.0;
+    if (npFadeH > 0.05) {
+        _nowPlayingClipView.layer.mask = _nowPlayingTopFadeMask;
+        [self updateTopFadeMask:_nowPlayingTopFadeMask forBounds:_nowPlayingClipView.bounds fadeHeight:npFadeH];
+    } else {
+        _nowPlayingClipView.layer.mask = nil;
+    }
 
     // 4. Section 0: History Sticky Header & Feathered Row Clip
     if (histH > 0.0 && scrollY < -0.5) {
@@ -5633,6 +5730,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         _historyHeaderView.hidden = YES;
         _historyRowsClipView.hidden = YES;
     }
+    [self syncLivePlayerHeaderMode];
     if (!_landscapeMode && self.window != nil) {
         SGRPlayerSyncHeaderForQueue(YES);
     }
@@ -6371,6 +6469,28 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         SGTransitionSettingsWrite(off);
     }
     [self updatePlaybackPillsWithState:SGPlayerState()];
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == _npCardTap) {
+        return (_usingLivePlayerHeader && !_landscapeMode && _scrollView && !_scrollView.isDragging && !_scrollView.isDecelerating);
+    }
+    return [super gestureRecognizerShouldBegin:gestureRecognizer];
+}
+
+- (void)handleNowPlayingCardTap:(UITapGestureRecognizer *)tap {
+    if (!_usingLivePlayerHeader || _landscapeMode) return;
+    CGPoint ptInCard = [tap locationInView:_nowPlayingCard];
+    if (CGRectContainsPoint(_npArtView.frame, ptInCard)) {
+        [self handleNowPlayingArtTap];
+        return;
+    }
+    CGPoint ptInDetails = [tap locationInView:_npDetailsView];
+    if (CGRectContainsPoint(CGRectInset(_npTitleLabel.frame, 0.0, -3.0), ptInDetails)) {
+        [self handleNowPlayingTitleTap];
+    } else if (CGRectContainsPoint(CGRectInset(_npArtistLabel.frame, 0.0, -3.0), ptInDetails)) {
+        [self handleNowPlayingArtistTap];
+    }
 }
 
 - (void)handleNowPlayingArtTap {
@@ -7601,7 +7721,8 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         return [UIContextMenuConfiguration configurationWithIdentifier:identifier previewProvider:^UIViewController * _Nullable{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return nil;
-            return [strongSelf previewControllerForItem:strongSelf->_currentItem artImage:strongSelf->_npArtView.image ownerInteraction:strongSelf->_npCardMenu];
+            UIImage *artImg = strongSelf->_npArtView.image ?: SGRNowPlayingArtwork(NULL, NULL);
+            return [strongSelf previewControllerForItem:strongSelf->_currentItem artImage:artImg ownerInteraction:strongSelf->_npCardMenu];
         } actionProvider:^UIMenu * _Nullable(__unused NSArray<UIMenuElement *> *suggestedActions) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return nil;
