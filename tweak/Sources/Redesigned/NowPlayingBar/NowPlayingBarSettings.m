@@ -29,7 +29,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     SGModRow *artworkShape = SGChoiceRow(@"Artwork shape", @"Cover art shape on the mini player",
                                          SGRKeyBarArtworkShape,
                                          @[@"Rounded square", @"Circle"],
-                                         SGRBarArtworkShapeRoundedSquare);
+                                         SGRBarArtworkShapeCircle);
     artworkShape.choiceNotes = @[
         @"Continuous rounded square matching Apple Music.",
         @"Circular cover art matching the classic Vitrine look.",

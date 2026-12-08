@@ -109,6 +109,12 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host) {
     return [host convertRect:artwork.bounds fromView:artwork];
 }
 
+CGFloat SGRNowPlayingArtworkCornerRadius(CGFloat width) {
+    return SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeCircle) == SGRBarArtworkShapeCircle
+        ? width / 2.0
+        : kSquareArtCornerRadius;
+}
+
 // The Jam strip, by its class or by its controller's (Jam_AttachmentsImpl.HatRootViewController, whose view
 // can be any hosting view). Only the Jam's: the bar's other hats (ads, sponsors) keep the card out of the row.
 // The height keeps out a view of the same module that can hold the track card too.
@@ -252,7 +258,7 @@ typedef struct {
 static void restyleCardContent(UIView *card, CGRect pillRect) {
     if (!card) return;
     BOOL compact = SGRIsEffectiveCompact();
-    BOOL isCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare) == SGRBarArtworkShapeCircle;
+    BOOL isCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeCircle) == SGRBarArtworkShapeCircle;
 
     resetArtworkTransform(card);
 
