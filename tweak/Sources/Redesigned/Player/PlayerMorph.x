@@ -714,7 +714,7 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
                     self->_cover.frame = self->_coverClip ? flying : CGRectOffset(flying, sheet.origin.x, sheet.origin.y);
                 }
                 CGFloat barRadius = SGRNowPlayingArtworkCornerRadius(from.size.width);
-                CGFloat targetRadius = lyricsOpen ? SGRRadiusCover : SGRRadiusArtwork * SGRPlayerCoverScale() * scale;
+                CGFloat targetRadius = (lyricsOpen ? SGRRadiusCover : SGRRadiusArtwork * SGRPlayerCoverScale()) * scale;
                 self->_cover.layer.cornerRadius = lerp(barRadius, targetRadius, t) / avgScale;
                 BOOL hidesAtTop = lyricsOpen ? !SGRPlayerLyricsThumbShown() : SGRPlayerMotionShowing();
                 self->_cover.alpha = hidesAtTop ? 1 - ramp(0.6, 1, t) : 1;
