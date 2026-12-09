@@ -100,7 +100,6 @@ static CGFloat screenRadius(void) {
     CGColorRef _overlayColor;
     BOOL _coverHidden;
     BOOL _lyricsThumbHidden;
-    BOOL _barArtworkCircle;
     BOOL _tornDown;
     BOOL _follows;   // 9.1.90: Spotify animates the player's frame and alpha, which the morph then only reads
 }
@@ -194,7 +193,6 @@ static CGFloat screenRadius(void) {
     _card = card;
     _cardRadius = radius;
     _barArtwork = SGRNowPlayingArtworkFrameIn(container);
-    _barArtworkCircle = SGInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeCircle) == SGRBarArtworkShapeCircle;
     _spotifyAlpha = overlay.alpha;
 
     // followFrom: runs AFTER init, so do not gate creation on _follows.
