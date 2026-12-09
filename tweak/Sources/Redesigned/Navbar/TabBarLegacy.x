@@ -50,7 +50,7 @@ static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle
 static const CGFloat kNavCompactCircleSide = 62; // native compact platter: 54pt rest / 70pt pressed
 
 static inline BOOL SGRIsSandwichCompact(void) {
-    return SGHidden(SGRKeyNavbarCompact);
+    return SGHidden(SGRKeyNavbarCompact) || SGHidden(SGRKeyBarCompact);
 }
 static const CGFloat kNavItemWidth = 90;    // fixed, so the capsule hugs its items instead of stretching them
 static const CGFloat kSelPillInset = 4;     // a slightly taller bubble with more tab title headroom
