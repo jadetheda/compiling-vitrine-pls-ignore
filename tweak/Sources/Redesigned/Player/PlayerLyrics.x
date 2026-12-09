@@ -184,23 +184,30 @@ static BOOL keepsTitle(void) {
 // row is faded then, and a tap where its add button was is the player's, which brings everything back.
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    if (SGRPlayerQueueOpen() && _queue && !_queue.landscapeMode && _queue.usingLivePlayerHeader && !_queue.hidden && _queue.alpha > 0.01) {
-        if (hit == _thumb) {
-            UIView *qHit = [_queue hitTest:[_queue convertPoint:point fromView:self] withEvent:event];
-            if (qHit) hit = qHit;
+    if (SGRPlayerQueueOpen() && _queue && !_queue.landscapeMode && !_queue.hidden && _queue.alpha > 0.01) {
+        CGRect qFrame = _queue.frame;
+        BOOL inQueueY = (point.y >= CGRectGetMinY(qFrame) && point.y <= CGRectGetMaxY(qFrame));
+        if (!inQueueY && (hit == _thumb || (hit && [hit isDescendantOfView:_thumb]))) {
+            return nil;
         }
-        if (hit && [hit isDescendantOfView:_queue]) {
-            UIView *row = sg_info.viewIfLoaded;
-            if (row && !row.hidden && row.alpha > 0.01) {
-                UIView *inRow = [row hitTest:[row convertPoint:point fromView:self] withEvent:event];
-                if (inRow && inRow != row) {
-                    UIView *addBtn = SGRPlayerInfoAddButton();
-                    UIView *dislikeBtn = SGRPlayerInfoDislikeButton();
-                    BOOL isAdd = addBtn && (inRow == addBtn || [inRow isDescendantOfView:addBtn]);
-                    BOOL isDislike = dislikeBtn && (inRow == dislikeBtn || [inRow isDescendantOfView:dislikeBtn]);
-                    BOOL isOtherControl = [inRow isKindOfClass:UIControl.class] && (!sg_titleElement || ![inRow isDescendantOfView:sg_titleElement]);
-                    if (isAdd || isDislike || isOtherControl) {
-                        return inRow;
+        if (inQueueY && _queue.usingLivePlayerHeader) {
+            if (hit == _thumb) {
+                UIView *qHit = [_queue hitTest:[_queue convertPoint:point fromView:self] withEvent:event];
+                if (qHit) hit = qHit;
+            }
+            if (hit && [hit isDescendantOfView:_queue] && ![hit isKindOfClass:UIControl.class]) {
+                UIView *row = sg_info.viewIfLoaded;
+                if (row && !row.hidden && row.alpha > 0.01) {
+                    UIView *inRow = [row hitTest:[row convertPoint:point fromView:self] withEvent:event];
+                    if (inRow && inRow != row) {
+                        UIView *addBtn = SGRPlayerInfoAddButton();
+                        UIView *dislikeBtn = SGRPlayerInfoDislikeButton();
+                        BOOL isAdd = addBtn && (inRow == addBtn || [inRow isDescendantOfView:addBtn]);
+                        BOOL isDislike = dislikeBtn && (inRow == dislikeBtn || [inRow isDescendantOfView:dislikeBtn]);
+                        BOOL isOtherControl = [inRow isKindOfClass:UIControl.class] && (!sg_titleElement || ![inRow isDescendantOfView:sg_titleElement]);
+                        if (isAdd || isDislike || isOtherControl) {
+                            return inRow;
+                        }
                     }
                 }
             }
@@ -601,30 +608,237 @@ static void clipTitle(UIView *element, CGFloat width) {
     [CATransaction commit];
 }
 
+static void clearLayerMask(UIView *view) {
+    if (view && view.layer.mask) {
+        view.layer.mask = nil;
+    }
+}
+
+static void applyVerticalFeatherMask(UIView *view, CGRect maskFrame, CGFloat topFadePt, CGFloat botFadePt) {
+    if (!view || maskFrame.size.height <= 0.5 || maskFrame.size.width <= 0.5) {
+        clearLayerMask(view);
+        return;
+    }
+    if (topFadePt <= 0.05 && botFadePt <= 0.05) {
+        clearLayerMask(view);
+        return;
+    }
+    CAGradientLayer *mask = [view.layer.mask isKindOfClass:CAGradientLayer.class] ? (CAGradientLayer *)view.layer.mask : nil;
+    if (!mask) {
+        mask = [CAGradientLayer layer];
+        mask.startPoint = CGPointMake(0.5, 0.0);
+        mask.endPoint = CGPointMake(0.5, 1.0);
+        view.layer.mask = mask;
+    }
+    CGFloat h = maskFrame.size.height;
+    NSArray *colors = nil;
+    NSArray<NSNumber *> *locations = nil;
+    if (topFadePt > 0.05) {
+        CGFloat fade = MIN(1.0, topFadePt / h);
+        colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.22].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor
+        ];
+        locations = @[@0.0, @(fade * 0.30), @(fade * 0.65), @(fade), @1.0];
+    } else {
+        CGFloat fade = MIN(1.0, botFadePt / h);
+        CGFloat locStart = MAX(0.0, 1.0 - fade);
+        CGFloat locMid   = MAX(0.0, 1.0 - fade * 0.52);
+        CGFloat locEnd   = MAX(0.0, 1.0 - fade * 0.18);
+        colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:1.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.62].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.22].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
+        ];
+        locations = @[@0.0, @(locStart), @(locMid), @(locEnd), @1.0];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    mask.frame = maskFrame;
+    mask.colors = colors;
+    mask.locations = locations;
+    [CATransaction commit];
+}
+
+static CGFloat currentPortraitQueueScrollY(void) {
+    if (sg_inlineMode != SGRPlayerInlineModeQueue || !sg_host) return 0.0;
+    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
+    SGRQueueView *q = overlay.existingQueue;
+    return q ? q.currentScrollOffset : 0.0;
+}
+
+static void applyInfoPlacement(UIView *info, UIView *host, SGRLyricsLayout l, CGFloat scrollY) {
+    if (!info) return;
+    [SGRowIn(info) layoutIfNeeded];
+    CGFloat lift = isStageOpen() ? l.lift : 0, shift = isStageOpen() ? l.shift : 0;
+    CGAffineTransform rise = CGAffineTransformMakeTranslation(0, round(lift) - scrollY);
+    if (!CGAffineTransformEqualToTransform(info.transform, rise)) info.transform = rise;
+    UIView *title = sg_titleElement;
+    if (title) {
+        CGAffineTransform slide = CGAffineTransformMakeTranslation(round(shift), 0);
+        if (!CGAffineTransformEqualToTransform(title.transform, slide)) title.transform = slide;
+        // Closed it reaches as far as Spotify meant it to; moved, only as far as the controls it moved toward.
+        CGFloat room = CGFLOAT_MAX;
+        if (isStageOpen()) {
+            room = trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift);
+        }
+        clipTitle(title, room);
+    }
+
+    if (sg_moving) return;
+
+    if (sg_inlineMode == SGRPlayerInlineModeNone) {
+        clearLayerMask(info);
+        info.alpha = 1.0;
+        return;
+    }
+    if (sg_inlineMode == SGRPlayerInlineModeLyrics) {
+        clearLayerMask(info);
+        info.alpha = (!sg_alone || keepsTitle()) ? 1.0 : 0.0;
+        return;
+    }
+    if (!queueUsesLiveHeader() || !host || !l.ok) {
+        clearLayerMask(info);
+        info.alpha = 0.0;
+        return;
+    }
+
+    CGRect row = untransformed(info, host);
+    CGFloat stageTopY = CGRectGetMinY(l.stage);
+    CGFloat stageBotY = CGRectGetMaxY(l.stage);
+    CGFloat infoTopInHost = CGRectGetMinY(row) + round(lift) - scrollY;
+    CGFloat infoBotInHost = infoTopInHost + info.bounds.size.height;
+    if (scrollY > 0.5) {
+        CGFloat fadeHost = MIN(14.0, scrollY - 0.5);
+        CGFloat topLocalY = stageTopY - infoTopInHost;
+        CGFloat botLocalY = info.bounds.size.height + 24.0;
+        if (topLocalY >= botLocalY - 0.5 || infoBotInHost + 8.0 <= stageTopY) {
+            info.alpha = 0.0;
+            clearLayerMask(info);
+        } else {
+            info.alpha = 1.0;
+            CGRect maskRect = CGRectMake(-32.0, topLocalY, info.bounds.size.width + 64.0, botLocalY - topLocalY);
+            applyVerticalFeatherMask(info, maskRect, fadeHost, 0.0);
+        }
+    } else if (scrollY < -0.5) {
+        if (infoTopInHost >= stageBotY) {
+            info.alpha = 0.0;
+            clearLayerMask(info);
+        } else if (infoBotInHost > stageBotY - 38.0) {
+            CGFloat topLocalY = -24.0;
+            CGFloat botLocalY = stageBotY - infoTopInHost;
+            if (botLocalY <= topLocalY + 0.5) {
+                info.alpha = 0.0;
+                clearLayerMask(info);
+            } else {
+                info.alpha = 1.0;
+                CGRect maskRect = CGRectMake(-32.0, topLocalY, info.bounds.size.width + 64.0, botLocalY - topLocalY);
+                applyVerticalFeatherMask(info, maskRect, 0.0, 38.0);
+            }
+        } else {
+            info.alpha = 1.0;
+            clearLayerMask(info);
+        }
+    } else {
+        info.alpha = 1.0;
+        clearLayerMask(info);
+    }
+}
+
+static CGAffineTransform thumbTransform(SGRLyricsLayout l);
+
+static void applyQueueLiveHeaderScroll(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout l, CGFloat scrollY) {
+    if (!overlay || !host || !l.ok) return;
+    if (!queueUsesLiveHeader()) {
+        clearLayerMask(overlay.thumb);
+        overlay.thumb.hidden = YES;
+        overlay.thumb.alpha = 0.0;
+        applyInfoPlacement(sg_info.viewIfLoaded, host, l, 0.0);
+        return;
+    }
+
+    CGAffineTransform baseThumb = thumbTransform(l);
+    CGAffineTransform movedThumb = (fabs(scrollY) > 0.01)
+        ? CGAffineTransformConcat(baseThumb, CGAffineTransformMakeTranslation(0.0, -scrollY))
+        : baseThumb;
+    if (!CGAffineTransformEqualToTransform(overlay.thumb.transform, movedThumb)) {
+        overlay.thumb.transform = movedThumb;
+    }
+
+    CGFloat stageTopY = CGRectGetMinY(l.stage);
+    CGFloat stageBotY = CGRectGetMaxY(l.stage);
+    CGFloat thumbTopInHost = CGRectGetMinY(l.thumb) - scrollY;
+    CGFloat thumbBotInHost = CGRectGetMaxY(l.thumb) - scrollY;
+    CGFloat coverW = overlay.thumb.bounds.size.width;
+    CGFloat coverH = overlay.thumb.bounds.size.height;
+    CGFloat thumbScale = (coverW > 0.0) ? (l.thumb.size.width / coverW) : 1.0;
+    CGFloat padLocal = 48.0;
+
+    if (scrollY > 0.5) {
+        if (thumbBotInHost + 14.0 <= stageTopY || thumbScale <= 0.01) {
+            overlay.thumb.alpha = 0.0;
+            overlay.thumb.hidden = YES;
+            clearLayerMask(overlay.thumb);
+        } else {
+            CGFloat topLocalY = (stageTopY - thumbTopInHost) / thumbScale;
+            CGFloat botLocalY = coverH + padLocal;
+            if (botLocalY - topLocalY <= 0.5) {
+                overlay.thumb.alpha = 0.0;
+                overlay.thumb.hidden = YES;
+                clearLayerMask(overlay.thumb);
+            } else {
+                overlay.thumb.hidden = NO;
+                overlay.thumb.alpha = 1.0;
+                CGFloat fadeHost = MIN(14.0, scrollY - 0.5);
+                CGRect maskRect = CGRectMake(-padLocal, topLocalY, coverW + padLocal * 2.0, botLocalY - topLocalY);
+                applyVerticalFeatherMask(overlay.thumb, maskRect, fadeHost / thumbScale, 0.0);
+            }
+        }
+    } else if (scrollY < -0.5) {
+        if (thumbTopInHost - 10.0 >= stageBotY || thumbScale <= 0.01) {
+            overlay.thumb.alpha = 0.0;
+            overlay.thumb.hidden = YES;
+            clearLayerMask(overlay.thumb);
+        } else if (thumbBotInHost + 14.0 > stageBotY - 38.0) {
+            CGFloat topLocalY = -padLocal;
+            CGFloat botLocalY = (stageBotY - thumbTopInHost) / thumbScale;
+            if (botLocalY - topLocalY <= 0.5) {
+                overlay.thumb.alpha = 0.0;
+                overlay.thumb.hidden = YES;
+                clearLayerMask(overlay.thumb);
+            } else {
+                overlay.thumb.hidden = NO;
+                overlay.thumb.alpha = 1.0;
+                CGRect maskRect = CGRectMake(-padLocal, topLocalY, coverW + padLocal * 2.0, botLocalY - topLocalY);
+                applyVerticalFeatherMask(overlay.thumb, maskRect, 0.0, 38.0 / thumbScale);
+            }
+        } else {
+            overlay.thumb.hidden = NO;
+            overlay.thumb.alpha = 1.0;
+            clearLayerMask(overlay.thumb);
+        }
+    } else {
+        overlay.thumb.hidden = NO;
+        overlay.thumb.alpha = 1.0;
+        clearLayerMask(overlay.thumb);
+    }
+
+    applyInfoPlacement(sg_info.viewIfLoaded, host, l, scrollY);
+}
+
 // The unit's row lays its arranged views out after the unit's own pass, so the transforms go on after it.
 static void placeTitleRow(SGRLyricsLayout l) {
     UIView *info = sg_info.viewIfLoaded;
     if (!info) return;
-    if (!sg_moving) {
-        BOOL showInfo = (sg_inlineMode == SGRPlayerInlineModeNone)
-                     || (sg_inlineMode == SGRPlayerInlineModeLyrics && (!sg_alone || keepsTitle()))
-                     || (sg_inlineMode == SGRPlayerInlineModeQueue && queueUsesLiveHeader());
-        info.alpha = showInfo ? 1.0 : 0.0;
-    }
-    [SGRowIn(info) layoutIfNeeded];
-    CGFloat lift = isStageOpen() ? l.lift : 0, shift = isStageOpen() ? l.shift : 0;
-    CGAffineTransform rise = CGAffineTransformMakeTranslation(0, round(lift));
-    if (!CGAffineTransformEqualToTransform(info.transform, rise)) info.transform = rise;
-    UIView *title = sg_titleElement;
-    if (!title) return;
-    CGAffineTransform slide = CGAffineTransformMakeTranslation(round(shift), 0);
-    if (!CGAffineTransformEqualToTransform(title.transform, slide)) title.transform = slide;
-    // Closed it reaches as far as Spotify meant it to; moved, only as far as the controls it moved toward.
-    CGFloat room = CGFLOAT_MAX;
-    if (isStageOpen()) {
-        room = trailingEdgeIn(info) - kTitleGap - (CGRectGetMinX(untransformed(title, info)) + shift);
-    }
-    clipTitle(title, room);
+    CGFloat scrollY = (sg_inlineMode == SGRPlayerInlineModeQueue && !sg_moving && queueUsesLiveHeader())
+        ? currentPortraitQueueScrollY()
+        : 0.0;
+    applyInfoPlacement(info, sg_host, l, scrollY);
 }
 
 static UILabel *findPrimaryLabelIn(UIView *view) {
@@ -723,17 +937,23 @@ BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
     return YES;
 }
 
-void SGRPlayerSyncLiveHeaderForQueueScroll(BOOL atTopHome) {
+void SGRPlayerSyncQueueLiveHeaderForScroll(CGFloat scrollY) {
     if (sg_inlineMode != SGRPlayerInlineModeQueue || sg_moving || !sg_host) return;
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
     if (!overlay || overlay.superview != sg_host) return;
     SGRQueueView *q = overlay.existingQueue;
-    if (!q || q.landscapeMode) return;
-    BOOL showLive = (atTopHome && q.usingLivePlayerHeader && !q.hidden);
-    overlay.thumb.hidden = !showLive;
-    overlay.thumb.alpha = showLive ? 1.0 : 0.0;
-    UIView *info = sg_info.viewIfLoaded;
-    if (info) info.alpha = showLive ? 1.0 : 0.0;
+    if (!q || q.landscapeMode || q.hidden || !q.usingLivePlayerHeader) {
+        clearLayerMask(overlay.thumb);
+        overlay.thumb.hidden = YES;
+        overlay.thumb.alpha = 0.0;
+        UIView *info = sg_info.viewIfLoaded;
+        clearLayerMask(info);
+        if (info) info.alpha = 0.0;
+        return;
+    }
+    SGRLyricsLayout l = layoutIn(sg_host, SGRPlayerInlineModeQueue);
+    if (!l.ok) return;
+    applyQueueLiveHeaderScroll(overlay, sg_host, l, scrollY);
 }
 
 #pragma mark - opening and closing
@@ -932,16 +1152,16 @@ static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout
     overlay.stage.bounds = (CGRect){CGPointZero, stage.size};
     overlay.stage.center = CGPointMake(CGRectGetMidX(stage), CGRectGetMidY(stage));
     if (overlay.existingQueue) {
-        overlay.existingQueue.portraitSideMargin = MAX(16.0, round(CGRectGetMinX(l.thumb)));
-        overlay.existingQueue.bounds = (CGRect){CGPointZero, stage.size};
-        overlay.existingQueue.center = CGPointMake(CGRectGetMidX(stage), CGRectGetMidY(stage));
+        SGRLyricsLayout ql = (sg_inlineMode == SGRPlayerInlineModeQueue) ? l : layoutIn(host, SGRPlayerInlineModeQueue);
+        if (ql.ok) {
+            CGRect qStage = [overlay convertRect:ql.stage fromView:host];
+            overlay.existingQueue.portraitSideMargin = MAX(16.0, round(CGRectGetMinX(ql.thumb)));
+            overlay.existingQueue.bounds = (CGRect){CGPointZero, qStage.size};
+            overlay.existingQueue.center = CGPointMake(CGRectGetMidX(qStage), CGRectGetMidY(qStage));
+        }
     }
     [overlay bringSubviewToFront:overlay.thumb];
-    if (sg_inlineMode == SGRPlayerInlineModeQueue && !sg_moving) {
-        BOOL live = queueUsesLiveHeader();
-        overlay.thumb.hidden = !live;
-        overlay.thumb.alpha = live ? 1.0 : 0.0;
-    } else {
+    if (sg_inlineMode != SGRPlayerInlineModeQueue || sg_moving) {
         overlay.thumb.hidden = NO;
     }
 }
@@ -1484,9 +1704,10 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
     if (!open) setAlone(NO, NO);
 
-    // Capture live-header ownership before changing sg_inlineMode / sg_moving for Queue close.
+    // Capture live-header ownership and scroll offset before changing sg_inlineMode / sg_moving for Queue close.
     SGRQueueView *closingQ = isQueueTransition && !open ? overlay.existingQueue : nil;
     BOOL closingWasLive = (closingQ && !closingQ.landscapeMode && closingQ.usingLivePlayerHeader);
+    CGFloat closingScrollY = closingQ ? closingQ.currentScrollOffset : 0.0;
 
     sg_inlineMode = targetMode;
     syncAwake();
@@ -1522,6 +1743,9 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         // lyric preview inside SGRPlayerCoverList() fades smoothly on both Open & Close.
         SGRPlayerSetCoverHidden(YES);
 
+        clearLayerMask(overlay.thumb);
+        clearLayerMask(sg_info.viewIfLoaded);
+
         if (open) {
             [q prepareForOpenTransition];
             q.hidden = NO;
@@ -1545,10 +1769,30 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     [q setListSlideOffset:0.0];
                     [q setListOpacity:1.0];
                     overlay.thumb.hidden = NO;
-                    overlay.thumb.alpha = 1.0;
-                    overlay.thumb.transform = away;
                     overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
-                    if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+                    if (closingScrollY < -0.5) {
+                        BOOL visibleInStage = (fabs(closingScrollY) < l.stage.size.height - 24.0);
+                        overlay.thumb.transform = CGAffineTransformConcat(away, CGAffineTransformMakeTranslation(0.0, -closingScrollY));
+                        overlay.thumb.alpha = visibleInStage ? 1.0 : 0.0;
+                        if (sg_info.viewIfLoaded) {
+                            sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(l.lift) - closingScrollY);
+                            sg_info.viewIfLoaded.alpha = visibleInStage ? 1.0 : 0.0;
+                        }
+                    } else if (closingScrollY > 36.0) {
+                        overlay.thumb.transform = away;
+                        overlay.thumb.alpha = 0.0;
+                        if (sg_info.viewIfLoaded) {
+                            sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(l.lift));
+                            sg_info.viewIfLoaded.alpha = 0.0;
+                        }
+                    } else {
+                        overlay.thumb.transform = away;
+                        overlay.thumb.alpha = 1.0;
+                        if (sg_info.viewIfLoaded) {
+                            sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(l.lift));
+                            sg_info.viewIfLoaded.alpha = 1.0;
+                        }
+                    }
                 } else {
                     BOOL closeArtVisible = [q isNowPlayingArtworkFullyVisible];
                     CGRect closeArtRect = closeArtVisible ? [q visibleNowPlayingArtworkFrameInView:host] : l.thumb;
@@ -1588,6 +1832,8 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             q.alpha = 0.0;
             [q setTransitionArtworkHidden:NO];
             [q setContentSlideOffset:0.0 opacity:1.0];
+            clearLayerMask(overlay.thumb);
+            clearLayerMask(sg_info.viewIfLoaded);
             SGRPlayerSetCoverHidden(NO);
             SGRPlayerCoverList().alpha = 1.0;
             if (sg_info.viewIfLoaded) {
@@ -1616,7 +1862,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 [UIView animateWithDuration:0.18 delay:0.15 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
                     SGRPlayerCoverList().alpha = 1.0;
                     sg_floating.viewIfLoaded.alpha = 1.0;
-                    if (!closingWasLive && sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+                    if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 } completion:nil];
             }
         } else if (animated) {
@@ -1626,7 +1872,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 if (!open) [q setHeaderOpacity:0.0];
                 SGRPlayerCoverList().alpha = open ? 0.0 : 1.0;
                 sg_floating.viewIfLoaded.alpha = open ? 0.0 : 1.0;
-                if ((open || !closingWasLive) && sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
+                if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
             } completion:queueSettled];
         } else {
             springStep();
@@ -1814,7 +2060,11 @@ static void replace(void) {
     placeTitleRow(l);
     setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
     sg_floating.viewIfLoaded.alpha = stageOpen ? 0 : 1;
-    if (!stageOpen) return;
+    if (!stageOpen) {
+        SGRPlayerLyricsOverlay *existingOverlay = objc_getAssociatedObject(host, &kOverlayKey);
+        if (existingOverlay) clearLayerMask(existingOverlay.thumb);
+        return;
+    }
 
     SGRPlayerLyricsOverlay *overlay = overlayIn(host);
     if (!overlay.superview) return;
@@ -1827,13 +2077,14 @@ static void replace(void) {
         fadeControls(YES);
     }
     place(overlay, host, l);
-    overlay.thumb.transform = thumbTransform(l);
     overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
     if (!overlay.cover.image) {
         UIImage *picture = liveCoverImageIn(host);
         if (picture) overlay.cover.image = picture;
     }
     if (sg_inlineMode == SGRPlayerInlineModeLyrics) {
+        clearLayerMask(overlay.thumb);
+        overlay.thumb.transform = thumbTransform(l);
         overlay.stage.hidden = NO;
         overlay.stage.alpha = 1.0;
         overlay.stage.transform = CGAffineTransformIdentity;
@@ -1846,6 +2097,7 @@ static void replace(void) {
             overlay.existingQueue.hidden = YES;
             overlay.existingQueue.alpha = 0.0;
         }
+        clearLayerMask(sg_info.viewIfLoaded);
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
     } else if (sg_inlineMode == SGRPlayerInlineModeQueue) {
         SGRPlayerSetCoverHidden(YES);
@@ -1868,9 +2120,16 @@ static void replace(void) {
         }
         [q setNeedsLayout];
         BOOL live = (!q.landscapeMode && q.usingLivePlayerHeader);
-        overlay.thumb.hidden = !live;
-        overlay.thumb.alpha = live ? 1.0 : 0.0;
-        if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = live ? 1.0 : 0.0;
+        if (live) {
+            applyQueueLiveHeaderScroll(overlay, host, l, q.currentScrollOffset);
+        } else {
+            clearLayerMask(overlay.thumb);
+            clearLayerMask(sg_info.viewIfLoaded);
+            overlay.thumb.transform = thumbTransform(l);
+            overlay.thumb.hidden = YES;
+            overlay.thumb.alpha = 0.0;
+            if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
+        }
         [q setHeaderOpacity:live ? 0.0 : 1.0];
     }
     [overlay hideCoverList:SGRPlayerCoverList()];

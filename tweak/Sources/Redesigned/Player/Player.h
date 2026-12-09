@@ -392,5 +392,5 @@ BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
                                     UIColor * __autoreleasing *outTitleColor,
                                     UIFont * __autoreleasing *outSubtitleFont,
                                     UIColor * __autoreleasing *outSubtitleColor);
-// Syncs live overlay.thumb and InformationElementsUnit visibility when Portrait Queue scrolls away from or returns to scrollY=0.
-void SGRPlayerSyncLiveHeaderForQueueScroll(BOOL atTopHome);
+// Syncs live overlay.thumb and InformationElementsUnit position, visibility, and stage-edge feather mask while Portrait Queue scrolls.
+void SGRPlayerSyncQueueLiveHeaderForScroll(CGFloat scrollY);
