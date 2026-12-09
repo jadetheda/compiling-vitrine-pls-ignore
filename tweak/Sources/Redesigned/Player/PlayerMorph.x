@@ -249,19 +249,38 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     dst.beginTime = src.beginTime;
 
     NSArray<NSString *> *srcKeys = src.animationKeys;
-    NSMutableSet<NSString *> *wanted = [NSMutableSet set];
+    NSArray<NSString *> *dstKeys = dst.animationKeys;
+    if (!srcKeys.count) {
+        if (dstKeys.count) [dst removeAllAnimations];
+        return;
+    }
+    NSMutableSet<NSString *> *wanted = dstKeys.count ? [NSMutableSet setWithCapacity:srcKeys.count] : nil;
     for (NSString *key in srcKeys) {
-        CAAnimation *filtered = copyGeometryAnimation([src animationForKey:key]);
-        if (!filtered) continue;
-        [wanted addObject:key];
+        CAAnimation *srcAnim = [src animationForKey:key];
+        if (!srcAnim) continue;
         CAAnimation *existing = [dst animationForKey:key];
+        if ([srcAnim isKindOfClass:CAPropertyAnimation.class]) {
+            if (!isGeometryKeyPath(((CAPropertyAnimation *)srcAnim).keyPath)) continue;
+            if (wanted) [wanted addObject:key];
+            if (!animationsMatch(existing, srcAnim)) {
+                CAAnimation *copy = [srcAnim copy];
+                copy.delegate = nil;
+                [dst addAnimation:copy forKey:key];
+            }
+            continue;
+        }
+        CAAnimation *filtered = copyGeometryAnimation(srcAnim);
+        if (!filtered) continue;
+        if (wanted) [wanted addObject:key];
         if (!animationsMatch(existing, filtered)) {
             [dst addAnimation:filtered forKey:key];
         }
     }
-    for (NSString *existingKey in [dst.animationKeys copy]) {
-        if (![wanted containsObject:existingKey]) {
-            [dst removeAnimationForKey:existingKey];
+    if (dstKeys.count) {
+        for (NSString *existingKey in dstKeys) {
+            if (![wanted containsObject:existingKey]) {
+                [dst removeAnimationForKey:existingKey];
+            }
         }
     }
 }
@@ -303,6 +322,17 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     BOOL _lyricsThumbHidden;
     BOOL _tornDown;
     BOOL _follows;   // 9.1.90: Spotify animates the player's frame and alpha, which the morph then only reads
+    UIColor *_lastFieldColor;
+    UIColor *_opaqueFieldColor;
+}
+
+- (UIColor *)opaqueFieldColor:(UIColor *)fieldColor {
+    if (!fieldColor) return nil;
+    if (fieldColor != _lastFieldColor && ![fieldColor isEqual:_lastFieldColor]) {
+        _lastFieldColor = fieldColor;
+        _opaqueFieldColor = [fieldColor colorWithAlphaComponent:1];
+    }
+    return _opaqueFieldColor;
 }
 
 // Where the player's top edge rests when it has become the bar: 9.1.90's CompactOverlayTransition slides it down only
@@ -461,10 +491,10 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     _miniMorph = follows
         ? ((SGRNowPlayingBarGlassPane() != nil) && (SGRTabBarMinimized() || SGRNowPlayingStripHeight() <= 0))
         : (SGUseLegacyGlass() && SGRTabBarMinimized());
-    UIColor *fieldColor = SGRPlayerField().fieldColor;
+    UIColor *opaqueFieldColor = [self opaqueFieldColor:SGRPlayerField().fieldColor];
     _sheet = [[UIView alloc] initWithFrame:card];
     _sheet.userInteractionEnabled = NO;
-    _sheet.backgroundColor = _miniMorph ? UIColor.clearColor : (fieldColor ? [fieldColor colorWithAlphaComponent:1] : UIColor.blackColor);
+    _sheet.backgroundColor = _miniMorph ? UIColor.clearColor : (opaqueFieldColor ?: UIColor.blackColor);
     _sheet.layer.cornerCurve = kCACornerCurveContinuous;
     _sheet.layer.cornerRadius = radius;
     _sheet.clipsToBounds = YES;
@@ -501,7 +531,7 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
         _miniFilm = SGRGlassFilm(_sheet, &kMorphCardFilmKey, _miniGlass, radius);
         if (legacyCapsule && _miniFilm) _miniFilm.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
         _fieldFill = [[UIView alloc] initWithFrame:_sheet.bounds];
-        _fieldFill.backgroundColor = fieldColor ? [fieldColor colorWithAlphaComponent:1] : UIColor.blackColor;
+        _fieldFill.backgroundColor = opaqueFieldColor ?: UIColor.blackColor;
         _fieldFill.userInteractionEnabled = NO;
         _fieldFill.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _fieldFill.layer.cornerCurve = kCACornerCurveContinuous;
@@ -602,7 +632,8 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
         BOOL lyricsOpen = SGRPlayerLyricsOpen();
         CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : SGRPlayerCoverFrameIn(overlay);
         if (CGRectIsNull(coverInPlayer) && !lyricsOpen) {
-            coverInPlayer = [overlay convertRect:SGPlayerCoverFrame() fromView:nil];
+            CGRect rawCover = SGPlayerCoverFrame();
+            if (!CGRectIsNull(rawCover)) coverInPlayer = [overlay convertRect:rawCover fromView:nil];
         }
 
         overlay.layer.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(shiftLocal.x, shiftLocal.y, 0), scaleX, scaleY, 1);
@@ -624,9 +655,8 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
             if (self->_coverHost) syncHostLayer(self->_coverHost.layer, overlay.layer);
         }
 
-        UIColor *fieldColor = SGRPlayerField().fieldColor;
-        if (fieldColor) {
-            UIColor *opaqueColor = [fieldColor colorWithAlphaComponent:1];
+        UIColor *opaqueColor = [self opaqueFieldColor:SGRPlayerField().fieldColor];
+        if (opaqueColor) {
             if (self->_miniMorph) self->_fieldFill.backgroundColor = opaqueColor;
             else self->_sheet.backgroundColor = opaqueColor;
         }
@@ -775,6 +805,8 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     _miniDim = nil;
     _miniFilm = nil;
     _mask = nil;
+    _lastFieldColor = nil;
+    _opaqueFieldColor = nil;
 }
 
 - (void)dealloc {
