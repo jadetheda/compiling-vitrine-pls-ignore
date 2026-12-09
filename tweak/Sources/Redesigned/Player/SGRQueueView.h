@@ -40,7 +40,7 @@
 @property (nonatomic, assign) CGFloat portraitSideMargin;
 // Configures the queue view for the right-hand column of the full-screen Landscape Queue layout.
 @property (nonatomic, assign) BOOL landscapeMode;
-// YES while Portrait Queue is docked at scrollY=0 and sharing the live player header (overlay.thumb + InformationElementsUnit).
+// YES while Portrait Queue is sharing the live player header (overlay.thumb + InformationElementsUnit).
 @property (nonatomic, readonly) BOOL usingLivePlayerHeader;
 // Re-evaluates whether the live player header is active and syncs overlay.thumb/InformationElementsUnit visibility.
 - (void)syncLivePlayerHeaderMode;

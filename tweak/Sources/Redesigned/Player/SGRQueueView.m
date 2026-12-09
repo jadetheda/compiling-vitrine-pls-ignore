@@ -4578,7 +4578,7 @@ static char kClearPromptDimKey;
 }
 
 - (void)syncLivePlayerHeaderMode {
-    BOOL nextLive = (!_landscapeMode && !_transitionArtHidden && _scrollView != nil && fabs(_scrollView.contentOffset.y) <= 0.5);
+    BOOL nextLive = (!_landscapeMode && !_transitionArtHidden && _scrollView != nil);
     _usingLivePlayerHeader = nextLive;
     if (nextLive) {
         _npArtView.alpha = 0.0;
@@ -4590,7 +4590,8 @@ static char kClearPromptDimKey;
         _npDetailsView.alpha = _headerOpacity;
     }
     if (!_landscapeMode && self.window != nil && !self.hidden) {
-        SGRPlayerSyncLiveHeaderForQueueScroll(nextLive);
+        CGFloat scrollY = _hasPendingScrollOffset ? _pendingScrollOffset : (_scrollView ? _scrollView.contentOffset.y : 0.0);
+        SGRPlayerSyncQueueLiveHeaderForScroll(scrollY);
     }
 }
 
@@ -4771,7 +4772,7 @@ static char kClearPromptDimKey;
 
 static UIImage *SGRNowPlayingSaveImage(BOOL isSaved) {
     BOOL plain = SGRPlainCheckOn();
-    CGFloat ptSize = plain ? 20.0 : 21.5;
+    CGFloat ptSize = plain ? 21.0 : 22.0;
     UIImageSymbolWeight weight = plain
         ? (isSaved ? UIImageSymbolWeightBold : UIImageSymbolWeightMedium)
         : (isSaved ? UIImageSymbolWeightMedium : UIImageSymbolWeightRegular);
