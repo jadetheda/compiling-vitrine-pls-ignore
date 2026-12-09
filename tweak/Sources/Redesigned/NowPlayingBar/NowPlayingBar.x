@@ -270,13 +270,13 @@ static void restyleCardContent(UIView *card, CGRect pillRect) {
         }
     }
     if (!foundView) {
-        SGForEachView(card, ^(UIView *v) {
-            if (foundView || inStrip(v, card) || insideInformationContainer(v, card) || insideControlOrStack(v, card)) return;
+        foundView = SGFirstView(card, ^BOOL(UIView *v) {
+            if (inStrip(v, card) || insideInformationContainer(v, card) || insideControlOrStack(v, card)) return NO;
             CGSize size = v.bounds.size;
             BOOL square = size.width >= 32 && size.width <= 48 && fabs(size.width - size.height) < 2;
-            if (!square || SGFrameIn(v, card).origin.x > 36) return;
-            if (!compact && isCircle && v.layer.cornerRadius <= 0 && !objc_getAssociatedObject(v, &kArtLockKey)) return;
-            foundView = v;
+            if (!square || SGFrameIn(v, card).origin.x > 36) return NO;
+            if (!compact && isCircle && v.layer.cornerRadius <= 0 && !objc_getAssociatedObject(v, &kArtLockKey)) return NO;
+            return YES;
         });
     }
 
@@ -616,7 +616,7 @@ static void styleBarPlayButton(UIView *play) {
         objc_setAssociatedObject(play, &kPlayGlyphKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGForEachView(host, ^(UIView *v) {
             if (v == host) return;
-            if ([v isKindOfClass:UIImageView.class] || [NSStringFromClass(v.class) containsString:@"IconView"]) {
+            if ([v isKindOfClass:UIImageView.class] || SGClassNamed(v.class, @"IconView")) {
                 v.alpha = 1;
             }
         });
@@ -640,7 +640,7 @@ static void styleBarPlayButton(UIView *play) {
     }
     SGForEachView(host, ^(UIView *v) {
         if (v == host || v == glyph || [v isDescendantOfView:glyph]) return;
-        if ([v isKindOfClass:UIImageView.class] || [NSStringFromClass(v.class) containsString:@"IconView"]) {
+        if ([v isKindOfClass:UIImageView.class] || SGClassNamed(v.class, @"IconView")) {
             v.alpha = 0;
         }
     });
