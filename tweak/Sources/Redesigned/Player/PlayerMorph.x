@@ -320,6 +320,7 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     CGColorRef _overlayColor;
     BOOL _coverHidden;
     BOOL _lyricsThumbHidden;
+    BOOL _attemptedCoverLayout;
     BOOL _tornDown;
     BOOL _follows;   // 9.1.90: Spotify animates the player's frame and alpha, which the morph then only reads
     UIColor *_lastFieldColor;
@@ -631,9 +632,12 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
         if (!self->_follows) overlay.frame = (CGRect){origin, self->_spotifyFrame.size};
         BOOL lyricsOpen = SGRPlayerLyricsOpen();
         CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : SGRPlayerCoverFrameIn(overlay);
-        if (CGRectIsNull(coverInPlayer) && !lyricsOpen) {
-            CGRect rawCover = SGPlayerCoverFrame();
-            if (!CGRectIsNull(rawCover)) coverInPlayer = [overlay convertRect:rawCover fromView:nil];
+        if (CGRectIsNull(coverInPlayer) && self->_cover && !self->_attemptedCoverLayout) {
+            self->_attemptedCoverLayout = YES;
+            [overlay setNeedsLayout];
+            [overlay layoutIfNeeded];
+            lyricsOpen = SGRPlayerLyricsOpen();
+            coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : SGRPlayerCoverFrameIn(overlay);
         }
 
         overlay.layer.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(shiftLocal.x, shiftLocal.y, 0), scaleX, scaleY, 1);
@@ -795,6 +799,7 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     if (_lyricsThumbHidden) SGRPlayerSetLyricsThumbHidden(NO);
     _coverHidden = NO;
     _lyricsThumbHidden = NO;
+    _attemptedCoverLayout = NO;
     _cover = nil;
     _sheet = nil;
     _sheetHost = nil;
