@@ -50,6 +50,21 @@ static const CGFloat kLyricsBottom = 8;        // above the progress bar
 // room for them opens, and go at once when it closes. An exit the eye waits through reads as a stall.
 static const CGFloat kLyricsEnterScale = 0.96;
 static const NSTimeInterval kLyricsIn = 0.3, kLyricsInDelay = 0.12, kLyricsOut = 0.16;
+static const CGFloat kStageSwitchScale = 0.91;
+static const NSTimeInterval kStageSwitchOut = 0.15;
+static const NSTimeInterval kStageSwitchInFade = 0.16;
+static const NSTimeInterval kStageSwitchInDelay = 0.095;
+static const NSTimeInterval kStageSwitchInSpring = 0.27;
+static const NSTimeInterval kStageSwitchLinesDelay = 0.115;
+
+static CGAffineTransform queueStageScaleTransform(SGRLyricsLayout queueL, SGRLyricsLayout lyricsL) {
+    if (!queueL.ok || !lyricsL.ok) {
+        return CGAffineTransformMakeScale(kStageSwitchScale, kStageSwitchScale);
+    }
+    CGFloat centerOffsetY = CGRectGetMidY(lyricsL.stage) - CGRectGetMidY(queueL.stage);
+    CGFloat ty = centerOffsetY * (1.0 - kStageSwitchScale);
+    return CGAffineTransformMake(kStageSwitchScale, 0.0, 0.0, kStageSwitchScale, 0.0, ty);
+}
 // A track that changes while the lines are up has this long to bring its own before they are put away. A
 // look for them still running then is waited out, since a local file's sources are asked one after another,
 // up to 6 s each, with a Musixmatch token fetched first the first time.
@@ -1488,11 +1503,15 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
     if (picture) overlay.cover.image = picture;
 
     // Cross-switch between Lyrics and Queue while stage is already active:
-    // Lock the shared live header in place and sequentially dissolve outgoing -> incoming (zero text-on-row overlap).
+    // Lock the shared live header in place and match Apple Music's depth zoom crossfade
+    // (outgoing shrinks 1.0 -> 0.91 as it fades; incoming emerges from 0.91 -> 1.0 on a crisp spring,
+    // and Queue -> Lyrics adds a subtle upward settle on the lyric lines).
     if (isStageOpen() && targetMode != SGRPlayerInlineModeNone) {
         if (sg_alone) setAlone(NO, animated);
         SGRQueueView *existingQ = overlay.existingQueue;
         CGFloat prevQueueScrollY = (sg_inlineMode == SGRPlayerInlineModeQueue && existingQ) ? existingQ.currentScrollOffset : 0.0;
+        BOOL prevStageHidden = overlay.stage.hidden;
+        BOOL prevQueueHidden = (!existingQ || existingQ.hidden);
         BOOL wasMoving = sg_moving;
         NSUInteger transitionID = ++sg_transitionID;
         sg_inlineMode = targetMode;
@@ -1500,8 +1519,11 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         syncAwake();
         SGRPlayerLyricsChanged();
         SGRPlayerLandscapeModeChanged();
-
         SGRLyricsLayout newL = layoutIn(host, targetMode);
+        SGRLyricsLayout lyricsL = (targetMode == SGRPlayerInlineModeLyrics) ? newL : layoutIn(host, SGRPlayerInlineModeLyrics);
+        SGRLyricsLayout queueL = (targetMode == SGRPlayerInlineModeQueue) ? newL : layoutIn(host, SGRPlayerInlineModeQueue);
+        CGAffineTransform lyricsOutTransform = CGAffineTransformMakeScale(kStageSwitchScale, kStageSwitchScale);
+        CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
         place(overlay, host, newL);
         clearLayerMask(overlay.thumb);
         clearLayerMask(sg_info.viewIfLoaded);
@@ -1514,14 +1536,35 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             CGRect qStage = [overlay convertRect:newL.stage fromView:host];
             q.bounds = (CGRect){CGPointZero, qStage.size};
             q.center = CGPointMake(CGRectGetMidX(qStage), CGRectGetMidY(qStage));
+            BOOL queueFresh = (!wasMoving || prevQueueHidden);
+            if (queueFresh) {
+                q.transform = CGAffineTransformIdentity;
+                [q prepareForOpenTransition];
+                [q setTransitionArtworkHidden:NO];
+            }
+            BOOL liveMode = (!q.landscapeMode && q.usingLivePlayerHeader);
             q.hidden = NO;
-            q.alpha = 1.0;
-            q.transform = CGAffineTransformIdentity;
-            [q prepareForOpenTransition];
-            [q setTransitionArtworkHidden:NO];
-            [q setHeaderOpacity:0.0];
-            [q setListSlideOffset:0.0];
-            [q setListOpacity:0.0];
+            if (queueFresh) {
+                [UIView performWithoutAnimation:^{
+                    if (liveMode) {
+                        [q setHeaderOpacity:0.0];
+                        [q setListSlideOffset:0.0];
+                        [q setListOpacity:1.0];
+                        q.alpha = 0.0;
+                        q.transform = queueOutTransform;
+                    } else {
+                        q.alpha = 1.0;
+                        q.transform = CGAffineTransformIdentity;
+                        [q setHeaderOpacity:0.0];
+                        [q setListOpacity:0.0];
+                        [q setListSlideOffset:14.0];
+                    }
+                }];
+            } else if (liveMode) {
+                [q setHeaderOpacity:0.0];
+                [q setListSlideOffset:0.0];
+                [q setListOpacity:1.0];
+            }
 
             overlay.thumb.hidden = NO;
             if (!wasMoving) {
@@ -1544,13 +1587,28 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             };
             void (^fadeOutLyrics)(void) = ^{
                 overlay.stage.alpha = 0.0;
+                if (!SGRReduceMotion()) {
+                    overlay.stage.transform = lyricsOutTransform;
+                }
                 if (shouldHideHeaderCenterForQueue()) {
                     setHeaderCenterHiddenForQueue(YES, NO, YES);
                 }
             };
             void (^fadeInQueue)(void) = ^{
-                [q setListOpacity:1.0];
+                if (liveMode) {
+                    q.alpha = 1.0;
+                } else {
+                    [q setHeaderOpacity:1.0];
+                    [q setListOpacity:1.0];
+                }
                 setHeaderCenterHiddenForQueue(shouldHideHeaderCenterForQueue(), NO, YES);
+            };
+            void (^scaleInQueue)(void) = ^{
+                if (liveMode) {
+                    q.transform = CGAffineTransformIdentity;
+                } else {
+                    [q setListSlideOffset:0.0];
+                }
             };
             void (^done)(BOOL) = ^(__unused BOOL finished) {
                 if (transitionID != sg_transitionID) return;
@@ -1562,7 +1620,10 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     if (overlay.existingLyrics) {
                         overlay.existingLyrics.hidden = YES;
                         overlay.existingLyrics.alpha = 1.0;
+                        [overlay.existingLyrics resetQueueSwitchEntrance];
                     }
+                    q.alpha = 1.0;
+                    q.transform = CGAffineTransformIdentity;
                     [q setTransitionArtworkHidden:NO];
                     [q setContentSlideOffset:0.0 opacity:1.0];
                     [q syncLivePlayerHeaderMode];
@@ -1570,19 +1631,21 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 }
             };
             if (animated && !SGRReduceMotion()) {
-                __block NSInteger running = wasMoving ? 3 : 2;
+                __block NSInteger running = wasMoving ? 4 : 3;
                 void (^stepDone)(BOOL) = ^(BOOL finished) {
                     if (--running == 0) done(finished);
                 };
                 if (wasMoving) {
                     [UIView animateWithDuration:0.28 delay:0.0 usingSpringWithDamping:0.90 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:returnHeader completion:stepDone];
                 }
-                [UIView animateWithDuration:0.13 delay:0.0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutLyrics completion:stepDone];
-                [UIView animateWithDuration:0.20 delay:0.10 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInQueue completion:stepDone];
+                [UIView animateWithDuration:kStageSwitchOut delay:0.0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutLyrics completion:stepDone];
+                [UIView animateWithDuration:kStageSwitchInFade delay:kStageSwitchInDelay options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInQueue completion:stepDone];
+                [UIView animateWithDuration:kStageSwitchInSpring delay:kStageSwitchInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:scaleInQueue completion:stepDone];
             } else {
                 returnHeader();
                 fadeOutLyrics();
                 fadeInQueue();
+                scaleInQueue();
                 done(YES);
             }
             [sg_rest invalidate];
@@ -1590,31 +1653,43 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         } else {
             SGRPlayerSetCoverHidden(NO);
             SGRQueueView *q = overlay.existingQueue;
-            BOOL wasLive = (!q || q.landscapeMode || q.usingLivePlayerHeader);
-            if (overlay.stage.hidden || !wasMoving) {
+            BOOL wasLive = (!q || (!q.landscapeMode && q.usingLivePlayerHeader));
+            BOOL stageFresh = (prevStageHidden || !wasMoving);
+            if (stageFresh) {
+                overlay.stage.transform = CGAffineTransformIdentity;
                 overlay.stage.alpha = 0.0;
             }
             overlay.stage.hidden = NO;
-            overlay.stage.transform = CGAffineTransformIdentity;
             overlay.lyrics.hidden = NO;
             overlay.lyrics.alpha = 1.0;
-            overlay.lyrics.frame = overlay.stage.bounds;
+            if (stageFresh) {
+                overlay.lyrics.frame = overlay.stage.bounds;
+            }
             wireLyricsBrowsing(overlay.lyrics);
             [UIView performWithoutAnimation:^{
                 [overlay.lyrics layoutIfNeeded];
+                if (stageFresh) {
+                    if (animated && !SGRReduceMotion()) {
+                        [overlay.lyrics prepareForQueueSwitchEntrance];
+                        overlay.stage.transform = lyricsOutTransform;
+                    } else {
+                        [overlay.lyrics resetQueueSwitchEntrance];
+                        overlay.stage.transform = CGAffineTransformIdentity;
+                    }
+                }
             }];
             SGRPlayerQueueChanged();
 
             if (wasLive) {
                 overlay.thumb.hidden = NO;
-                BOOL scrolledFromHistory = (!wasMoving && prevQueueScrollY < -0.5);
                 BOOL scrolledOffTop = (!wasMoving && prevQueueScrollY > 36.0);
-                BOOL animateHeader = scrolledFromHistory || wasMoving;
+                BOOL headerMoved = (!wasMoving && fabs(prevQueueScrollY) > 0.5 && !scrolledOffTop);
+                BOOL animateHeader = headerMoved || wasMoving;
                 if (!wasMoving) {
                     overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                     [UIView performWithoutAnimation:^{
-                        if (scrolledFromHistory) {
-                            BOOL visibleInStage = (fabs(prevQueueScrollY) < newL.stage.size.height);
+                        if (headerMoved) {
+                            BOOL visibleInStage = (prevQueueScrollY > -0.5) || (fabs(prevQueueScrollY) < newL.stage.size.height);
                             overlay.thumb.transform = CGAffineTransformConcat(thumbTransform(newL), CGAffineTransformMakeTranslation(0.0, -prevQueueScrollY));
                             overlay.thumb.alpha = visibleInStage ? 1.0 : 0.0;
                             if (sg_info.viewIfLoaded) {
@@ -1629,7 +1704,6 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                         }
                     }];
                 }
-
                 void (^returnHeader)(void) = ^{
                     overlay.thumb.alpha = 1.0;
                     overlay.thumb.transform = thumbTransform(newL);
@@ -1639,8 +1713,10 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 };
                 void (^fadeOutQueue)(void) = ^{
                     if (q) {
-                        [q setHeaderOpacity:0.0];
-                        [q setListOpacity:0.0];
+                        q.alpha = 0.0;
+                        if (!SGRReduceMotion()) {
+                            q.transform = queueOutTransform;
+                        }
                     }
                 };
                 void (^fadeInLyrics)(void) = ^{
@@ -1651,12 +1727,19 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     }
                     setHeaderCenterHiddenForQueue(NO, NO, YES);
                 };
+                void (^scaleInLyrics)(void) = ^{
+                    overlay.stage.transform = CGAffineTransformIdentity;
+                };
                 void (^done)(BOOL) = ^(__unused BOOL finished) {
                     if (transitionID != sg_transitionID) return;
                     sg_moving = NO;
+                    overlay.stage.alpha = 1.0;
+                    overlay.stage.transform = CGAffineTransformIdentity;
+                    [overlay.lyrics resetQueueSwitchEntrance];
                     if (sg_inlineMode == SGRPlayerInlineModeLyrics && q) {
                         q.hidden = YES;
                         q.alpha = 0.0;
+                        q.transform = CGAffineTransformIdentity;
                         [q setTransitionArtworkHidden:NO];
                         [q setContentSlideOffset:0.0 opacity:1.0];
                         clearLayerMask(overlay.thumb);
@@ -1665,19 +1748,22 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     }
                 };
                 if (animated && !SGRReduceMotion()) {
-                    __block NSInteger running = animateHeader ? 3 : 2;
+                    __block NSInteger running = animateHeader ? 5 : 4;
                     void (^stepDone)(BOOL) = ^(BOOL finished) {
                         if (--running == 0) done(finished);
                     };
                     if (animateHeader) {
                         [UIView animateWithDuration:0.28 delay:0.0 usingSpringWithDamping:0.90 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:returnHeader completion:stepDone];
                     }
-                    [UIView animateWithDuration:0.13 delay:0.0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutQueue completion:stepDone];
-                    [UIView animateWithDuration:0.20 delay:0.11 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInLyrics completion:stepDone];
+                    [UIView animateWithDuration:kStageSwitchOut delay:0.0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutQueue completion:stepDone];
+                    [UIView animateWithDuration:kStageSwitchInFade delay:kStageSwitchInDelay options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInLyrics completion:stepDone];
+                    [UIView animateWithDuration:kStageSwitchInSpring delay:kStageSwitchInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:scaleInLyrics completion:stepDone];
+                    [overlay.lyrics animateQueueSwitchEntranceWithDelay:kStageSwitchLinesDelay completion:stepDone];
                 } else {
                     returnHeader();
                     fadeOutQueue();
                     fadeInLyrics();
+                    scaleInLyrics();
                     done(YES);
                 }
             } else {
@@ -1695,7 +1781,6 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
                     placeTitleRow(newL);
                 }];
-
                 void (^springStep)(void) = ^{
                     overlay.thumb.transform = thumbTransform(newL);
                     overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
@@ -1705,18 +1790,28 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 void (^fadeOutNonLive)(void) = ^{
                     [q setHeaderOpacity:0.0];
                     [q setListOpacity:0.0];
+                    if (!SGRReduceMotion()) {
+                        [q setListSlideOffset:12.0];
+                    }
                 };
                 void (^fadeInNonLive)(void) = ^{
                     overlay.stage.alpha = 1.0;
                     if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                     setHeaderCenterHiddenForQueue(NO, NO, YES);
                 };
+                void (^scaleInLyrics)(void) = ^{
+                    overlay.stage.transform = CGAffineTransformIdentity;
+                };
                 void (^done)(BOOL) = ^(__unused BOOL finished) {
                     if (transitionID != sg_transitionID) return;
                     sg_moving = NO;
+                    overlay.stage.alpha = 1.0;
+                    overlay.stage.transform = CGAffineTransformIdentity;
+                    [overlay.lyrics resetQueueSwitchEntrance];
                     if (sg_inlineMode == SGRPlayerInlineModeLyrics && q) {
                         q.hidden = YES;
                         q.alpha = 0.0;
+                        q.transform = CGAffineTransformIdentity;
                         [q setTransitionArtworkHidden:NO];
                         [q setContentSlideOffset:0.0 opacity:1.0];
                         clearLayerMask(overlay.thumb);
@@ -1725,17 +1820,20 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     }
                 };
                 if (animated && !SGRReduceMotion()) {
-                    __block NSInteger running = 2;
+                    __block NSInteger running = 4;
                     void (^stepDone)(BOOL) = ^(BOOL finished) {
                         if (--running == 0) done(finished);
                     };
                     [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.90 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:springStep completion:stepDone];
-                    [UIView animateWithDuration:0.13 delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutNonLive completion:nil];
-                    [UIView animateWithDuration:0.20 delay:0.11 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInNonLive completion:stepDone];
+                    [UIView animateWithDuration:kStageSwitchOut delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutNonLive completion:nil];
+                    [UIView animateWithDuration:kStageSwitchInFade delay:kStageSwitchInDelay options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInNonLive completion:stepDone];
+                    [UIView animateWithDuration:kStageSwitchInSpring delay:kStageSwitchInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:scaleInLyrics completion:stepDone];
+                    [overlay.lyrics animateQueueSwitchEntranceWithDelay:kStageSwitchLinesDelay completion:stepDone];
                 } else {
                     springStep();
                     fadeOutNonLive();
                     fadeInNonLive();
+                    scaleInLyrics();
                     done(YES);
                 }
             }
@@ -1773,16 +1871,20 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         CGRect qStage = [overlay convertRect:l.stage fromView:host];
         q.bounds = (CGRect){CGPointZero, qStage.size};
         q.center = CGPointMake(CGRectGetMidX(qStage), CGRectGetMidY(qStage));
-        q.transform = CGAffineTransformIdentity;
+        if (!wasMoving) {
+            q.transform = CGAffineTransformIdentity;
+        }
 
         CGFloat coverTravel = MAX(240.0, CGRectGetMaxY(l.cover) - CGRectGetMaxY(l.thumb));
         CGFloat listSlideDist = SGRReduceMotion() ? 0.0 : round(coverTravel);
 
         overlay.stage.hidden = YES;
         overlay.stage.alpha = 0.0;
+        overlay.stage.transform = CGAffineTransformIdentity;
         if (overlay.existingLyrics) {
             overlay.existingLyrics.hidden = YES;
-            overlay.existingLyrics.alpha = 0.0;
+            overlay.existingLyrics.alpha = 1.0;
+            [overlay.existingLyrics resetQueueSwitchEntrance];
         }
 
         // Hide only the 310x310 static cover + shadow plate beneath overlay.thumb so Spotify's inline
@@ -1859,6 +1961,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.thumb.transform = (open || fades) ? away : CGAffineTransformIdentity;
             overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
             overlay.thumb.alpha = (!open && fades) ? 0.0 : 1.0;
+            q.transform = CGAffineTransformIdentity;
             [q setListSlideOffset:(open ? 0.0 : listSlideDist)];
             placeTitleRow(l);
             setHeaderCenterHiddenForQueue(open ? shouldHideHeaderCenterForQueue() : NO, NO, YES);
@@ -1876,6 +1979,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             }
             q.hidden = YES;
             q.alpha = 0.0;
+            q.transform = CGAffineTransformIdentity;
             [q setTransitionArtworkHidden:NO];
             [q setContentSlideOffset:0.0 opacity:1.0];
             clearLayerMask(overlay.thumb);
@@ -1958,9 +2062,11 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         overlay.stage.transform = entering;
         overlay.lyrics.hidden = NO;
         overlay.lyrics.alpha = 1;
+        [overlay.lyrics resetQueueSwitchEntrance];
         if (overlay.existingQueue) {
             overlay.existingQueue.hidden = YES;
             overlay.existingQueue.alpha = 0;
+            overlay.existingQueue.transform = CGAffineTransformIdentity;
         }
         wireLyricsBrowsing(overlay.lyrics);
         SGRPlayerCoverList().alpha = 0;
@@ -1975,16 +2081,28 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         overlay.thumb.alpha = !open && fades ? 0 : 1;
         sg_floating.viewIfLoaded.alpha = open ? 0 : 1;
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1;
+        if (!open && overlay.existingQueue && !overlay.existingQueue.hidden) {
+            overlay.existingQueue.alpha = 0;
+        }
     };
     void (^show)(void) = ^{
         overlay.stage.alpha = open ? 1 : 0;
         overlay.stage.transform = open ? CGAffineTransformIdentity : entering;
+        if (!open && overlay.existingLyrics) {
+            [overlay.existingLyrics resetQueueSwitchEntrance];
+        }
     };
     NSUInteger lyricsTransitionID = ++sg_transitionID;
     void (^settled)(BOOL) = ^(BOOL finished) {
         if (lyricsTransitionID != sg_transitionID) return;
         sg_moving = NO;
         if (isStageOpen()) return;
+        [overlay.existingLyrics resetQueueSwitchEntrance];
+        if (overlay.existingQueue) {
+            overlay.existingQueue.hidden = YES;
+            overlay.existingQueue.alpha = 0;
+            overlay.existingQueue.transform = CGAffineTransformIdentity;
+        }
         SGRPlayerCoverList().alpha = 1;
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1;
         [overlay removeFromSuperview];
