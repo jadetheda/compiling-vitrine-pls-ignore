@@ -2365,6 +2365,7 @@ static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *sy
 - (UIMenu *)queueRowContextMenuForRow:(SGRQueueRowView *)row;
 - (UIViewController *)queueRowPreviewControllerForRow:(SGRQueueRowView *)row;
 - (void)queueRowDidCommitPreviewActionForRow:(SGRQueueRowView *)row animator:(id<UIContextMenuInteractionCommitAnimating>)animator;
+- (void)queueRowContextMenuDidEndForRow:(SGRQueueRowView *)row animator:(id<UIContextMenuInteractionAnimating>)animator;
 - (void)queueRowDidToggleSelection:(SGRQueueRowView *)row;
 @optional
 - (BOOL)queueRowCanTap:(SGRQueueRowView *)row;
@@ -2941,10 +2942,16 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     }];
 }
 
-- (void)contextMenuInteraction:(__unused UIContextMenuInteraction *)interaction willPerformPreviewActionForMenuWithAnimator:(id<UIContextMenuInteractionCommitAnimating>)animator {
+- (void)contextMenuInteraction:(__unused UIContextMenuInteraction *)interaction willPerformPreviewActionForMenuWithConfiguration:(__unused UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionCommitAnimating>)animator {
     animator.preferredCommitStyle = UIContextMenuInteractionCommitStyleDismiss;
     if ([self.delegate respondsToSelector:@selector(queueRowDidCommitPreviewActionForRow:animator:)]) {
         [self.delegate queueRowDidCommitPreviewActionForRow:self animator:animator];
+    }
+}
+
+- (void)contextMenuInteraction:(__unused UIContextMenuInteraction *)interaction willEndForConfiguration:(__unused UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
+    if ([self.delegate respondsToSelector:@selector(queueRowContextMenuDidEndForRow:animator:)]) {
+        [self.delegate queueRowContextMenuDidEndForRow:self animator:animator];
     }
 }
 
@@ -2954,7 +2961,7 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 // SGRQueuePreviewViewController: Apple Music Long-Press Track Preview Card
 // ============================================================================
 
-@interface SGRQueuePreviewViewController : UIViewController
+@interface SGRQueuePreviewViewController : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) SGRQueueItem *item;
 @property (nonatomic, strong) UIImage *artImage;
 @property (nonatomic, copy) void (^tapHandler)(void);
@@ -2965,7 +2972,10 @@ static UIColor *SGRQueueDeleteRedColor(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     UITapGestureRecognizer *cardTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handlePreviewCardTap:)];
+    cardTap.delegate = self;
     cardTap.cancelsTouchesInView = NO;
+    cardTap.delaysTouchesBegan = NO;
+    cardTap.delaysTouchesEnded = NO;
     [self.view addGestureRecognizer:cardTap];
     // Fixed dark appearance matching Spotify's dark surface
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -3125,6 +3135,10 @@ static UIColor *SGRQueueDeleteRedColor(void) {
     self.view.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", rawTitle, artistText, albumText];
     self.view.accessibilityHint = @"Double tap to view album";
     self.view.accessibilityTraits = UIAccessibilityTraitButton;
+}
+
+- (BOOL)gestureRecognizer:(__unused UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(__unused UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
 }
 
 - (void)handlePreviewCardTap:(__unused UITapGestureRecognizer *)tap {
@@ -3287,6 +3301,8 @@ static char kClearPromptDimKey;
     __weak UIContextMenuInteraction *_npCardMenu;
     NSUInteger _previewCommitSeq;
     NSUInteger _committedPreviewSeq;
+    SGRQueueItem *_pendingPreviewCommitItem;
+    NSUInteger _pendingPreviewCommitToken;
 
     // Cached Pill Slots & Prompt Generation
     NSArray<NSNumber *> *_cachedActivePillSlots;
@@ -7411,7 +7427,12 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
 
 - (UIViewController *)previewControllerForItem:(SGRQueueItem *)item artImage:(UIImage *)artImage ownerInteraction:(UIContextMenuInteraction *)ownerInteraction {
     if (!item) return nil;
+    if (!item.albumURI.length && item.uri.length) {
+        [[SGRQueueSession shared] ensureResolvedIfNeeded];
+    }
     NSUInteger token = ++_previewCommitSeq;
+    _pendingPreviewCommitItem = nil;
+    _pendingPreviewCommitToken = 0;
     SGRQueuePreviewViewController *vc = [[SGRQueuePreviewViewController alloc] init];
     vc.item = item;
     vc.artImage = artImage;
@@ -7420,17 +7441,30 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     __weak typeof(ownerInteraction) weakInteraction = ownerInteraction;
     vc.tapHandler = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf->_committedPreviewSeq == token) return;
+        if (!strongSelf || strongSelf->_committedPreviewSeq == token || strongSelf->_pendingPreviewCommitToken == token) return;
+        strongSelf->_pendingPreviewCommitItem = item;
+        strongSelf->_pendingPreviewCommitToken = token;
         __strong typeof(weakInteraction) strongInteraction = weakInteraction;
         if (strongInteraction) {
             [strongInteraction dismissMenu];
+            // Wait for contextMenuInteraction:willEndForConfiguration:animator: so dismissal completes cleanly;
+            // only fall back if UIKit skips willEndForConfiguration:.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) s = weakSelf;
+                if (!s || s->_committedPreviewSeq == token || s->_pendingPreviewCommitToken != token) return;
+                [s commitPreviewActionForItem:item animator:nil commitToken:token];
+            });
         } else {
             __strong typeof(weakVC) strongVC = weakVC;
             if (strongVC.presentingViewController) {
-                [strongVC dismissViewControllerAnimated:YES completion:nil];
+                [strongVC dismissViewControllerAnimated:YES completion:^{
+                    __strong typeof(weakSelf) s = weakSelf;
+                    if (s) [s commitPreviewActionForItem:item animator:nil commitToken:token];
+                }];
+            } else {
+                [strongSelf commitPreviewActionForItem:item animator:nil commitToken:token];
             }
         }
-        [strongSelf commitPreviewActionForItem:item animator:nil commitToken:token];
     };
     return vc;
 }
@@ -7639,39 +7673,68 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     [self commitPreviewActionForItem:row.item animator:animator commitToken:_previewCommitSeq];
 }
 
-- (void)commitPreviewActionForItem:(SGRQueueItem *)item animator:(id<UIContextMenuInteractionCommitAnimating>)animator commitToken:(NSUInteger)token {
-    if (!item || _committedPreviewSeq == token) {
-        if (animator) animator.preferredCommitStyle = UIContextMenuInteractionCommitStyleDismiss;
-        return;
-    }
-    _committedPreviewSeq = token;
+- (void)queueRowContextMenuDidEndForRow:(__unused SGRQueueRowView *)row animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [self handleContextMenuDidEndWithAnimator:animator];
+}
 
+- (NSString *)resolveAlbumURIForPreviewItem:(SGRQueueItem *)item {
+    if (!item) return @"";
     NSString *activeCtx = [SGRQueueSession shared].activeContextURI ?: @"";
-    NSString *albumURI = item.albumURI.length ? item.albumURI : ([activeCtx hasPrefix:@"spotify:album:"] ? activeCtx : @"");
-    SPTPlayerTrack *resolvedTrack = item.playerTrack ?: [item resolvedPlayerTrack];
-    if (!albumURI.length && resolvedTrack) {
-        NSDictionary *meta = ([resolvedTrack respondsToSelector:@selector(metadata)] && [resolvedTrack.metadata isKindOfClass:NSDictionary.class]) ? resolvedTrack.metadata : nil;
-        albumURI = SGRTrackAlbumURI(resolvedTrack, meta, activeCtx);
-    }
-    if (!albumURI.length && item.uri.length) {
+    if (item.albumURI.length) return item.albumURI;
+    if (item.uri.length) {
         SGRResolvedTrackMeta *cachedMeta = [[SGRQueueSession shared] resolvedMetadataForURI:item.uri];
-        if (cachedMeta.albumURI.length) {
-            albumURI = cachedMeta.albumURI;
-        }
+        if (cachedMeta.albumURI.length) return cachedMeta.albumURI;
     }
-    if (!albumURI.length && item.uri.length) {
+    SPTPlayerTrack *resolvedTrack = item.playerTrack ?: [item resolvedPlayerTrack];
+    if (resolvedTrack) {
+        NSDictionary *meta = ([resolvedTrack respondsToSelector:@selector(metadata)] && [resolvedTrack.metadata isKindOfClass:NSDictionary.class]) ? resolvedTrack.metadata : nil;
+        NSString *alb = SGRTrackAlbumURI(resolvedTrack, meta, activeCtx);
+        if (alb.length) return alb;
+    }
+    if (item.uri.length) {
         SPTPlayerTrack *liveTrack = SGPlayerState().track;
         if (liveTrack && [SGURIString(liveTrack.URI) isEqualToString:item.uri]) {
             NSDictionary *liveMeta = ([liveTrack respondsToSelector:@selector(metadata)] && [liveTrack.metadata isKindOfClass:NSDictionary.class]) ? liveTrack.metadata : nil;
-            albumURI = SGRTrackAlbumURI(liveTrack, liveMeta, activeCtx);
+            NSString *alb = SGRTrackAlbumURI(liveTrack, liveMeta, activeCtx);
+            if (alb.length) return alb;
         }
     }
-    NSString *trackURI = item.uri ?: @"";
-    NSString *trackTitle = item.title ?: @"";
+    if ([activeCtx hasPrefix:@"spotify:album:"] || [activeCtx hasPrefix:@"spotify:show:"]) {
+        return activeCtx;
+    }
+    return @"";
+}
+
+- (void)handleContextMenuDidEndWithAnimator:(id<UIContextMenuInteractionAnimating>)animator {
+    SGRQueueItem *pendingItem = _pendingPreviewCommitItem;
+    NSUInteger pendingToken = _pendingPreviewCommitToken;
+    _pendingPreviewCommitItem = nil;
+    _pendingPreviewCommitToken = 0;
+    if (pendingItem && pendingToken != 0 && pendingToken == _previewCommitSeq && _committedPreviewSeq != pendingToken) {
+        [self commitPreviewActionForItem:pendingItem animator:animator commitToken:pendingToken];
+    }
+}
+
+- (void)commitPreviewActionForItem:(SGRQueueItem *)item animator:(id<UIContextMenuInteractionAnimating>)animator commitToken:(NSUInteger)token {
+    if ([animator respondsToSelector:@selector(setPreferredCommitStyle:)]) {
+        ((id<UIContextMenuInteractionCommitAnimating>)animator).preferredCommitStyle = UIContextMenuInteractionCommitStyleDismiss;
+    }
+    if (!item || token == 0 || _committedPreviewSeq == token) {
+        return;
+    }
+    _committedPreviewSeq = token;
+    _pendingPreviewCommitItem = nil;
+    _pendingPreviewCommitToken = 0;
+
+    __weak typeof(self) weakSelf = self;
     __block BOOL executed = NO;
     void (^performAction)(void) = ^{
         if (executed) return;
         executed = YES;
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        NSString *albumURI = strongSelf ? [strongSelf resolveAlbumURIForPreviewItem:item] : (item.albumURI ?: @"");
+        NSString *trackURI = item.uri ?: @"";
+        NSString *trackTitle = item.title ?: @"";
         SGRSetAlbumTrackToFocus(trackURI, trackTitle);
         SGRPlayerMinimizeIfOpen();
         if (albumURI.length) {
@@ -7687,11 +7750,10 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
         });
     };
     if (animator) {
-        animator.preferredCommitStyle = UIContextMenuInteractionCommitStyleDismiss;
         [animator addCompletion:performAction];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), performAction);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)), dispatch_get_main_queue(), performAction);
     } else {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), performAction);
+        dispatch_async(dispatch_get_main_queue(), performAction);
     }
 }
 
@@ -7724,10 +7786,16 @@ static void SGRPlayerSkipToNextTrack(id<SPTPlayer> player) {
     return nil;
 }
 
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willPerformPreviewActionForMenuWithAnimator:(id<UIContextMenuInteractionCommitAnimating>)animator {
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willPerformPreviewActionForMenuWithConfiguration:(__unused UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionCommitAnimating>)animator {
     if (interaction.view == _nowPlayingCard) {
         animator.preferredCommitStyle = UIContextMenuInteractionCommitStyleDismiss;
         [self commitPreviewActionForItem:_currentItem animator:animator commitToken:_previewCommitSeq];
+    }
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(__unused UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
+    if (interaction.view == _nowPlayingCard) {
+        [self handleContextMenuDidEndWithAnimator:animator];
     }
 }
 @end
