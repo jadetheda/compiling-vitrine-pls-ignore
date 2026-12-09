@@ -1062,7 +1062,7 @@ static void durationUnitLaidOut(UIViewController *unit) {
 - (void)closeIfNone {
     if (!_graceOver || !sg_open || SGRPlayerLyricsAvailable() || SGKaraokeLooking(SGKaraokePlayingTrack())) return;
     SGLog(@"redesign player: no lyrics for the track that came on, the cover is back");
-    setOpen(NO, sg_host.window != nil);
+    setOpen(NO, sg_playerVisible && sg_host.window != nil);
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
