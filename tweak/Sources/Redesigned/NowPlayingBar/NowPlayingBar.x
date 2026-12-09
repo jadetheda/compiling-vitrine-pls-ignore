@@ -78,6 +78,7 @@ static char kTintKey, kCardDimKey, kStripDimKey;
 // The track's glass frame in the container's view as the bar was last styled, the strip cut off: the row
 // takes the card's height and middle from it, never the bar's, which in a Jam has the strip on top.
 static CGRect sg_trackFrame = {{INFINITY, INFINITY}, {0, 0}};
+static CGFloat sg_scrollSquish;
 static __weak UIView *sg_cardArtwork;
 static __weak UIView *sg_progress;
 static __weak UIViewController *sg_container;
@@ -1208,12 +1209,31 @@ static BOOL edgesTo(UIView *bar, CGRect r, CGPoint origin) {
     return !CGRectIsNull(r) && setEdges(bar, CGRectGetMinX(r) - origin.x, CGRectGetMaxX(r) - origin.x);
 }
 
-// Centers the 48 pt compact pill vertically inside Spotify's taller track when not docked inline.
+// Centers the 48 pt compact pill vertically inside Spotify's taller track when not docked inline,
+// and applies pre-minimize downward scroll squish.
 static CGAffineTransform uninlineTransform(UIView *bar) {
     BOOL compact = SGRIsEffectiveCompact();
     CGFloat trackH = bar ? MAX(0, bar.bounds.size.height - SGRNowPlayingStripHeight()) : 0;
     CGFloat dy = (compact && trackH > 48.0 && trackH <= 80.0) ? round((trackH - 48.0) / 2.0) : 0;
-    return fabs(dy) > 0.01 ? CGAffineTransformMakeTranslation(0, dy) : CGAffineTransformIdentity;
+    CGFloat r = (!sg_inline && sg_scrollSquish > 0) ? (sg_scrollSquish / (1.0 + 0.45 * sg_scrollSquish)) : 0;
+    CGFloat scale = 1.0 - 0.036 * r;
+    CGFloat totalDy = dy + 4.0 * r;
+    CGAffineTransform t = fabs(totalDy) > 0.01 ? CGAffineTransformMakeTranslation(0, totalDy) : CGAffineTransformIdentity;
+    if (r > 0.0005) {
+        t = CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale), t);
+    }
+    return t;
+}
+
+void SGRNowPlayingBarSetScrollSquish(CGFloat progress) {
+    progress = MIN(1.0, MAX(0.0, progress));
+    if (fabs(progress - sg_scrollSquish) < 0.001) return;
+    sg_scrollSquish = progress;
+    UIViewController *container = sg_container;
+    if (!container.isViewLoaded || sg_inline) return;
+    UIView *bar = container.childViewControllers.firstObject.viewIfLoaded;
+    CGAffineTransform rest = uninlineTransform(bar);
+    if (!CGAffineTransformEqualToTransform(container.view.transform, rest)) container.view.transform = rest;
 }
 
 static void placeInline(UIViewController *container) {
@@ -1249,6 +1269,7 @@ static void placeInline(UIViewController *container) {
     CGAffineTransform move = CGAffineTransformMakeTranslation(0, CGRectGetMidY(slot) - origin.y - CGRectGetMidY(track));
     if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
     sg_inline = view;
+    sg_scrollSquish = 0;
     tuckExtras(bar, YES);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -1600,13 +1621,10 @@ static void restyleAfterPlayer(void) {
     %init;
     sg_barPlayWatcher = [SGRBarPlayWatcher new];
     SGAddPlayerStateObserver(sg_barPlayWatcher);
-    // Below iOS 26 only: the redesign's iOS 26 bar stays as it is on main.
-    if (SGBelowiOS26()) {
-        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if (NSThread.isMainThread) restyleAfterPlayer();
-            else dispatch_async(dispatch_get_main_queue(), ^{ restyleAfterPlayer(); });
-        }];
-    }
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (NSThread.isMainThread) restyleAfterPlayer();
+        else dispatch_async(dispatch_get_main_queue(), ^{ restyleAfterPlayer(); });
+    }];
     SGRequireClasses(@[
         @"_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController",
         @"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController",
