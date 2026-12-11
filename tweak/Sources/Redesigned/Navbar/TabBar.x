@@ -797,21 +797,42 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
     return index < bar.sources.count ? bar.sources[index] : nil;
 }
 
+static BOOL isSearchSource(UIView *source) {
+    NSString *title = labelIn(source).text.lowercaseString;
+    UIView *live = iconIn(source);
+    id icon = live ? encoreIconOf(live) : nil;
+    NSString *glyph = live ? appleGlyphOf(live, icon) : nil;
+    if ([glyph isEqualToString:@"search"]) return YES;
+    NSString *iconStr = iconName(icon).lowercaseString;
+    return [title isEqualToString:@"search"] || [iconStr hasPrefix:@"search"];
+}
+
+static UIView *findStockSearchSource(UIView *stockBar) {
+    if (!stockBar) return nil;
+    UIView *hiddenMatch = nil;
+    for (UIView *source in SGRowIn(stockBar).arrangedSubviews) {
+        if ([NSStringFromClass(source.class) isEqualToString:@"SGRTabItemView"] || !isSearchSource(source)) continue;
+        if (!source.hidden) return source;
+        if (!hiddenMatch) hiddenMatch = source;
+    }
+    return hiddenMatch;
+}
+
 static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     if (sources.count < 2) return nil;
     for (UIView *source in [sources reverseObjectEnumerator]) {
-        UIView *live = iconIn(source);
-        id icon = live ? encoreIconOf(live) : nil;
-        NSString *glyph = live ? appleGlyphOf(live, icon) : nil;
-        if ([glyph isEqualToString:@"search"]) return source;
-        NSString *title = labelIn(source).text.lowercaseString;
-        NSString *iconStr = iconName(icon).lowercaseString;
-        if ([title isEqualToString:@"search"] || [iconStr hasPrefix:@"search"]) {
-            return source;
-        }
+        if (isSearchSource(source)) return source;
     }
     return sources.lastObject;
 }
+
+// Split tabs stand on a glass bar of their own at the trailing end, the way the Music app sets Search
+// apart. A standalone UITabBar has no way to set an item apart (iOS 27 SDK: only UITabBarController's
+// UISearchTab does), so it is a second bar. UIKit draws each bar's platter 21 pt in from its sides
+// (harness/tabbar, iPhone 17 Pro, iOS 27: a 72 pt bar got a 30 pt platter at x 21), so a split bar is
+// a 62 pt platter, a circle as tall as the bar's, per tab plus those insets, and the main bar runs under
+// its leading inset to leave 12 pt of glassless gap between the two platters.
+static const CGFloat kPlatterInset = 21, kApartItemWidth = 62, kPlatterGap = 12;
 
 static void syncBar(UIView *stockBar) {
     if (!stockBar) return;
@@ -1006,6 +1027,35 @@ static void applyMinimized(BOOL minimized, BOOL animated) {
     } else {
         setMinimized(minimized, animated);
     }
+}
+
+BOOL SGRNavbarSelectSearchTab(void) {
+    if (SGRLegacyTabBarOn()) return SGRLegacySelectSearchTab();
+    UIView *stockBar = sg_stockBar;
+    UIView *searchSource = findStockSearchSource(stockBar);
+    if (!searchSource) return NO;
+    SGRNavbarForgetTab();
+    if (sg_minimized) SGRSetTabBarMinimized(NO, NO);
+    forwardTap(searchSource);
+    SGRSystemTabBar *bar = objc_getAssociatedObject(stockBar, &kBarKey);
+    SGRSystemTabBar *apartBar = objc_getAssociatedObject(stockBar, &kApartBarKey);
+    NSUInteger mainIdx = bar ? [bar.sources indexOfObject:searchSource] : NSNotFound;
+    NSUInteger apartIdx = apartBar ? [apartBar.sources indexOfObject:searchSource] : NSNotFound;
+    if (mainIdx != NSNotFound && mainIdx < bar.items.count) {
+        bar.selectedItem = bar.items[mainIdx];
+        bar.shown = bar.items[mainIdx];
+        apartBar.selectedItem = nil;
+        apartBar.shown = nil;
+    } else if (apartIdx != NSNotFound && apartIdx < apartBar.items.count) {
+        apartBar.selectedItem = apartBar.items[apartIdx];
+        apartBar.shown = apartBar.items[apartIdx];
+        bar.selectedItem = nil;
+        bar.shown = nil;
+    }
+    syncBar(stockBar);
+    [stockBar layoutIfNeeded];
+    [containerOf(stockBar).viewIfLoaded layoutIfNeeded];
+    return YES;
 }
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {

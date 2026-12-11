@@ -130,3 +130,7 @@ UIViewController *SGRNavbarSettingsPage(void);   // the tab editor, in Mod Setti
 UIViewController *SGRNavbarEditorPage(void);     // the tab editor alone, for the welcome tour
 
 NSArray<NSString *> *SGRNavbarSearchTerms(void);
+
+// Selects the native Search tab directly (used by Queue 'Add to Queue' navigation).
+BOOL SGRNavbarSelectSearchTab(void);
+BOOL SGRLegacySelectSearchTab(void);

@@ -30,4 +30,9 @@
 // Whether a tap at point, in the view, seeks: on a timed line, inside the seeking band, and not on the credit
 // or a line's explain bubble.
 - (BOOL)tapSeeksAt:(CGPoint)point;
+
+// Coordinates the subtle upward line reveal during a Queue -> Lyrics cross-switch.
+- (void)prepareForQueueSwitchEntrance;
+- (void)animateQueueSwitchEntranceWithDelay:(NSTimeInterval)delay completion:(void (^)(BOOL finished))completion;
+- (void)resetQueueSwitchEntrance;
 @end

@@ -562,6 +562,7 @@ typedef struct {
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
         _browsing = NO;
         _scroll.contentOffset = CGPointZero;
+        [self resetQueueSwitchEntrance];
     }
     [self scheduleLink];
 }
@@ -1518,6 +1519,34 @@ static BOOL anyUntranslated(NSArray<SGKaraokeLine *> *lines) {
     }
     *focus = breakLine >= 0 ? breakLine : found ? sung[0] : last;
     return found;
+}
+
+
+- (void)prepareForQueueSwitchEntrance {
+    _scroll.alpha = 0.0;
+    _scroll.transform = CGAffineTransformMakeTranslation(0.0, 18.0);
+}
+
+- (void)animateQueueSwitchEntranceWithDelay:(NSTimeInterval)delay completion:(void (^)(BOOL finished))completion {
+    __block NSInteger pending = 2;
+    void (^partDone)(BOOL) = ^(BOOL finished) {
+        if (--pending == 0 && completion) completion(finished);
+    };
+    [UIView animateWithDuration:0.18 delay:delay
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self->_scroll.alpha = 1.0;
+    } completion:partDone];
+    [UIView animateWithDuration:0.28 delay:delay usingSpringWithDamping:0.90 initialSpringVelocity:0.0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self->_scroll.transform = CGAffineTransformIdentity;
+    } completion:partDone];
+}
+
+- (void)resetQueueSwitchEntrance {
+    _scroll.alpha = 1.0;
+    _scroll.transform = CGAffineTransformIdentity;
 }
 
 @end
