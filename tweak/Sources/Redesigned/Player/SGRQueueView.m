@@ -182,6 +182,22 @@ static const CGFloat kHistoryHeaderPushOffDocY = -43.33;    // Rises off-screen 
 
 static const CGFloat kSwipeParkOffset = -80.0;
 static const CGFloat kSwipeCommitRatio = 0.58;
+static const CGFloat kQueueSnapThreshold = 200.0; // Apple Music 200pt pull/haptic commit threshold (Music NowPlayingQueueViewController)
+
+static const CGFloat kQueuePosEps = 0.5;   // Sub-pixel / Retina rounding guard for scroll positions
+static const CGFloat kQueueVelEps = 1e-3;  // UIKit velocity is in pt/ms; 1e-3 pt/ms = 1 pt/s
+
+static inline BOOL SGRQueuePosEqual(CGFloat a, CGFloat b) {
+    return fabs(a - b) <= kQueuePosEps;
+}
+
+static inline BOOL SGRQueuePosGreaterOrEqual(CGFloat a, CGFloat b) {
+    return (a >= b) || SGRQueuePosEqual(a, b);
+}
+
+static inline BOOL SGRQueuePosLessOrEqual(CGFloat a, CGFloat b) {
+    return (a <= b) || SGRQueuePosEqual(a, b);
+}
 
 // ============================================================================
 // Artwork URL Resolution & Async Loader (i.scdn.co + LocalFiles cache)
@@ -3270,13 +3286,10 @@ static char kClearPromptDimKey;
     NSTimer *_pillRefreshTimer;
     NSString *_lastSleepMenuKey;
 
-    // Scroll Detent State (scrollY = 0 pt anchor, steady contentInset.top = histH with zero mid-drag mutation)
-    CGFloat _dragStartOffsetY;
-    BOOL _clampAtZeroOnDragOrDecel;
-    BOOL _hasTriggeredHeaderDetentHaptic;
-    BOOL _inertiaBroken;
-    BOOL _adjustingContentOffset;
-    UIImpactFeedbackGenerator *_headerDetentFeedback;
+    // Apple Music Scroll & Detent State (Up Next home = scrollY 0.0; History lives in [-histH, 0.0])
+    CGPoint _initialDraggingOffset;
+    BOOL _shouldPlayHapticFeedback;
+    UIImpactFeedbackGenerator *_detentFeedbackGenerator;
     BOOL _didSetInitialOffset;
     CGFloat _pendingScrollOffset;
     BOOL _hasPendingScrollOffset;
@@ -4513,7 +4526,9 @@ static char kClearPromptDimKey;
     if (session.nowPlayingItem.uri.length) {
         [session refreshSavedStateForURI:session.nowPlayingItem.uri];
     }
-    _clampAtZeroOnDragOrDecel = NO;
+    _scrollView.decelerationRate = UIScrollViewDecelerationRateNormal;
+    _initialDraggingOffset = CGPointZero;
+    _shouldPlayHapticFeedback = NO;
     _pendingScrollOffset = 0.0;
     _hasPendingScrollOffset = YES;
     [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
@@ -4546,7 +4561,10 @@ static char kClearPromptDimKey;
         return;
     }
     CGFloat histH = [self historyTotalHeight];
-    _scrollView.contentInset = UIEdgeInsetsMake(histH, 0.0, 36.0, 0.0);
+    UIEdgeInsets targetInset = UIEdgeInsetsMake(histH, 0.0, 36.0, 0.0);
+    if (!UIEdgeInsetsEqualToEdgeInsets(_scrollView.contentInset, targetInset)) {
+        _scrollView.contentInset = targetInset;
+    }
     CGFloat targetY = currentScrollOffset;
     if (targetY < -2.0 && histH > 0.0) {
         targetY += (kPortraitHistoryHeaderPinOffset - [self historyHeaderPinOffset]);
@@ -4556,7 +4574,9 @@ static char kClearPromptDimKey;
         ? MAX(0.0, _scrollView.contentSize.height - _scrollView.bounds.size.height + 36.0)
         : MAX(0.0, targetY);
     CGFloat clampedY = MAX(minY, MIN(maxY, targetY));
-    _scrollView.contentOffset = CGPointMake(0.0, clampedY);
+    if (fabs(_scrollView.contentOffset.y - clampedY) > 1e-6) {
+        _scrollView.contentOffset = CGPointMake(0.0, clampedY);
+    }
     _hasPendingScrollOffset = NO;
     [self updateStickyHeadersAndClipping];
 }
@@ -4664,7 +4684,9 @@ static char kClearPromptDimKey;
 - (void)reloadTracks {
     [self resetAutoplayToggleAnimationState];
     [[SGRQueueSession shared] ensureResolvedIfNeeded];
-    _clampAtZeroOnDragOrDecel = NO;
+    _scrollView.decelerationRate = UIScrollViewDecelerationRateNormal;
+    _initialDraggingOffset = CGPointZero;
+    _shouldPlayHapticFeedback = NO;
     _didSetInitialOffset = YES;
     [self syncFromSessionAnimatedReorder:NO forceRebuild:YES];
     _scrollView.contentInset = UIEdgeInsetsMake([self historyTotalHeight], 0.0, 36.0, 0.0);
@@ -5528,14 +5550,23 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         totalBottom = [self continueRowsStartDocY] + kQueueRowPitch + 24.0;
     }
     CGFloat minScrollContentH = MAX(viewportH + 92.0, totalBottom);
-    _scrollView.contentSize = CGSizeMake(w, minScrollContentH);
-    CGFloat histH = [self historyTotalHeight];
-    _scrollView.contentInset = UIEdgeInsetsMake(histH, 0.0, 36.0, 0.0);
-
-    if (!_activeAutoplayToggleAnimation && (hadPending || !_didSetInitialOffset || (!_scrollView.isTracking && !_scrollView.isDecelerating))) {
+    if (!CGSizeEqualToSize(_scrollView.contentSize, CGSizeMake(w, minScrollContentH))) {
+        _scrollView.contentSize = CGSizeMake(w, minScrollContentH);
+    }
+    if (hadPending || !_didSetInitialOffset) {
         _didSetInitialOffset = YES;
         _hasPendingScrollOffset = NO;
         [self setCurrentScrollOffset:targetScrollOffset];
+    } else {
+        [self applyHistoryInsetPreservingOffset];
+        if (!_activeAutoplayToggleAnimation && !_scrollView.isTracking && !_scrollView.isDecelerating && _scrollView.layer.animationKeys.count == 0) {
+            CGFloat minY = -[self historyTotalHeight];
+            CGFloat maxY = MAX(0.0, _scrollView.contentSize.height - _scrollView.bounds.size.height + 36.0);
+            CGFloat curY = _scrollView.contentOffset.y;
+            if (curY < minY - 0.5 || curY > maxY + 0.5) {
+                _scrollView.contentOffset = CGPointMake(0.0, MAX(minY, MIN(maxY, curY)));
+            }
+        }
     }
 
     if (_clearPromptOverlay && !_clearPromptOverlay.hidden) {
@@ -5745,175 +5776,133 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     }
 }
 
-#pragma mark - Scroll-Stop Detent at scrollY = 0 pt
+#pragma mark - Apple Music Scroll Detents, Deceleration & Haptics
 
 - (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView {
-    _clampAtZeroOnDragOrDecel = NO;
+    scrollView.decelerationRate = UIScrollViewDecelerationRateNormal;
     [scrollView setContentOffset:CGPointZero animated:YES];
     return NO;
 }
 
-- (UIImpactFeedbackGenerator *)headerDetentFeedback {
-    if (!_headerDetentFeedback) {
+- (UIImpactFeedbackGenerator *)detentFeedbackGenerator {
+    if (!_detentFeedbackGenerator) {
         if (@available(iOS 13.0, *)) {
-            _headerDetentFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
+            _detentFeedbackGenerator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
         } else {
-            _headerDetentFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            _detentFeedbackGenerator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         }
     }
-    return _headerDetentFeedback;
-}
-
-- (void)triggerHeaderDetentHapticOnce {
-    if (_hasTriggeredHeaderDetentHaptic) return;
-    _hasTriggeredHeaderDetentHaptic = YES;
-    UIImpactFeedbackGenerator *gen = [self headerDetentFeedback];
-    if (@available(iOS 13.0, *)) {
-        [gen impactOccurredWithIntensity:0.45];
-    } else {
-        [gen impactOccurred];
-    }
+    return _detentFeedbackGenerator;
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
     [self closeParkedSwipeRowsExcept:nil animated:YES];
-    _adjustingContentOffset = NO;
-    _dragStartOffsetY = scrollView.contentOffset.y;
-    _clampAtZeroOnDragOrDecel = (fabs(_dragStartOffsetY) > 2.0);
-    _hasTriggeredHeaderDetentHaptic = NO;
-    _inertiaBroken = (fabs(_dragStartOffsetY) > 2.0);
-    [[self headerDetentFeedback] prepare];
+    scrollView.decelerationRate = UIScrollViewDecelerationRateNormal;
+    _initialDraggingOffset = scrollView.contentOffset;
+    _shouldPlayHapticFeedback = YES;
+    [[self detentFeedbackGenerator] prepare];
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    if (_adjustingContentOffset) return;
-    CGFloat y = scrollView.contentOffset.y;
-
-    // 1. Scrolling INTO place (returning toward scrollY = 0 from either direction)
-    if (_clampAtZeroOnDragOrDecel) {
-        BOOL crossedFromBelow = (_dragStartOffsetY > 2.0 && (y <= 0.0 || (!scrollView.isTracking && y <= 0.5)));
-        BOOL crossedFromAbove = (_dragStartOffsetY < -2.0 && (y >= 0.0 || (!scrollView.isTracking && y >= -0.5)));
-        if (crossedFromBelow || crossedFromAbove) {
-            [self triggerHeaderDetentHapticOnce];
-            if (!scrollView.isTracking) {
-                _clampAtZeroOnDragOrDecel = NO;
+    CGFloat histH = [self historyTotalHeight];
+    if (histH > 0.0 && (scrollView.isDragging || scrollView.isDecelerating)) {
+        CGFloat offsetY = scrollView.contentOffset.y;
+        CGFloat startY = _initialDraggingOffset.y;
+        CGFloat viewportH = scrollView.bounds.size.height;
+        CGFloat delta = 0.0;
+        if (startY < -kQueuePosEps) {
+            CGFloat historyAnchor = -MIN(viewportH, histH);
+            delta = offsetY - historyAnchor;
+        } else {
+            delta = -offsetY;
+        }
+        if (delta < kQueueSnapThreshold) {
+            if (!_shouldPlayHapticFeedback) {
+                _shouldPlayHapticFeedback = YES;
             }
-            if (!CGPointEqualToPoint(scrollView.contentOffset, CGPointZero)) {
-                _adjustingContentOffset = YES;
-                scrollView.contentOffset = CGPointZero;
-                _adjustingContentOffset = NO;
-            }
-            [self updateStickyHeadersAndClipping];
-            return;
+        } else if (_shouldPlayHapticFeedback) {
+            [[self detentFeedbackGenerator] impactOccurred];
+            _shouldPlayHapticFeedback = NO;
         }
     }
-
-    // 2. Scrolling OUT OF place (starting near home scrollY = 0)
-    // Damps cumulative pan translation until the 22pt breakaway detent so gentle drags don't compound-stall,
-    // while fast swipes glide unimpeded and still note breakaway with the same subtle tap.
-    if (scrollView.isTracking && fabs(_dragStartOffsetY) <= 2.0 && !_inertiaBroken) {
-        CGPoint vel = [scrollView.panGestureRecognizer velocityInView:self];
-        CGPoint trans = [scrollView.panGestureRecognizer translationInView:self];
-        CGFloat rawDeltaY = -trans.y;
-        CGFloat histH = [self historyTotalHeight];
-        CGFloat maxScrollY = MAX(0.0, scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.size.height);
-        BOOL canScrollDir = (rawDeltaY < 0.0) ? (histH > 0.0) : (maxScrollY > 2.0);
-        if (canScrollDir) {
-            BOOL isGentle = (fabs(vel.y) < 280.0);
-            if (isGentle) {
-                if (fabs(rawDeltaY) < 22.0) {
-                    CGFloat dampedY = _dragStartOffsetY + rawDeltaY * 0.35;
-                    if (fabs(dampedY - y) > 0.25) {
-                        _adjustingContentOffset = YES;
-                        scrollView.contentOffset = CGPointMake(0.0, dampedY);
-                        _adjustingContentOffset = NO;
-                        [self updateStickyHeadersAndClipping];
-                        return;
-                    }
-                } else {
-                    _inertiaBroken = YES;
-                    [self triggerHeaderDetentHapticOnce];
-                }
-            } else if (fabs(rawDeltaY) >= 12.0 || fabs(y - _dragStartOffsetY) >= 12.0) {
-                _inertiaBroken = YES;
-                [self triggerHeaderDetentHapticOnce];
-            }
-        }
-    }
-
     [self updateStickyHeadersAndClipping];
 }
 
-- (void)scrollViewDidEndDecelerating:(__unused UIScrollView *)scrollView {
-    _clampAtZeroOnDragOrDecel = NO;
-    _inertiaBroken = NO;
-    _hasTriggeredHeaderDetentHaptic = NO;
+- (void)finishScrollDecelerationForScrollView:(UIScrollView *)scrollView {
+    scrollView.decelerationRate = UIScrollViewDecelerationRateNormal;
+    _shouldPlayHapticFeedback = NO;
     [self applyHistoryInsetPreservingOffset];
 }
 
-- (void)scrollViewDidEndDragging:(__unused UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    [self finishScrollDecelerationForScrollView:scrollView];
+}
+
+- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView {
+    [self finishScrollDecelerationForScrollView:scrollView];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
     if (!decelerate) {
-        _clampAtZeroOnDragOrDecel = NO;
-        _inertiaBroken = NO;
-        _hasTriggeredHeaderDetentHaptic = NO;
-        [self applyHistoryInsetPreservingOffset];
+        [self finishScrollDecelerationForScrollView:scrollView];
     }
 }
 
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)targetContentOffset {
-    CGFloat histH = [self historyTotalHeight];
-    if (histH <= 0.0) {
-        if (targetContentOffset->y < 0.0) {
-            targetContentOffset->y = 0.0;
-            _clampAtZeroOnDragOrDecel = YES;
+    const CGPoint originalTarget = *targetContentOffset;
+    const CGFloat minY = 0.0;
+    const CGFloat histH = [self historyTotalHeight];
+    const CGFloat viewportH = scrollView.bounds.size.height;
+    const CGFloat historyAnchor = (histH > 0.0) ? -MIN(viewportH, histH) : 0.0;
+    const CGFloat initY = _initialDraggingOffset.y;
+    const CGFloat currY = scrollView.contentOffset.y;
+    const CGFloat velY = velocity.y;
+    const CGFloat proposedY = targetContentOffset->y;
+
+    // 1. Started in Up Next (initY >=~ 0), swiping up toward History (velY < -kQueueVelEps)
+    if (SGRQueuePosGreaterOrEqual(initY, minY) && velY < -kQueueVelEps) {
+        if (SGRQueuePosLessOrEqual(currY, minY)) {
+            targetContentOffset->y = historyAnchor;
+        } else if (!SGRQueuePosEqual(proposedY, minY) && proposedY < minY) {
+            targetContentOffset->y = minY;
         }
-        return;
     }
-
-    CGFloat currentY = scrollView.contentOffset.y;
-
-    // Case 1: Dragging started inside "Continue Playing" (_dragStartOffsetY > 2.0) -> clamp deceleration cleanly at 0
-    if (_dragStartOffsetY > 2.0) {
-        if (targetContentOffset->y < 0.0) {
-            targetContentOffset->y = 0.0;
-            _clampAtZeroOnDragOrDecel = YES;
+    // 2. Started inside History (initY < 0 && !~ 0), flicking down toward Up Next (velY > kQueueVelEps)
+    else if (!SGRQueuePosEqual(initY, minY) && initY < minY && velY > kQueueVelEps) {
+        if (SGRQueuePosGreaterOrEqual(proposedY + viewportH, minY)) {
+            targetContentOffset->y = minY;
         }
-        return;
     }
-
-    NSInteger maxTopRowIndex = MAX((NSInteger)0, (NSInteger)_historyItems.count - 2);
-    CGFloat maxHistoryStopY = -histH + maxTopRowIndex * kHistoryRowPitch;
-    CGFloat (^snapHistoryY)(CGFloat) = ^CGFloat(CGFloat targetY) {
-        CGFloat rawY = MIN(maxHistoryStopY, MAX(-histH, targetY));
-        NSInteger rowIdx = MAX((NSInteger)0, MIN(maxTopRowIndex, (NSInteger)llround((rawY + histH) / kHistoryRowPitch)));
-        return -histH + rowIdx * kHistoryRowPitch;
-    };
-
-    // Case 2: Dragging started at rest near 0 (_dragStartOffsetY >= -2.0).
-    if (_dragStartOffsetY >= -2.0) {
-        BOOL crossedIntoHistory = (_inertiaBroken && currentY < -6.0 && velocity.y <= 0.08);
-        if (crossedIntoHistory || (currentY < -22.0 && velocity.y <= 0.08) || targetContentOffset->y < -22.0) {
-            targetContentOffset->y = snapHistoryY(targetContentOffset->y);
-            _clampAtZeroOnDragOrDecel = NO;
-        } else if (targetContentOffset->y < 0.0) {
-            targetContentOffset->y = 0.0;
-            _clampAtZeroOnDragOrDecel = YES;
-        } else if (!_inertiaBroken && fabs(velocity.y) < 0.2 && fabs(targetContentOffset->y) < 22.0) {
-            targetContentOffset->y = 0.0;
-        }
-        return;
-    }
-
-    // Case 3: Swiping or scrolling inside History (_dragStartOffsetY < -2.0)
-    if (_dragStartOffsetY < -2.0) {
-        if (velocity.y > 0.05 || targetContentOffset->y > maxHistoryStopY + 18.0 || targetContentOffset->y > 0.0) {
-            targetContentOffset->y = 0.0;
-            _clampAtZeroOnDragOrDecel = YES;
+    // 3. Slow release inside History transition zone (historyAnchor < currY < 0)
+    else if (!SGRQueuePosEqual(currY, minY) && currY < minY &&
+             !SGRQueuePosEqual(currY, historyAnchor) && historyAnchor < currY) {
+        if (SGRQueuePosGreaterOrEqual(initY, minY)) {
+            if (SGRQueuePosGreaterOrEqual(minY - proposedY, kQueueSnapThreshold)) {
+                targetContentOffset->y = historyAnchor;
+            } else {
+                targetContentOffset->y = minY;
+            }
         } else {
-            targetContentOffset->y = snapHistoryY(targetContentOffset->y);
-            _clampAtZeroOnDragOrDecel = NO;
+            if (SGRQueuePosGreaterOrEqual(currY - historyAnchor, kQueueSnapThreshold)) {
+                targetContentOffset->y = minY;
+            } else {
+                targetContentOffset->y = historyAnchor;
+            }
         }
-        return;
+    }
+
+    // 4. Switch to fast deceleration whenever a boundary snap modified targetContentOffset;
+    //    otherwise snap a partially scrolled Now Playing card cleanly past kNowPlayingHeight (87.0 pt).
+    if (!SGRQueuePosEqual(targetContentOffset->x, originalTarget.x) ||
+        !SGRQueuePosEqual(targetContentOffset->y, originalTarget.y)) {
+        scrollView.decelerationRate = UIScrollViewDecelerationRateFast;
+    } else {
+        const CGFloat playHeaderEnd = minY + kNowPlayingHeight;
+        CGFloat finalY = targetContentOffset->y;
+        if (!SGRQueuePosEqual(finalY, minY) && finalY > minY &&
+            !SGRQueuePosEqual(finalY, playHeaderEnd) && finalY < playHeaderEnd) {
+            targetContentOffset->y = playHeaderEnd;
+        }
     }
 }
 
@@ -6373,7 +6362,6 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
                 oldRow.alpha = 0.0;
             }
             if (adjustScroll) {
-                s->_clampAtZeroOnDragOrDecel = NO;
                 s->_scrollView.contentOffset = CGPointMake(0.0, targetScrollY);
                 [s updateStickyHeadersAndClipping];
             }
@@ -6436,7 +6424,6 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
                 oldRow.alpha = 0.0;
             }
             if (adjustScroll) {
-                s->_clampAtZeroOnDragOrDecel = NO;
                 s->_scrollView.contentOffset = CGPointMake(0.0, targetScrollY);
             }
             [s updateStickyHeadersAndClipping];
@@ -6994,7 +6981,6 @@ static UIColor *SGRQueueClearCoralColor(void) {
     [self dismissClearQueuePromptWithCompletion:nil];
 
     if (clearingHistory) {
-        _clampAtZeroOnDragOrDecel = NO;
         [UIView animateKeyframesWithDuration:0.28 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
             [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.45 animations:^{
                 self->_historyHeaderView.alpha = 0.0;
