@@ -300,9 +300,10 @@ static CGRect validCoverFrameIn(UIView *host) {
     CGRect cover = SGRPlayerCoverFrameIn(host);
     if (!CGRectIsNull(cover) && cover.size.width >= 150.0) {
         sg_lastValidCoverFrame = cover;
+        sg_lastValidCoverWidth = host.bounds.size.width;
         return cover;
     }
-    if (sg_lastValidCoverFrame.size.width >= 150.0) {
+    if (sg_lastValidCoverFrame.size.width >= 150.0 && fabs(sg_lastValidCoverWidth - host.bounds.size.width) < 1.0) {
         return sg_lastValidCoverFrame;
     }
     CGFloat side = MIN(310.0, MAX(220.0, host.bounds.size.width - 80.0));
@@ -2289,10 +2290,7 @@ static void replace(void) {
     if (!host || sg_moving) return;   // a pass in the middle of the transition would cut it short
     BOOL stageOpen = isStageOpen();
     if (!stageOpen) {
-        if (sg_coverList) {
-            sg_coverList.alpha = 1;
-            sg_coverList = nil;
-        }
+        setCoverListAlpha(1.0);
         validCoverFrameIn(host);
     }
     SGRLyricsLayout l = stageOpen ? layoutIn(host, sg_inlineMode) : (SGRLyricsLayout){0};
