@@ -89,6 +89,7 @@ static __weak UIViewController *sg_info, *sg_duration, *sg_floating, *sg_header;
 static __weak UIView *sg_titleElement;      // the arranged element view holding the title and the artist
 static __weak UIViewController *sg_player;  // NowPlayingViewController, whose units the controls are
 static CGRect sg_lastValidCoverFrame;       // cached full-size cover frame in sg_host for Queue open/close morph
+static CGFloat sg_lastValidCoverWidth;      // host width when sg_lastValidCoverFrame was captured
 static BOOL sg_alone;                       // the lines have the player to themselves
 static BOOL sg_touching;                    // a finger is on the player, which holds the clock (SGRPlayerTouchWatcher)
 static NSTimer *sg_rest;
@@ -311,9 +312,10 @@ static CGRect validCoverFrameIn(UIView *host) {
     CGRect cover = SGRPlayerCoverFrameIn(host);
     if (!CGRectIsNull(cover) && cover.size.width >= 150.0) {
         sg_lastValidCoverFrame = cover;
+        sg_lastValidCoverWidth = host.bounds.size.width;
         return cover;
     }
-    if (sg_lastValidCoverFrame.size.width >= 150.0) {
+    if (sg_lastValidCoverFrame.size.width >= 150.0 && fabs(sg_lastValidCoverWidth - host.bounds.size.width) < 1.0) {
         return sg_lastValidCoverFrame;
     }
     CGFloat side = MIN(310.0, MAX(220.0, host.bounds.size.width - 80.0));
