@@ -967,6 +967,15 @@ static void SGRMarkItemDeleted(SGRQueueItem *it, NSMutableSet<NSString *> *delet
     }
 }
 
+static void SGRRemoveItemWithKeyFromArray(NSMutableArray<SGRQueueItem *> *array, NSString *key) {
+    for (NSUInteger i = 0; i < array.count; i++) {
+        if ([array[i].key isEqualToString:key]) {
+            [array removeObjectAtIndex:i];
+            return;
+        }
+    }
+}
+
 - (void)deleteUserQueuedItemWithKey:(NSString *)key {
     if (!key.length) return;
     [_deletedKeys addObject:key];
@@ -992,15 +1001,6 @@ static void SGRMarkItemDeleted(SGRQueueItem *it, NSMutableSet<NSString *> *delet
     [_customUserQueueOrderKeys removeAllObjects];
     for (SGRQueueItem *it in _userQueuedItems) {
         [_customUserQueueOrderKeys addObject:it.key];
-    }
-}
-
-static void SGRRemoveItemWithKeyFromArray(NSMutableArray<SGRQueueItem *> *array, NSString *key) {
-    for (NSUInteger i = 0; i < array.count; i++) {
-        if ([array[i].key isEqualToString:key]) {
-            [array removeObjectAtIndex:i];
-            return;
-        }
     }
 }
 
