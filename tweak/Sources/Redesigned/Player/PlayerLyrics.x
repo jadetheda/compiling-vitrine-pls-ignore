@@ -57,14 +57,6 @@ static const NSTimeInterval kStageSwitchInDelay = 0.095;
 static const NSTimeInterval kStageSwitchInSpring = 0.27;
 static const NSTimeInterval kStageSwitchLinesDelay = 0.115;
 
-static CGAffineTransform queueStageScaleTransform(SGRLyricsLayout queueL, SGRLyricsLayout lyricsL) {
-    if (!queueL.ok || !lyricsL.ok) {
-        return CGAffineTransformMakeScale(kStageSwitchScale, kStageSwitchScale);
-    }
-    CGFloat centerOffsetY = CGRectGetMidY(lyricsL.stage) - CGRectGetMidY(queueL.stage);
-    CGFloat ty = centerOffsetY * (1.0 - kStageSwitchScale);
-    return CGAffineTransformMake(kStageSwitchScale, 0.0, 0.0, kStageSwitchScale, 0.0, ty);
-}
 // A track that changes while the lines are up has this long to bring its own before they are put away. A
 // look for them still running then is waited out, since a local file's sources are asked one after another,
 // up to 6 s each, with a Musixmatch token fetched first the first time.
@@ -515,6 +507,15 @@ typedef struct {
     CGFloat lift;     // how far the title row rises
     CGFloat shift;    // how far the title slides right to clear the thumbnail, 0 when it sits under it
 } SGRLyricsLayout;
+
+static CGAffineTransform queueStageScaleTransform(SGRLyricsLayout queueL, SGRLyricsLayout lyricsL) {
+    if (!queueL.ok || !lyricsL.ok) {
+        return CGAffineTransformMakeScale(kStageSwitchScale, kStageSwitchScale);
+    }
+    CGFloat centerOffsetY = CGRectGetMidY(lyricsL.stage) - CGRectGetMidY(queueL.stage);
+    CGFloat ty = centerOffsetY * (1.0 - kStageSwitchScale);
+    return CGAffineTransformMake(kStageSwitchScale, 0.0, 0.0, kStageSwitchScale, 0.0, ty);
+}
 
 // What a view's frame would be with the translation this file put on it left out.
 static CGRect untransformed(UIView *view, UIView *host) {
