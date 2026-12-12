@@ -90,6 +90,10 @@ static __weak UIView *sg_titleElement;      // the arranged element view holding
 static __weak UIViewController *sg_player;  // NowPlayingViewController, whose units the controls are
 static CGRect sg_lastValidCoverFrame;       // cached full-size cover frame in sg_host for Queue open/close morph
 static CGFloat sg_lastValidCoverWidth;      // host width when sg_lastValidCoverFrame was captured
+static CGFloat sg_lastValidCoverSafeTop;    // host safeTop when sg_lastValidCoverFrame was captured
+static CGRect sg_lastValidArtworkArea;      // cached artwork band frame in sg_host across track skips / initial loads
+static CGFloat sg_lastValidArtworkAreaWidth;
+static CGFloat sg_lastValidArtworkAreaSafeTop;
 static BOOL sg_alone;                       // the lines have the player to themselves
 static BOOL sg_touching;                    // a finger is on the player, which holds the clock (SGRPlayerTouchWatcher)
 static NSTimer *sg_rest;
@@ -308,19 +312,48 @@ static UIImage *liveCoverImageIn(UIView *host) {
     return found;
 }
 
+static CGFloat effectiveSafeTopIn(UIView *host) {
+    if (host.safeAreaInsets.top > 20.0) return host.safeAreaInsets.top;
+    CGFloat winTop = host.window ? host.window.safeAreaInsets.top : 0.0;
+    return winTop > 20.0 ? winTop : 47.0;
+}
+
 static CGRect validCoverFrameIn(UIView *host) {
+    CGFloat safeTop = host.safeAreaInsets.top;
     CGRect cover = SGRPlayerCoverFrameIn(host);
-    if (!CGRectIsNull(cover) && cover.size.width >= 150.0) {
+    if (!CGRectIsNull(cover) && cover.size.width >= 150.0 && cover.origin.y >= MAX(40.0, safeTop)) {
         sg_lastValidCoverFrame = cover;
         sg_lastValidCoverWidth = host.bounds.size.width;
+        sg_lastValidCoverSafeTop = safeTop;
         return cover;
     }
-    if (sg_lastValidCoverFrame.size.width >= 150.0 && fabs(sg_lastValidCoverWidth - host.bounds.size.width) < 1.0) {
+    if (sg_lastValidCoverFrame.size.width >= 150.0 &&
+        fabs(sg_lastValidCoverWidth - host.bounds.size.width) < 1.0 &&
+        fabs(sg_lastValidCoverSafeTop - safeTop) < 1.0) {
         return sg_lastValidCoverFrame;
     }
     CGFloat side = MIN(310.0, MAX(220.0, host.bounds.size.width - 80.0));
-    CGFloat safeTop = host.safeAreaInsets.top > 20.0 ? host.safeAreaInsets.top : 47.0;
-    return CGRectMake((host.bounds.size.width - side) * 0.5, safeTop + 88.0, side, side);
+    CGFloat estTop = effectiveSafeTopIn(host);
+    return CGRectMake((host.bounds.size.width - side) * 0.5, estTop + 88.0, side, side);
+}
+
+static CGRect validArtworkAreaIn(UIView *host) {
+    CGFloat safeTop = host.safeAreaInsets.top;
+    CGRect area = SGRPlayerArtworkAreaIn(host);
+    if (!CGRectIsNull(area) && area.size.width >= 100.0 && area.size.height >= 150.0 &&
+        area.origin.y >= MAX(40.0, safeTop)) {
+        sg_lastValidArtworkArea = area;
+        sg_lastValidArtworkAreaWidth = host.bounds.size.width;
+        sg_lastValidArtworkAreaSafeTop = safeTop;
+        return area;
+    }
+    if (sg_lastValidArtworkArea.size.width >= 100.0 &&
+        fabs(sg_lastValidArtworkAreaWidth - host.bounds.size.width) < 1.0 &&
+        fabs(sg_lastValidArtworkAreaSafeTop - safeTop) < 1.0) {
+        return sg_lastValidArtworkArea;
+    }
+    CGFloat estTop = effectiveSafeTopIn(host);
+    return CGRectMake(0.0, estTop + 48.0, host.bounds.size.width, host.bounds.size.width + 40.0);
 }
 
 static BOOL isGenericHeaderPrefixText(NSString *text) {
@@ -532,10 +565,7 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     if (!host || host.bounds.size.height < kLivingHeight || !info || !duration) return l;
     CGRect row = untransformed(info, host), bar = untransformed(duration, host);
 
-    CGRect area = SGRPlayerArtworkAreaIn(host);
-    if (CGRectIsNull(area) || area.size.width < 100.0) {
-        area = CGRectMake(0.0, 80.0, host.bounds.size.width, host.bounds.size.width + 40.0);
-    }
+    CGRect area = validArtworkAreaIn(host);
     CGRect cover = validCoverFrameIn(host);
     if (CGRectIsNull(cover)) return l;
 
@@ -551,7 +581,12 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     // column, so the band began at its top and the thumbnail and title covered the header's buttons.
     UIView *header = sg_header.viewIfLoaded;
     CGFloat bandTop = CGRectGetMinY(area);
-    if (header.window == host.window) bandTop = MAX(bandTop, CGRectGetMaxY(untransformed(header, host)));
+    if (header.window == host.window && header.bounds.size.height > 1.0) {
+        CGRect headerRect = untransformed(header, host);
+        if (CGRectGetMinY(headerRect) >= 20.0 || host.safeAreaInsets.top <= 20.0) {
+            bandTop = MAX(bandTop, CGRectGetMaxY(headerRect));
+        }
+    }
     l.thumb = CGRectMake(leading, bandTop + thumbTop, thumbSide, thumbSide);
     // Beside the thumbnail when the title can be moved clear of it, under it when it cannot be found.
     CGFloat top = title ? CGRectGetMidY(l.thumb) - row.size.height / 2 : CGRectGetMaxY(l.thumb) + SGRGrid;
@@ -982,6 +1017,8 @@ void SGRPlayerSyncQueueLiveHeaderForScroll(CGFloat scrollY) {
     }
     SGRLyricsLayout l = layoutIn(sg_host, SGRPlayerInlineModeQueue);
     if (!l.ok) return;
+    place(overlay, sg_host, l);
+    overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
     applyQueueLiveHeaderScroll(overlay, sg_host, l, scrollY);
 }
 
@@ -1170,26 +1207,51 @@ static void syncAwake(void) {
 // runs while it is up leaves it exactly where the eye has it: the two are worked out from one
 // measurement. Bounds and a center, not a frame, since both views can be under a transform.
 static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout l) {
-    overlay.frame = host.bounds;
+    if (!CGRectEqualToRect(overlay.frame, host.bounds)) overlay.frame = host.bounds;
     CGRect cover = [overlay convertRect:l.cover fromView:host], stage = [overlay convertRect:l.stage fromView:host];
-    overlay.thumb.bounds = (CGRect){CGPointZero, cover.size};
-    overlay.thumb.center = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
-    overlay.cover.frame = overlay.thumb.bounds;
+    CGPoint coverMid = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
+    if (!CGSizeEqualToSize(overlay.thumb.bounds.size, cover.size)) {
+        overlay.thumb.bounds = (CGRect){CGPointZero, cover.size};
+    }
+    if (hypot(overlay.thumb.center.x - coverMid.x, overlay.thumb.center.y - coverMid.y) > 0.25) {
+        overlay.thumb.center = coverMid;
+    }
+    if (!CGRectEqualToRect(overlay.cover.frame, overlay.thumb.bounds)) {
+        overlay.cover.frame = overlay.thumb.bounds;
+    }
     SGRShadowPlate *plate = SGRShadowPlateIn(overlay.thumb, &kPlateKey);
-    plate.bounds = overlay.thumb.bounds;
-    plate.center = CGPointMake(CGRectGetMidX(overlay.thumb.bounds), CGRectGetMidY(overlay.thumb.bounds));
-    overlay.stage.bounds = (CGRect){CGPointZero, stage.size};
-    overlay.stage.center = CGPointMake(CGRectGetMidX(stage), CGRectGetMidY(stage));
+    CGPoint plateMid = CGPointMake(CGRectGetMidX(overlay.thumb.bounds), CGRectGetMidY(overlay.thumb.bounds));
+    if (!CGSizeEqualToSize(plate.bounds.size, overlay.thumb.bounds.size)) {
+        plate.bounds = overlay.thumb.bounds;
+    }
+    if (hypot(plate.center.x - plateMid.x, plate.center.y - plateMid.y) > 0.25) {
+        plate.center = plateMid;
+    }
+    CGPoint stageMid = CGPointMake(CGRectGetMidX(stage), CGRectGetMidY(stage));
+    if (!CGSizeEqualToSize(overlay.stage.bounds.size, stage.size)) {
+        overlay.stage.bounds = (CGRect){CGPointZero, stage.size};
+    }
+    if (hypot(overlay.stage.center.x - stageMid.x, overlay.stage.center.y - stageMid.y) > 0.25) {
+        overlay.stage.center = stageMid;
+    }
     if (overlay.existingQueue) {
         SGRLyricsLayout ql = (sg_inlineMode == SGRPlayerInlineModeQueue) ? l : layoutIn(host, SGRPlayerInlineModeQueue);
         if (ql.ok) {
             CGRect qStage = [overlay convertRect:ql.stage fromView:host];
-            overlay.existingQueue.portraitSideMargin = MAX(16.0, round(CGRectGetMinX(ql.thumb)));
-            overlay.existingQueue.bounds = (CGRect){CGPointZero, qStage.size};
-            overlay.existingQueue.center = CGPointMake(CGRectGetMidX(qStage), CGRectGetMidY(qStage));
+            CGFloat sideMargin = MAX(16.0, round(CGRectGetMinX(ql.thumb)));
+            if (fabs(overlay.existingQueue.portraitSideMargin - sideMargin) > 0.25) {
+                overlay.existingQueue.portraitSideMargin = sideMargin;
+            }
+            CGPoint qMid = CGPointMake(CGRectGetMidX(qStage), CGRectGetMidY(qStage));
+            if (!CGSizeEqualToSize(overlay.existingQueue.bounds.size, qStage.size)) {
+                overlay.existingQueue.bounds = (CGRect){CGPointZero, qStage.size};
+            }
+            if (hypot(overlay.existingQueue.center.x - qMid.x, overlay.existingQueue.center.y - qMid.y) > 0.25) {
+                overlay.existingQueue.center = qMid;
+            }
         }
     }
-    [overlay bringSubviewToFront:overlay.thumb];
+    if (overlay.subviews.lastObject != overlay.thumb) [overlay bringSubviewToFront:overlay.thumb];
     if (sg_inlineMode != SGRPlayerInlineModeQueue || sg_moving) {
         overlay.thumb.hidden = NO;
     }
@@ -2272,6 +2334,7 @@ static void replace(void) {
     BOOL stageOpen = isStageOpen();
     if (!stageOpen) {
         validCoverFrameIn(host);
+        validArtworkAreaIn(host);
     }
     SGRLyricsLayout l = stageOpen ? layoutIn(host, sg_inlineMode) : (SGRLyricsLayout){0};
     if (stageOpen && !l.ok) return;

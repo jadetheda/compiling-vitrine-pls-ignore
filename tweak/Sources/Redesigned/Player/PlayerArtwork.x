@@ -113,13 +113,17 @@ CGFloat SGRPlayerCoverScale(void) {
 }
 
 CGRect SGRPlayerArtworkAreaIn(UIView *host) {
-    UIView *tilt = showingTilt();
-    if (!tilt || !host) return CGRectNull;
+    if (!host) return CGRectNull;
+    UIView *anchor = showingTilt() ?: showingFallbackCoverInList(sg_accessibleList);
+    if (!anchor) return CGRectNull;
     // The band is the first view over the cover as wide as the player: the cover sits inset inside it
     // (01.txt:33-36, CoverArtCellImpl > UIView {0, 110, 402, 466.67} > UIView {24, 8, ...} > the tilt view).
-    for (UIView *v = tilt.superview; v; v = v.superview) {
+    for (UIView *v = anchor.superview; v; v = v.superview) {
         if (v == host) break;
-        if (v.bounds.size.width >= host.bounds.size.width - 1) return [host convertRect:v.bounds fromView:v];
+        if (v.bounds.size.width >= host.bounds.size.width - 1) {
+            CGRect r = [host convertRect:v.bounds fromView:v];
+            if (r.size.height >= 150.0) return r;
+        }
     }
     return CGRectNull;
 }
