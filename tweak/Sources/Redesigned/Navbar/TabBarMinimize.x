@@ -11,8 +11,6 @@
 #import "Navbar.h"
 #import "MinimizeStep.h"
 
-
-
 static Class sg_containerClass;
 static __weak UIScrollView *sg_page, *sg_other;
 static SGRMinimizeTrack sg_track;

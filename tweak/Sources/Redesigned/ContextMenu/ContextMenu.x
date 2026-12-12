@@ -341,8 +341,6 @@ static void openFreshMenu(SGRMenuFront *front);
     return YES;
 }
 
-
-
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
     if (SGRDropdownIsPresentingFrom(self)) return;
