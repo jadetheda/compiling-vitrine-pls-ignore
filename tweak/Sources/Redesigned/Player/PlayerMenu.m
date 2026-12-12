@@ -559,6 +559,15 @@ void SGRPlayerMenuWatchProxy(UIView *button) {
 }
 
 // The AI DJ's sheet has rows of its own (feedback, language, voice), so it is kept apart from a song's.
+void SGRPlayerTriggerSongDNA(void) {
+    if (!sg_moreButton) return;
+    SPTPlayerTrack *track = SGPlayerState().track;
+    if (!track) return;
+    NSString *uri = SGURIString(track.URI);
+    if ([uri containsString:@":episode:"]) return;
+    SGRSystemMenuTriggerRow(sg_moreButton, @[@"songdna", @"song dna"], nil);
+}
+
 void SGRDJPlayerMenuWatch(UIView *button) {
     sg_moreButton = button;
     SGRSystemMenuWatch(button, ^NSArray<UIMenuElement *> *{ return playerItems(); }, ^NSString *{ return @"dj"; });

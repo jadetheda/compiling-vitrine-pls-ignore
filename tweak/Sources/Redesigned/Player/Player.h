@@ -359,6 +359,9 @@ void SGRPlayerMenuWatch(UIView *button);
 void SGRPlayerLyricsMenuWatch(UIView *button);
 // The same for the AI DJ's player, whose sheet has rows of its own.
 void SGRDJPlayerMenuWatch(UIView *button);
+
+// Headless SongDNA trigger: opens SongDNA from the current track's context menu without showing the context menu sheet.
+void SGRPlayerTriggerSongDNA(void);
 // Watches a proxy ⋯ button (Queue's Now Playing mini-card ⋯) so tapping it opens the exact same system menu.
 void SGRPlayerMenuWatchProxy(UIView *button);
 // Opens the Lyrics Source popover anchored to `from`.
