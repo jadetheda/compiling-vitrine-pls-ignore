@@ -64,6 +64,7 @@ static __weak SGR26MenuSession *sg_hosted;
 static BOOL sg_redirecting;
 // A page a row presented as a sheet of its own (Sleep timer's), kept hidden while the menu shows its rows.
 static __weak UIViewController *sg_pageSheet;
+static __weak UIView *sg_26ActiveAnchor;
 // The player's quick items: what the item says, its symbol, the title of Spotify's row it fires (compared
 // without case) and that row's item number, the accessibility identifier of its Encore ListRow on 9.1.78. The
 // number is matched first, so a sheet in another language still finds them; the title is the fallback.
@@ -360,6 +361,7 @@ static void fadeButton(UIView *button, BOOL away) {
 @implementation SGR26MenuFront
 
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
+    sg_26ActiveAnchor = self.superview ?: self;
     // Opened from code by the session that waited for its rows (openWhenRead): its menu, from the sheet it has, and no
     // second session asking Spotify for a second sheet.
     SGR26MenuSession *pending = self.session;
@@ -1792,7 +1794,11 @@ BOOL SGPlayerMenuReplacedIOS26(UIViewController *menu) {
 
 #pragma mark - the ⋯
 
-void SGRSystemMenuWatchIOS26(UIView *button, SGRMenuItems items, SGRMenuKind kind) {
+UIView *SGRSystemMenuActiveAnchorIOS26(void) {
+    return sg_26ActiveAnchor;
+}
+
+void SGRSystemMenuWatchTargetIOS26(UIView *button, UIControl *spotifyTarget, SGRMenuItems items, SGRMenuKind kind) {
     if (![button isKindOfClass:UIControl.class]) return;
     SGR26MenuFront *front = objc_getAssociatedObject(button, &kFrontKey);
     if (!front) {
@@ -1810,7 +1816,7 @@ void SGRSystemMenuWatchIOS26(UIView *button, SGRMenuItems items, SGRMenuKind kin
         SGLog(@"system menu: the %@ (%@) opens the menu from a button of the mod's over it", items ? @"player's ⋯" : @"page's pinned ⋯",
               NSStringFromClass(button.class));
     }
-    front.spotify = (UIControl *)button;
+    front.spotify = [spotifyTarget isKindOfClass:UIControl.class] ? spotifyTarget : nil;
     front.items = items;
     front.kind = kind;
     // VoiceOver reaches the mod's button rather than Spotify's ⋯, with the ⋯'s own words, so it opens the menu too.
@@ -1840,6 +1846,10 @@ void SGRSystemMenuWatchIOS26(UIView *button, SGRMenuItems items, SGRMenuKind kin
         SGLog(@"system menu: the mod's ⋯ at %@ over Spotify's at %@ in the window; a touch at the ⋯'s middle reaches %@",
               NSStringFromCGRect(over), NSStringFromCGRect(under), reaches);
     }
+}
+
+void SGRSystemMenuWatchIOS26(UIView *button, SGRMenuItems items, SGRMenuKind kind) {
+    SGRSystemMenuWatchTargetIOS26(button, [button isKindOfClass:UIControl.class] ? (UIControl *)button : nil, items, kind);
 }
 
 UIControl *SGRSystemMenuFrontIOS26(UIView *button) {

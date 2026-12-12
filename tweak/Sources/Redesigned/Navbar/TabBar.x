@@ -822,6 +822,23 @@ static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     return sources.lastObject;
 }
 
+static BOOL isSearchSource(UIView *source) {
+    NSString *title = labelIn(source).text.lowercaseString;
+    NSString *icon = iconName(encoreIconOf(iconIn(source))).lowercaseString;
+    return [title isEqualToString:@"search"] || [icon hasPrefix:@"search"];
+}
+
+static UIView *findStockSearchSource(UIView *stockBar) {
+    if (!stockBar) return nil;
+    UIView *hiddenMatch = nil;
+    for (UIView *source in SGRowIn(stockBar).arrangedSubviews) {
+        if ([NSStringFromClass(source.class) isEqualToString:@"SGRTabItemView"] || !isSearchSource(source)) continue;
+        if (!source.hidden) return source;
+        if (!hiddenMatch) hiddenMatch = source;
+    }
+    return hiddenMatch;
+}
+
 static void syncBar(UIView *stockBar) {
     if (!stockBar) return;
     sg_stockBar = stockBar;
@@ -1015,6 +1032,35 @@ static void applyMinimized(BOOL minimized, BOOL animated) {
     } else {
         setMinimized(minimized, animated);
     }
+}
+
+BOOL SGRNavbarSelectSearchTab(void) {
+    if (SGRLegacyTabBarOn()) return SGRLegacySelectSearchTab();
+    UIView *stockBar = sg_stockBar;
+    UIView *searchSource = findStockSearchSource(stockBar);
+    if (!searchSource) return NO;
+    SGRNavbarForgetTab();
+    if (sg_minimized) SGRSetTabBarMinimized(NO, NO);
+    forwardTap(searchSource);
+    SGRSystemTabBar *bar = objc_getAssociatedObject(stockBar, &kBarKey);
+    SGRSystemTabBar *apartBar = objc_getAssociatedObject(stockBar, &kApartBarKey);
+    NSUInteger mainIdx = bar ? [bar.sources indexOfObject:searchSource] : NSNotFound;
+    NSUInteger apartIdx = apartBar ? [apartBar.sources indexOfObject:searchSource] : NSNotFound;
+    if (mainIdx != NSNotFound && mainIdx < bar.items.count) {
+        bar.selectedItem = bar.items[mainIdx];
+        bar.shown = bar.items[mainIdx];
+        apartBar.selectedItem = nil;
+        apartBar.shown = nil;
+    } else if (apartIdx != NSNotFound && apartIdx < apartBar.items.count) {
+        apartBar.selectedItem = apartBar.items[apartIdx];
+        apartBar.shown = apartBar.items[apartIdx];
+        bar.selectedItem = nil;
+        bar.shown = nil;
+    }
+    syncBar(stockBar);
+    [stockBar layoutIfNeeded];
+    [containerOf(stockBar).viewIfLoaded layoutIfNeeded];
+    return YES;
 }
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {

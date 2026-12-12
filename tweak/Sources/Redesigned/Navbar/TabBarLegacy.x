@@ -2300,6 +2300,59 @@ BOOL SGRLegacyTabBarMinimized(void) {
 }
 
 // When the change is made, inside an animation of Spotify's or not, is SGRSetTabBarMinimized's (TabBar.x).
+static BOOL legacySourceIsSearch(UIView *source) {
+    if (!source || [NSStringFromClass(source.class) isEqualToString:@"SGRTabItemView"]) return NO;
+    if ([labelIn(source).text.lowercaseString isEqualToString:@"search"]) return YES;
+    UIView *iconView = iconIn(source);
+    if (iconView) {
+        Ivar ivar = class_getInstanceVariable(iconView.class, "icon");
+        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        id icon = (type && type[0] == '@') ? object_getIvar(iconView, ivar) : nil;
+        id name = [icon respondsToSelector:@selector(name)] ? [icon name] : nil;
+        if ([name isKindOfClass:NSString.class] && [((NSString *)name).lowercaseString hasPrefix:@"search"]) return YES;
+    }
+    return NO;
+}
+
+static UIView *findLegacyStockSearchSource(UIView *stockBar) {
+    if (!stockBar) return nil;
+    UIView *hiddenMatch = nil;
+    for (UIView *source in SGRowIn(stockBar).arrangedSubviews) {
+        if (!legacySourceIsSearch(source)) continue;
+        if (!source.hidden) return source;
+        if (!hiddenMatch) hiddenMatch = source;
+    }
+    return hiddenMatch;
+}
+
+BOOL SGRLegacySelectSearchTab(void) {
+    UIView *stockBar = sg_stockBar;
+    UIView *searchSource = findLegacyStockSearchSource(stockBar);
+    if (!searchSource) return NO;
+    SGRNavbarForgetTab();
+    if (sg_minimized) SGRSetTabBarMinimized(NO, NO);
+    forwardTap(searchSource);
+    SGRLegacyTabBar *bar = objc_getAssociatedObject(stockBar, &kBarKey);
+    if (bar) {
+        if (bar.apartSource == searchSource && !bar.folded) {
+            bar.apartSelected = YES;
+            bar.selectedItem = nil;
+        } else {
+            NSUInteger idx = [bar.sources indexOfObject:searchSource];
+            if (idx != NSNotFound && idx < bar.items.count) {
+                UITabBarItem *item = bar.items[idx];
+                bar.apartSelected = NO;
+                bar.selectedItem = item;
+                bar.lastRealItem = item;
+            }
+        }
+    }
+    syncBar(stockBar);
+    [stockBar layoutIfNeeded];
+    [containerOf(stockBar).viewIfLoaded layoutIfNeeded];
+    return YES;
+}
+
 void SGRLegacyApplyTabBarMinimized(BOOL minimized, BOOL animated) {
     setMinimized(minimized, animated);
 }

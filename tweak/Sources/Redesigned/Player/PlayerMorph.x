@@ -560,7 +560,7 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     if (bar.superview == container) [container bringSubviewToFront:bar];
 
     UIImage *artwork = SGRNowPlayingArtwork(NULL, NULL);
-    if (artwork && !CGRectIsNull(_barArtwork)) {
+    if (!SGRPlayerQueueOpening() && artwork && !CGRectIsNull(_barArtwork)) {
         _cover = [[UIImageView alloc] initWithImage:artwork];
         _cover.userInteractionEnabled = NO;
         _cover.contentMode = UIViewContentModeScaleAspectFill;
