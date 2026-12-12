@@ -99,6 +99,8 @@ static UIFont *SGRQueueDisplayFont(CGFloat size, UIFontWeight weight) {
     return SGRQueueFont(size, weight);
 }
 
+static const NSUInteger kSGRQueueMaxPills = 6;
+
 typedef NS_ENUM(NSInteger, SGRQueuePillKind) {
     SGRQueuePillShuffle = 0,
     SGRQueuePillRepeat,
@@ -106,6 +108,7 @@ typedef NS_ENUM(NSInteger, SGRQueuePillKind) {
     SGRQueuePillTransitions,
     SGRQueuePillSleepTimer,
     SGRQueuePillSpeedPitch,
+    SGRQueuePillSongDNA,
     SGRQueuePillNone,
 };
 
@@ -2205,167 +2208,6 @@ static UIImage *SGRExplicitBadgeImageRow(void) {
 
 // Draws Apple Music's exact overlapping two-circles AutoMix/Transitions glyph into the current context,
 // centered at `center`. Measured 1:1 from Apple Music: total width 21.3 pt, height 12.7 pt, right hole 4.0 pt.
-static void SGRDrawTransitionsOverlappingCircles(CGContextRef cg, CGPoint center, BOOL active) {
-    CGFloat leftX = center.x - 4.3;
-    CGFloat rightX = center.x + 5.0;
-    CGFloat leftR = 5.8;
-    CGFloat rightOuterR = 6.2;
-    CGFloat rightInnerR = 2.0;
-
-    if (active) {
-        // Render glyph in transparency layer then knock out of capsule so center hole is preserved
-        CGContextSaveGState(cg);
-        CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
-        CGContextBeginTransparencyLayer(cg, NULL);
-
-        // 1. Left circle ring at 44% knockout so it renders coral-pink while the right donut is deep crimson
-        UIBezierPath *leftRing = [UIBezierPath bezierPathWithArcCenter:CGPointMake(leftX, center.y)
-                                                                radius:leftR
-                                                            startAngle:0
-                                                              endAngle:(CGFloat)(M_PI * 2.0)
-                                                             clockwise:YES];
-        leftRing.lineWidth = 1.55;
-        [[UIColor colorWithWhite:0.0 alpha:0.44] setStroke];
-        [leftRing stroke];
-
-        // 2. Cut out where right donut overlaps the left ring
-        CGContextSetBlendMode(cg, kCGBlendModeClear);
-        UIBezierPath *rightDonut = [UIBezierPath bezierPathWithArcCenter:CGPointMake(rightX, center.y)
-                                                                  radius:rightOuterR
-                                                              startAngle:0
-                                                                endAngle:(CGFloat)(M_PI * 2.0)
-                                                               clockwise:YES];
-        [rightDonut appendPath:[[UIBezierPath bezierPathWithArcCenter:CGPointMake(rightX, center.y)
-                                                               radius:rightInnerR
-                                                           startAngle:0
-                                                             endAngle:(CGFloat)(M_PI * 2.0)
-                                                            clockwise:YES] bezierPathByReversingPath]];
-        [rightDonut fill];
-
-        // 3. Right donut at 100% knockout with center hole intact
-        CGContextSetBlendMode(cg, kCGBlendModeNormal);
-        [[UIColor colorWithWhite:0.0 alpha:1.0] setFill];
-        [rightDonut fill];
-
-        CGContextEndTransparencyLayer(cg);
-        CGContextRestoreGState(cg);
-    } else {
-        // Inactive / grayed-out: solid white right donut and 55% white left ring matching Apple Music exactly
-        CGContextSaveGState(cg);
-        CGContextBeginTransparencyLayer(cg, NULL);
-
-        UIBezierPath *leftRing = [UIBezierPath bezierPathWithArcCenter:CGPointMake(leftX, center.y)
-                                                                radius:leftR
-                                                            startAngle:0
-                                                              endAngle:(CGFloat)(M_PI * 2.0)
-                                                             clockwise:YES];
-        leftRing.lineWidth = 1.5;
-        [[UIColor colorWithWhite:1.0 alpha:0.55] setStroke];
-        [leftRing stroke];
-
-        CGContextSetBlendMode(cg, kCGBlendModeClear);
-        UIBezierPath *occluder = [UIBezierPath bezierPathWithArcCenter:CGPointMake(rightX, center.y)
-                                                                radius:rightOuterR
-                                                            startAngle:0
-                                                              endAngle:(CGFloat)(M_PI * 2.0)
-                                                             clockwise:YES];
-        [occluder fill];
-
-        CGContextSetBlendMode(cg, kCGBlendModeNormal);
-        UIBezierPath *rightDonut = [UIBezierPath bezierPathWithArcCenter:CGPointMake(rightX, center.y)
-                                                                  radius:rightOuterR
-                                                              startAngle:0
-                                                                endAngle:(CGFloat)(M_PI * 2.0)
-                                                               clockwise:YES];
-        [rightDonut appendPath:[[UIBezierPath bezierPathWithArcCenter:CGPointMake(rightX, center.y)
-                                                               radius:rightInnerR
-                                                           startAngle:0
-                                                             endAngle:(CGFloat)(M_PI * 2.0)
-                                                            clockwise:YES] bezierPathByReversingPath]];
-        [[UIColor colorWithWhite:1.0 alpha:1.0] setFill];
-        [rightDonut fill];
-
-        CGContextEndTransparencyLayer(cg);
-        CGContextRestoreGState(cg);
-    }
-}
-
-static UIImage *SGRRenderPillCapsuleImage(CGSize size, BOOL active, NSString *symbolName, NSString *text, BOOL isTransitionsGlyph) {
-    if (size.width < 10.0 || size.height < 10.0) size = CGSizeMake(72.5, 38.0);
-    static NSCache<NSString *, UIImage *> *pillCache;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        pillCache = [[NSCache alloc] init];
-        pillCache.countLimit = 64;
-    });
-    NSString *cacheKey = [NSString stringWithFormat:@"%.1fx%.1f|%d|%@|%@|%d", size.width, size.height, active ? 1 : 0, symbolName ?: @"", text ?: @"", isTransitionsGlyph ? 1 : 0];
-    UIImage *cached = [pillCache objectForKey:cacheKey];
-    if (cached) return cached;
-
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
-    UIImage *rendered = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef cg = ctx.CGContext;
-        CGRect rect = CGRectMake(0, 0, size.width, size.height);
-        UIBezierPath *capsule = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:size.height * 0.5];
-
-        UIColor *fill = active ? [UIColor colorWithWhite:1.0 alpha:0.72] : [UIColor colorWithWhite:1.0 alpha:0.12];
-        [fill setFill];
-        [capsule fill];
-
-        CGPoint center = CGPointMake(size.width * 0.5, size.height * 0.5);
-
-        if (isTransitionsGlyph) {
-            SGRDrawTransitionsOverlappingCircles(cg, center, active);
-        } else if (text.length) {
-            UIFont *font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
-            NSDictionary *attrs = @{
-                NSFontAttributeName: font,
-                NSForegroundColorAttributeName: active ? UIColor.blackColor : UIColor.whiteColor
-            };
-            CGSize strSize = [text sizeWithAttributes:attrs];
-            CGRect strRect = CGRectMake(round(center.x - strSize.width * 0.5),
-                                        round(center.y - strSize.height * 0.5),
-                                        strSize.width,
-                                        strSize.height);
-            if (active) {
-                CGContextSaveGState(cg);
-                CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
-                CGContextBeginTransparencyLayer(cg, NULL);
-                [text drawInRect:strRect withAttributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor}];
-                CGContextEndTransparencyLayer(cg);
-                CGContextRestoreGState(cg);
-            } else {
-                [text drawInRect:strRect withAttributes:attrs];
-            }
-        } else if (symbolName.length) {
-            CGFloat ptSize = [symbolName isEqualToString:@"infinity"] ? 16.2 : 16.0;
-            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:ptSize weight:UIImageSymbolWeightSemibold];
-            UIImage *sym = [[UIImage systemImageNamed:symbolName withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-            if (sym) {
-                CGRect symRect = CGRectMake(center.x - sym.size.width * 0.5,
-                                            center.y - sym.size.height * 0.5,
-                                            sym.size.width,
-                                            sym.size.height);
-                if (active) {
-                    CGContextSaveGState(cg);
-                    CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
-                    CGContextBeginTransparencyLayer(cg, NULL);
-                    [sym drawInRect:symRect blendMode:kCGBlendModeNormal alpha:1.0];
-                    CGContextEndTransparencyLayer(cg);
-                    CGContextRestoreGState(cg);
-                } else {
-                    [sym drawInRect:symRect];
-                }
-            }
-        }
-    }];
-    rendered = [rendered imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    if (rendered) [pillCache setObject:rendered forKey:cacheKey];
-    return rendered;
-}
-
 // ============================================================================
 // SGRQueueRowView: Individual Track Row (Zero 1px Dividers, Cached Artwork)
 // ============================================================================
@@ -3218,9 +3060,10 @@ static inline BOOL SGRIsDJSession(void) {
     UIButton *_npMoreButton;
     UITapGestureRecognizer *_npCardTap;
 
-    // 4-Pill Playback Mode Bar (Pinned at top of viewport when scrolling)
+    // Configurable Playback Mode Bar (Pinned at top of viewport when scrolling)
     UIView *_pillsBarView;
-    UIButton *_pillButtons[4];
+    UIButton *_pillButtons[kSGRQueueMaxPills];
+    NSArray<NSNumber *> *_cachedActivePillKinds;
 
     // Section 2A: User Queue ("Queue" + "Clear", manually queued rows, and "+ Add Songs to Queue")
     UIView *_userQueueHeaderView;
@@ -3417,37 +3260,20 @@ static inline BOOL SGRIsDJSession(void) {
 }
 
 - (SGRQueuePillKind)effectivePillKindForSlot:(NSUInteger)slot {
-    BOOL includeOuter = _landscapeMode || SGRPlayerHideOuterControlsEnabled();
-    if (_isPodcastMode) {
-        if (!includeOuter) return SGRQueuePillNone;
-        if (slot == 0) return SGRQueuePillSleepTimer;
-        if (slot == 1) return SGRQueuePillSpeedPitch;
-        return SGRQueuePillNone;
+    if (!_cachedActivePillKinds) [self refreshActivePillSlotsCache];
+    if (slot < _cachedActivePillKinds.count) {
+        return (SGRQueuePillKind)[_cachedActivePillKinds[slot] integerValue];
     }
-    BOOL showAutoplay = SGRPlayerQueueShowAutoplayEnabled();
-    BOOL showTransitions = SGRPlayerQueueShowTransitionsEnabled();
-    if (includeOuter) {
-        switch (slot) {
-            case 0: return SGRQueuePillShuffle;
-            case 1: return SGRQueuePillRepeat;
-            case 2: return showAutoplay ? SGRQueuePillAutoplay : SGRQueuePillNone;
-            case 3: return showTransitions ? SGRQueuePillTransitions : SGRQueuePillNone;
-            default: return SGRQueuePillNone;
-        }
-    }
-    switch (slot) {
-        case 0: return showAutoplay ? SGRQueuePillAutoplay : SGRQueuePillNone;
-        case 1: return showTransitions ? SGRQueuePillTransitions : SGRQueuePillNone;
-        default: return SGRQueuePillNone;
-    }
+    return SGRQueuePillNone;
 }
 
 - (BOOL)hasActiveSleepTimerPill {
     BOOL timerActive = NO;
     SGRPlayerSleepTimerSummary(&timerActive);
     if (!timerActive) return NO;
-    for (NSUInteger slot = 0; slot < 4; slot++) {
-        if ([self effectivePillKindForSlot:slot] == SGRQueuePillSleepTimer) return YES;
+    if (!_cachedActivePillKinds) [self refreshActivePillSlotsCache];
+    for (NSNumber *k in _cachedActivePillKinds) {
+        if ([k integerValue] == SGRQueuePillSleepTimer) return YES;
     }
     return NO;
 }
@@ -3499,11 +3325,37 @@ static inline BOOL SGRIsDJSession(void) {
 }
 
 - (void)refreshActivePillSlotsCache {
-    NSMutableArray<NSNumber *> *slots = [NSMutableArray arrayWithCapacity:4];
-    for (NSUInteger i = 0; i < 4; i++) {
-        if ([self effectivePillKindForSlot:i] != SGRQueuePillNone) {
-            [slots addObject:@(i)];
+    BOOL includeOuter = _landscapeMode || SGRPlayerHideOuterControlsEnabled();
+    NSMutableArray<NSNumber *> *kinds = [NSMutableArray arrayWithCapacity:kSGRQueueMaxPills];
+    if (_isPodcastMode) {
+        if (SGRPlayerQueueShowPodcastButtons() && includeOuter) {
+            [kinds addObject:@(SGRQueuePillSleepTimer)];
+            [kinds addObject:@(SGRQueuePillSpeedPitch)];
         }
+    } else {
+        if (SGRPlayerQueueShowMusicButtons()) {
+            if (includeOuter) {
+                [kinds addObject:@(SGRQueuePillShuffle)];
+                [kinds addObject:@(SGRQueuePillRepeat)];
+            }
+            NSArray<NSString *> *activeButtons = SGRQueueActiveMusicButtonIDs();
+            for (NSString *btnID in activeButtons) {
+                if ([btnID isEqualToString:SGRQueueButtonAutoplay]) {
+                    [kinds addObject:@(SGRQueuePillAutoplay)];
+                } else if ([btnID isEqualToString:SGRQueueButtonAutoMix]) {
+                    [kinds addObject:@(SGRQueuePillTransitions)];
+                } else if ([btnID isEqualToString:SGRQueueButtonSpeedPitch]) {
+                    [kinds addObject:@(SGRQueuePillSpeedPitch)];
+                } else if ([btnID isEqualToString:SGRQueueButtonSongDNA]) {
+                    [kinds addObject:@(SGRQueuePillSongDNA)];
+                }
+            }
+        }
+    }
+    _cachedActivePillKinds = [kinds copy];
+    NSMutableArray<NSNumber *> *slots = [NSMutableArray arrayWithCapacity:_cachedActivePillKinds.count];
+    for (NSUInteger i = 0; i < _cachedActivePillKinds.count; i++) {
+        [slots addObject:@(i)];
     }
     _cachedActivePillSlots = [slots copy];
 }
@@ -3769,7 +3621,7 @@ static inline BOOL SGRIsDJSession(void) {
     _pillsBarView.backgroundColor = UIColor.clearColor;
     [_scrollView addSubview:_pillsBarView];
 
-    for (NSUInteger i = 0; i < 4; i++) {
+    for (NSUInteger i = 0; i < kSGRQueueMaxPills; i++) {
         _pillButtons[i] = [self createPlaybackPillWithSlot:i];
         [_pillsBarView addSubview:_pillButtons[i]];
     }
@@ -4691,14 +4543,19 @@ static inline BOOL SGRIsDJSession(void) {
     NSArray<SGRQueueItem *> *next = session.continuePlayingItems;
 
     BOOL podcastMode = SGRIsPodcastState(SGPlayerState(), np, session.activeContextURI);
-    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|P:%d|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|PB:%d%d%d|",
+    NSArray<NSString *> *activeButtons = SGRQueueActiveMusicButtonIDs();
+    NSString *btnString = [activeButtons componentsJoinedByString:@","];
+    NSMutableString *fp = [NSMutableString stringWithFormat:@"NP:%@|%@|M:%lu|P:%d|H:%lu|Q:%lu|N:%lu|S:%d|A:%d|HM:%ld|SS:%d|PB:%d%d%d|MB:%d|PBOT:%d|BTNS:%@|",
                            np.uri ?: @"", np.title ?: @"", (unsigned long)session.metadataRevision,
                            podcastMode ? 1 : 0, (unsigned long)hist.count, (unsigned long)uq.count, (unsigned long)next.count,
                            session.isShuffling ? 1 : 0, SGFlag(SGRKeyQueueAutoplay, YES) ? 1 : 0,
                            (long)SGRPlayerQueueHistoryMode(), SGRPlayerQueueSeparateSections() ? 1 : 0,
                            SGRPlayerHideOuterControlsEnabled() ? 1 : 0,
                            SGRPlayerQueueShowAutoplayEnabled() ? 1 : 0,
-                           SGRPlayerQueueShowTransitionsEnabled() ? 1 : 0];
+                           SGRPlayerQueueShowTransitionsEnabled() ? 1 : 0,
+                           SGRPlayerQueueShowMusicButtons() ? 1 : 0,
+                           SGRPlayerQueueShowPodcastButtons() ? 1 : 0,
+                           btnString ?: @""];
     for (NSUInteger i = 0; i < MIN((NSUInteger)40, uq.count); i++) {
         [fp appendFormat:@"Q%@:%@,", uq[i].key, uq[i].title ?: @""];
     }
@@ -5385,17 +5242,20 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     // Section 2 Header subviews: pills stretched evenly across [margin .. w - margin] + Continue Playing title & subtitle
     NSArray<NSNumber *> *activeSlots = [self activePillSlots];
     NSUInteger numPills = activeSlots.count;
-    for (NSUInteger i = 0; i < 4; i++) {
+    for (NSUInteger i = 0; i < kSGRQueueMaxPills; i++) {
         _pillButtons[i].hidden = YES;
     }
     CGFloat pillW = _landscapeMode ? 83.0 : 72.5;
     if (numPills > 0) {
         CGFloat pillGap = 12.0;
+        if (numPills == 5) pillGap = 10.0;
+        else if (numPills >= 6) pillGap = 8.0;
         pillW = floor(((w - margin * 2.0 - pillGap * (numPills - 1)) / (CGFloat)numPills) * 4.0) * 0.25;
         for (NSUInteger idx = 0; idx < numPills; idx++) {
             NSUInteger slot = [activeSlots[idx] unsignedIntegerValue];
             UIButton *p = _pillButtons[slot];
             p.hidden = NO;
+            p.tag = (NSInteger)slot;
             p.bounds = CGRectMake(0.0, 0.0, pillW, 38.0);
             p.center = CGPointMake(margin + idx * (pillW + pillGap) + pillW * 0.5, 19.0);
         }
@@ -5890,23 +5750,29 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 
 #pragma mark - Configurable Playback Mode Bar & Actions
 
-- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol text:(NSString *)text isTransitions:(BOOL)isTransitions {
+- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol text:(NSString *)text isTransitions:(BOOL)isTransitions isSongDNA:(BOOL)isSongDNA {
     CGSize sz = pill.bounds.size;
     if (sz.width < 10.0 || sz.height < 10.0) {
         CGFloat w = MAX(320.0, self.bounds.size.width);
         CGFloat margin = [self sideMargin];
         NSUInteger count = MAX((NSUInteger)1, [self activePillSlots].count);
         CGFloat gap = 12.0;
+        if (count == 5) gap = 10.0;
+        else if (count >= 6) gap = 8.0;
         sz = CGSizeMake(floor(((w - margin * 2.0 - gap * (count - 1)) / (CGFloat)count) * 4.0) * 0.25, 38.0);
     }
-    UIImage *bgImg = SGRRenderPillCapsuleImage(sz, active, symbol, text, isTransitions);
+    UIImage *bgImg = SGRRenderQueuePillImage(sz, active, symbol, text, isTransitions, isSongDNA);
     [pill setBackgroundImage:bgImg forState:UIControlStateNormal];
     [pill setBackgroundImage:bgImg forState:UIControlStateHighlighted];
     [pill setImage:nil forState:UIControlStateNormal];
 }
 
+- (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol text:(NSString *)text isTransitions:(BOOL)isTransitions {
+    [self stylePill:pill active:active symbol:symbol text:text isTransitions:isTransitions isSongDNA:NO];
+}
+
 - (void)stylePill:(UIButton *)pill active:(BOOL)active symbol:(NSString *)symbol isTransitions:(BOOL)isTransitions {
-    [self stylePill:pill active:active symbol:symbol text:nil isTransitions:isTransitions];
+    [self stylePill:pill active:active symbol:symbol text:nil isTransitions:isTransitions isSongDNA:NO];
 }
 
 - (void)updatePlaybackPillsWithState:(SPTPlayerState *)state {
@@ -5932,7 +5798,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     }
 
     __weak typeof(self) weakSelf = self;
-    for (NSUInteger slot = 0; slot < 4; slot++) {
+    for (NSUInteger slot = 0; slot < _cachedActivePillKinds.count; slot++) {
         UIButton *pill = _pillButtons[slot];
         SGRQueuePillKind kind = [self effectivePillKindForSlot:slot];
         switch (kind) {
@@ -6018,6 +5884,13 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
                 pill.accessibilityValue = spActive ? @"Active" : @"Normal";
                 break;
             }
+            case SGRQueuePillSongDNA:
+                [self stylePill:pill active:NO symbol:nil text:nil isTransitions:NO isSongDNA:YES];
+                pill.showsMenuAsPrimaryAction = NO;
+                pill.menu = nil;
+                pill.accessibilityLabel = @"SongDNA";
+                pill.accessibilityValue = @"Show breakdown";
+                break;
             case SGRQueuePillNone:
                 pill.showsMenuAsPrimaryAction = NO;
                 pill.menu = nil;
@@ -6053,6 +5926,9 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
             } else {
                 SGPlayerShowSpeedPitchPanel(pill);
             }
+            break;
+        case SGRQueuePillSongDNA:
+            SGRPlayerTriggerSongDNA();
             break;
         case SGRQueuePillNone:
             break;
@@ -6092,7 +5968,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 }
 
 - (void)animateAutoplayPillVisualTransitionWithState:(SPTPlayerState *)state {
-    for (NSUInteger slot = 0; slot < 4; slot++) {
+    for (NSUInteger slot = 0; slot < kSGRQueueMaxPills; slot++) {
         if ([self effectivePillKindForSlot:slot] == SGRQueuePillAutoplay) {
             UIButton *pill = _pillButtons[slot];
             [UIView transitionWithView:pill

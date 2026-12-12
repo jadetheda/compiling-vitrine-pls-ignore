@@ -405,7 +405,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                        @"Color the device button lights it in the accent instead of keeping it with the rest of the row, as Spotify does. "
                        @"Spotify's icons keeps Spotify's own glyphs in the row under the controls instead of the Music app's."),
         SGNotedSection(@"Queue", queueRows,
-                       @"Inline queue presents the Apple Music style queue right inside Now Playing. Top section chooses between session listening history and earlier tracks in the current album or playlist. Separate Continue Playing divides the queue into user-added and auto-continued tracks. Autoplay button and AutoMix button show or hide those toggles above the queue."),
+                       @"Inline queue presents the Apple Music style queue right inside Now Playing. Tap Queue settings to configure buttons, ordering, history mode and continue playing."),
         SGNotedSection(@"Mini player", SGRNowPlayingBarRows(),
                        @"Apple Music style moves the now playing bar in between two tabs as you scroll down."), nil];
     [sections addObjectsFromArray:more];

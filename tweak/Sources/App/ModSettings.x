@@ -99,6 +99,8 @@ static UIViewController *modSettingsPage(void) {
     search.visible = redesigned;
     SGModRow *redesignedLibrary = pageRow(@"Library", @"books.vertical.fill", UIColor.systemIndigoColor, ^UIViewController *{ return SGRLibrarySettingsPage(); });
     redesignedLibrary.visible = redesigned;
+    SGModRow *queue = pageRow(@"Queue", @"text.line.first.and.arrowtriangle.forward", UIColor.systemIndigoColor, ^UIViewController *{ return SGRQueueSettingsPage(); });
+    queue.visible = redesigned;
     [sections addObject:SGSection(nil, @[
         redesignedHome,
         search,
@@ -106,6 +108,7 @@ static UIViewController *modSettingsPage(void) {
         home,
         pageRow(@"Player", @"play.fill", UIColor.systemPinkColor, ^UIViewController *{ return SGPlayerSettingsPage(); }),
         pageRow(@"Lyrics", @"quote.bubble.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGLyricsSettingsPage(); }),
+        queue,
         albums,
         artists,
     ])];
@@ -167,6 +170,9 @@ static UIViewController *modSettingsPage(void) {
             row.searchAliases = @[@"Flag overrides", @"Remote config"];
         } else if ([row.title isEqualToString:@"Player"] && SGRedesignedUIStored()) {
             row.searchAliases = @[@"Background", @"Fluid", @"Animated", @"Visualizer", @"Black", @"Still", @"Colors"];
+        } else if ([row.title isEqualToString:@"Queue"]) {
+            row.searchChildren = NO;
+            row.searchAliases = SGRQueueSearchTerms();
         }
     }
     SGModPage *page = [[SGModSearchPage alloc] initWithTitle:@"Vitrine" intro:nil sections:sections footer:nil];

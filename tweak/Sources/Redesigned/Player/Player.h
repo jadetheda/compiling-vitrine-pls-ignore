@@ -158,7 +158,31 @@ static inline BOOL SGRPlayerQueueSeparateSections(void) {
     return SGFlag(SGRKeyQueueSeparateSections, YES);
 }
 
-// Show/hide the Autoplay and AutoMix quick toggles above the inline queue (both on by default). Applies live.
+// Master switches and layout for configurable buttons above the inline queue.
+#define SGRKeyQueueShowButtons @"spotifyglass.redesign.queue.showButtons"
+#define SGRKeyQueueShowPodcastButtons @"spotifyglass.redesign.queue.showPodcastButtons"
+#define SGRKeyQueueButtonsLayout @"spotifyglass.redesign.queue.buttonsLayout"
+
+extern NSString *const SGRQueueButtonAutoplay;
+extern NSString *const SGRQueueButtonAutoMix;
+extern NSString *const SGRQueueButtonSpeedPitch;
+extern NSString *const SGRQueueButtonSongDNA;
+
+extern NSString *const SGRQueueButtonID;
+extern NSString *const SGRQueueButtonHidden;
+
+BOOL SGRPlayerQueueShowMusicButtons(void);
+BOOL SGRPlayerQueueShowPodcastButtons(void);
+NSArray<NSDictionary *> *SGRQueueButtonsLayout(void);
+void SGRSetQueueButtonsLayout(NSArray<NSDictionary *> *layout);
+NSArray<NSString *> *SGRQueueActiveMusicButtonIDs(void);
+
+UIViewController *SGRQueueSettingsPage(void);
+NSArray<NSString *> *SGRQueueSearchTerms(void);
+
+UIImage *SGRRenderQueuePillImage(CGSize size, BOOL active, NSString *symbolName, NSString *text, BOOL isTransitionsGlyph, BOOL isSongDNAGlyph);
+
+// Legacy individual visibility keys kept in sync for backwards compatibility.
 #define SGRKeyQueueShowAutoplay @"spotifyglass.redesign.queue.showAutoplay"
 #define SGRKeyQueueShowTransitions @"spotifyglass.redesign.queue.showTransitions"
 #define SGRPlayerQueuePillsVisibilityDidChangeNotification @"SGRPlayerQueuePillsVisibilityDidChangeNotification"
