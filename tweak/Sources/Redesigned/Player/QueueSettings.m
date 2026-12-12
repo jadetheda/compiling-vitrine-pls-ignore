@@ -419,6 +419,7 @@ static UIImage *buttonGlyph(NSString *ident) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
+    if (w <= 40.0) return;
     CGFloat h = 58.0;
     _containerCard.frame = CGRectMake(16, 6, w - 32, h);
     _hiddenLabel.frame = _containerCard.bounds;
@@ -456,7 +457,7 @@ static UIImage *buttonGlyph(NSString *ident) {
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if (!(self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) return nil;
-    _check = [UIButton buttonWithType:UIButtonTypeCustom];
+    _check = [UIButton buttonWithType:UIButtonTypeSystem];
     _check.contentMode = UIViewContentModeCenter;
     [self.contentView addSubview:_check];
     return self;
@@ -625,21 +626,32 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
             NSString *ident = entry[SGRQueueButtonID];
             BOOL shown = ![entry[SGRQueueButtonHidden] boolValue];
 
-            SGFillCell(cell, buttonTitle(ident), buttonSubtitle(ident), nil, nil);
+            SGFillCell(cell, buttonTitle(ident), buttonSubtitle(ident), shown ? nil : SGGrey(), nil);
 
             UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
             content.image = buttonGlyph(ident);
-            content.imageProperties.tintColor = UIColor.whiteColor;
+            content.imageProperties.tintColor = shown ? UIColor.whiteColor : SGGrey();
             content.imageProperties.maximumSize = CGSizeMake(24, 24);
             content.imageProperties.reservedLayoutSize = CGSizeMake(28, 28);
-            content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(8, 44, 8, 12);
+            content.imageToTextPadding = 12;
+            NSDirectionalEdgeInsets margins = content.directionalLayoutMargins;
+            margins.leading = 52;
+            content.directionalLayoutMargins = margins;
             cell.contentConfiguration = content;
+            cell.separatorInset = UIEdgeInsetsMake(0, 52, 0, 0);
+
+            if (!cell.check) {
+                cell.check = [UIButton buttonWithType:UIButtonTypeSystem];
+                [cell.contentView addSubview:cell.check];
+            }
+            [cell.check removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+            [cell.check addTarget:self action:@selector(checkTapped:) forControlEvents:UIControlEventTouchUpInside];
 
             UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
             [cell.check setImage:[UIImage systemImageNamed:shown ? @"checkmark.circle.fill" : @"circle" withConfiguration:size] forState:UIControlStateNormal];
             cell.check.tintColor = shown ? SGRAccent() : SGGrey();
-            [cell.check removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
-            [cell.check addTarget:self action:@selector(checkTapped:) forControlEvents:UIControlEventTouchUpInside];
+            cell.check.accessibilityLabel = [NSString stringWithFormat:@"Show %@ above queue", buttonTitle(ident)];
+            cell.check.accessibilityValue = shown ? @"On" : @"Off";
 
             cell.showsReorderControl = YES;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -824,12 +836,13 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset queue buttons"
                                                                   message:@"Buttons above the queue will return to their default order and visibility."
                                                            preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         SGRSetQueueButtonsLayout(@[]);
         SGSetEnabled(SGRKeyQueueShowButtons, YES);
         SGSetEnabled(SGRKeyQueueShowPodcastButtons, YES);
-        [self reload];
+        [weakSelf reload];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
