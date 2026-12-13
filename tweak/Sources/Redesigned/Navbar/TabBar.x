@@ -1172,12 +1172,13 @@ static UIView *buttonPicture(UIView *button, UIView *host) {
         copy.frame = CGRectOffset(inHost, -shown.origin.x, -shown.origin.y);
         [picture addSubview:copy];
     }
-    for (UIView *sub in button.subviews) {
-        if (![sub isKindOfClass:UILabel.class] || sub.hidden || sub.alpha <= 0.01) continue;
-        UILabel *copy = labelPicture((UILabel *)sub, host);
+    UILabel *label = (UILabel *)SGFirstView(button, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UILabel.class] && !v.hidden && v.alpha > 0.01 && ((UILabel *)v).text.length > 0;
+    });
+    if (label) {
+        UILabel *copy = labelPicture(label, host);
         copy.frame = CGRectOffset(copy.frame, -shown.origin.x, -shown.origin.y);
         [picture addSubview:copy];
-        break;
     }
     return picture;
 }
@@ -1203,11 +1204,11 @@ static SGRBarState barState(UIView *host) {
         // The lit copy is left out, or its picture would show the tab lit outside the bubble.
         if (isLitCopy(v, host)) return;
         [state.buttons setObject:buttonPicture(v, host) forKey:v];
-        for (UIView *sub in v.subviews) {
-            if ([sub isKindOfClass:UILabel.class] && !sub.hidden && sub.alpha > 0.01) {
-                [state.labels setObject:labelPicture((UILabel *)sub, host) forKey:v];
-                break;
-            }
+        UILabel *label = (UILabel *)SGFirstView(v, ^BOOL(UIView *sub) {
+            return [sub isKindOfClass:UILabel.class] && !sub.hidden && sub.alpha > 0.01 && ((UILabel *)sub).text.length > 0;
+        });
+        if (label) {
+            [state.labels setObject:labelPicture(label, host) forKey:v];
         }
     });
     return state;
