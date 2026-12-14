@@ -889,7 +889,6 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     UIView *overlay = _overlay, *bar = _bar;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (bar && !CGRectIsEmpty(_barRest)) bar.frame = _barRest;
     overlay.layer.sublayerTransform = CATransform3DIdentity;
     if (overlay.layer.mask == _mask) overlay.layer.mask = nil;
     if (_savedOverlayClipsDirty) {
@@ -904,13 +903,9 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
     _stripPane = nil;
     if (!_follows) overlay.alpha = _spotifyAlpha;
     if (overlay && !_follows) overlay.frame = _spotifyFrame;
-    if (bar) {
-        if (_hidBar) {
-            bar.alpha = _savedBarAlpha;
-            _hidBar = NO;
-        } else if (!_follows) {
-            bar.alpha = 1;
-        }
+    if (bar && _hidBar) {
+        bar.alpha = _savedBarAlpha;
+        _hidBar = NO;
     }
     if (!overlay.layer.backgroundColor) overlay.layer.backgroundColor = _overlayColor;
     CGColorRelease(_overlayColor);

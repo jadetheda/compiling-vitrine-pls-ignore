@@ -991,7 +991,6 @@ BOOL SGRTabBarMinimized(void) {
 }
 
 BOOL SGRTabBarMinimizedTarget(void) {
-    if (SGRLegacyTabBarOn()) return SGRLegacyTabBarMinimized();
     return sg_minimizedTarget;
 }
 
@@ -1038,18 +1037,10 @@ void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
 
 // Interactive pre-minimize scroll compression with physical rubber-band resistance: gently dragging down
 // before crossing the minimize threshold proportionally compresses both the mini player card and the tab bar.
-static const CGFloat kScrollSquishScale = 0.036;
-static const CGFloat kScrollSquishDrop = 2.5;
-
-static CGFloat rubberBandSquish(CGFloat progress) {
-    if (progress <= 0) return 0;
-    return progress / (1.0 + 0.45 * progress);
-}
-
 static void applyScrollSquish(UIView *host, CGFloat progress) {
-    CGFloat r = (!sg_minimized && progress > 0) ? rubberBandSquish(progress) : 0;
-    CGFloat scale = 1.0 - kScrollSquishScale * r;
-    CGFloat dy = kScrollSquishDrop * r;
+    CGFloat r = (!sg_minimized && !SGRReduceMotion() && progress > 0) ? SGRTabBarSquishRubberBand(progress) : 0;
+    CGFloat scale = 1.0 - SGRTabBarSquishScale * r;
+    CGFloat dy = SGRTabBarSquishDrop * r;
     CGAffineTransform transform = r > 0.0005
         ? CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale), CGAffineTransformMakeTranslation(0, dy))
         : CGAffineTransformIdentity;
@@ -1060,7 +1051,7 @@ static void applyScrollSquish(UIView *host, CGFloat progress) {
 
 void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated) {
     if (SGRLegacyTabBarOn()) return;
-    if (!SGHidden(SGRKeyNavbarScrollSquish) || sg_minimized) progress = 0;
+    if (!SGHidden(SGRKeyNavbarScrollSquish) || SGRReduceMotion() || sg_minimized) progress = 0;
     progress = MIN(1.0, MAX(0.0, progress));
     if (fabs(progress - sg_scrollSquish) < 0.001) return;
     sg_scrollSquish = progress;
@@ -1070,7 +1061,7 @@ void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated) {
         applyScrollSquish(host, progress);
         SGRNowPlayingBarSetScrollSquish(progress);
     };
-    if (animated && host.window) {
+    if (animated && host.window && !SGRReduceMotion()) {
         SGRAnimate(SGRIsNavbarCompact() ? SGRMotionCompactBar : SGRMotionBar, apply, nil);
     } else {
         [UIView performWithoutAnimation:apply];

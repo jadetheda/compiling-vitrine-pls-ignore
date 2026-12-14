@@ -114,6 +114,12 @@ BOOL SGRTabBarIsTransitioning(void);
 // at once.
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated);
 void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated);
+// Shared scroll-squish curve and vertical drop so the card and tab bar compress together.
+static const CGFloat SGRTabBarSquishScale = 0.036;
+static const CGFloat SGRTabBarSquishDrop = 2.5;
+static inline CGFloat SGRTabBarSquishRubberBand(CGFloat progress) {
+    return progress > 0 ? progress / (1.0 + 0.45 * progress) : 0;
+}
 // The room between the minimized bar's two tabs, `height` high and centered on them, in `host`'s
 // coordinates: where the now playing card goes. CGRectNull while the bar is not minimized or not on screen.
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height);

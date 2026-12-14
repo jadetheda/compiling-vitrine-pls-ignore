@@ -1397,10 +1397,10 @@ static CGAffineTransform uninlineTransform(UIView *bar) {
     BOOL compact = SGRIsEffectiveCompact();
     CGFloat trackH = bar ? MAX(0, bar.bounds.size.height - SGRNowPlayingStripHeight()) : 0;
     CGFloat dy = (compact && trackH > 48.0 && trackH <= 80.0) ? round((trackH - 48.0) / 2.0) : 0;
-    BOOL squishActive = !sg_inline && !SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish) && sg_scrollSquish > 0;
-    CGFloat r = squishActive ? (sg_scrollSquish / (1.0 + 0.45 * sg_scrollSquish)) : 0;
-    CGFloat scale = 1.0 - 0.036 * r;
-    CGFloat totalDy = dy + 4.0 * r;
+    BOOL squishActive = !sg_inline && !SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish) && !SGRReduceMotion() && sg_scrollSquish > 0;
+    CGFloat r = squishActive ? SGRTabBarSquishRubberBand(sg_scrollSquish) : 0;
+    CGFloat scale = 1.0 - SGRTabBarSquishScale * r;
+    CGFloat totalDy = dy + SGRTabBarSquishDrop * r;
     CGAffineTransform t = fabs(totalDy) > 0.01 ? CGAffineTransformMakeTranslation(0, totalDy) : CGAffineTransformIdentity;
     if (r > 0.0005) {
         t = CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale), t);
@@ -1410,7 +1410,7 @@ static CGAffineTransform uninlineTransform(UIView *bar) {
 
 void SGRNowPlayingBarSetScrollSquish(CGFloat progress) {
     if (SGRLegacyTabBarOn()) return;
-    if (!SGHidden(SGRKeyNavbarScrollSquish)) progress = 0;
+    if (!SGHidden(SGRKeyNavbarScrollSquish) || SGRReduceMotion()) progress = 0;
     progress = MIN(1.0, MAX(0.0, progress));
     if (fabs(progress - sg_scrollSquish) < 0.001) return;
     sg_scrollSquish = progress;

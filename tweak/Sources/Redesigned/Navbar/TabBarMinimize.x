@@ -44,7 +44,7 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
     }
     if (scrollView == sg_other) return;
     CGFloat offset = scrollView.contentOffset.y;
-    BOOL squishSwitch = !SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish);
+    BOOL squishSwitch = !SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish) && !SGRReduceMotion();
     BOOL currentMinimized = squishSwitch ? SGRTabBarMinimizedTarget() : SGRTabBarMinimized();
     if (scrollView != sg_page) {
         if (!inContainer(scrollView)) {
@@ -94,7 +94,7 @@ static void releaseSquishIfIdle(UIScrollView *scrollView) {
         if (sg_page == scrollView && !sg_page.isTracking && !SGRTabBarIsTransitioning() &&
             !SGRTabBarMinimizedTarget() && !SGRTabBarMinimized()) {
             if (!sg_page.isDecelerating) sg_track.turn = sg_page.contentOffset.y;
-            SGRSetTabBarScrollSquish(0, YES);
+            SGRSetTabBarScrollSquish(0, !SGRReduceMotion());
         }
     });
 }
@@ -130,7 +130,7 @@ static void attachPanWatcher(UIScrollView *scrollView) {
     CGFloat before = self.contentOffset.y;
     %orig;
     if (sg_answering) return;
-    if (!SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish) && SGRTabBarIsTransitioning()) return;
+    if (!SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish) && !SGRReduceMotion() && SGRTabBarIsTransitioning()) return;
     scrolled(self, before);
 }
 
