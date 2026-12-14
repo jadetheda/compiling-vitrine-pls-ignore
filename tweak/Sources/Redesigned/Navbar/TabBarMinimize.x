@@ -74,6 +74,10 @@ static void scrolled(UIScrollView *scrollView, CGFloat before) {
             sg_answering = YES;
             SGRSetTabBarScrollSquish((squishOn && !minimized) ? progress : 0, !scrollView.isTracking);
             sg_answering = NO;
+        } else if (SGRReduceMotion() && !SGRLegacyTabBarOn() && SGHidden(SGRKeyNavbarScrollSquish)) {
+            sg_answering = YES;
+            SGRSetTabBarScrollSquish(0, NO);
+            sg_answering = NO;
         }
         return;
     }

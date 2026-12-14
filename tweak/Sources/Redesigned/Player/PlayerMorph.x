@@ -48,12 +48,14 @@ static char kMorphCardGlassKey, kMorphCardFilmKey;
 static UIImage *sg_cachedMiniContent;
 static CGSize sg_cachedMiniCardSize;
 static NSString *sg_cachedMiniURI;
+static BOOL sg_cachedMiniPaused;
 
-static UIImage *validCachedMiniContent(CGSize cardSize, NSString *uri) {
+static UIImage *validCachedMiniContent(CGSize cardSize, NSString *uri, BOOL paused) {
     if (!sg_cachedMiniContent) return nil;
     if (fabs(sg_cachedMiniCardSize.width - cardSize.width) > 0.5 ||
         fabs(sg_cachedMiniCardSize.height - cardSize.height) > 0.5) return nil;
-    if (uri && sg_cachedMiniURI && ![uri isEqualToString:sg_cachedMiniURI]) return nil;
+    if (!uri || !sg_cachedMiniURI || ![uri isEqualToString:sg_cachedMiniURI]) return nil;
+    if (paused != sg_cachedMiniPaused) return nil;
     return sg_cachedMiniContent;
 }
 
@@ -62,10 +64,12 @@ static UIImage *captureMiniContent(UIView *container, CGRect cardInContainer, CG
         return nil;
     }
     CGSize cardSize = cardInContainer.size;
-    NSString *uri = SGURIString(SGPlayerState().track.URI);
+    SPTPlayerState *playerState = SGPlayerState();
+    NSString *uri = SGURIString(playerState.track.URI);
+    BOOL paused = playerState.isPaused;
     UIView *glass = SGRNowPlayingBarGlassPane();
     UIView *host = glass.superview;
-    if (!host) return validCachedMiniContent(cardSize, uri);
+    if (!host) return validCachedMiniContent(cardSize, uri, paused);
 
     CGRect cardInHost = (host == container) ? cardInContainer : [host convertRect:cardInContainer fromView:container];
     UIView *contentRoot = nil;
@@ -78,7 +82,7 @@ static UIImage *captureMiniContent(UIView *container, CGRect cardInContainer, CG
         }
     }
     if (!contentRoot) {
-        return validCachedMiniContent(cardSize, uri);
+        return validCachedMiniContent(cardSize, uri, paused);
     }
 
     CGRect cardInContent = [contentRoot convertRect:cardInContainer fromView:container];
@@ -105,8 +109,9 @@ static UIImage *captureMiniContent(UIView *container, CGRect cardInContainer, CG
         sg_cachedMiniContent = image;
         sg_cachedMiniCardSize = cardSize;
         sg_cachedMiniURI = [uri copy];
+        sg_cachedMiniPaused = paused;
     }
-    return image ?: validCachedMiniContent(cardSize, uri);
+    return image ?: validCachedMiniContent(cardSize, uri, paused);
 }
 
 static UIImage *captureMiniContentBeforeTransition(id<UIViewControllerContextTransitioning> context) {
