@@ -196,9 +196,13 @@ UIViewController *SGPlayerSettingsPage(void) {
     SGModRow *video = SGHideRow(@"Switch to video", @"The chip over the title of a song with a music video", SGKeyHideVideoSwitch);
     // Spotify's own, under either look: a tap on the cover opens it full screen, where it turns a little with the phone.
     SGModRow *tilt = SGHideRow(@"Full screen cover", @"What a tap on the cover opens", SGKeyHideFullScreenCover);
+    SGModRow *hideOuter = SGHideRow(@"Shuffle & repeat", @"Hides Shuffle and Repeat (or podcast Sleep Timer and Speed) in the player, spreads skip buttons, and moves them into the queue bar", SGRKeyPlayerHideOuterControls);
+    hideOuter.changed = ^(__unused BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerOuterControlsVisibilityDidChangeNotification object:nil];
+    };
     // The native look's Shuffle and Repeat rows are in its Hide on the player section, with their own keys.
     NSArray<SGModRow *> *hidden = native ? @[video, tilt]
-        : @[SGHideRow(@"Shuffle", nil, SGRKeyPlayerHideShuffle), SGHideRow(@"Repeat", nil, SGRKeyPlayerHideRepeat), video, tilt];
+        : @[hideOuter, video, tilt];
     [sections addObject:SGSection(native ? nil : @"Hide on the player", hidden)];
 
     [sections addObject:SGNotedSection(@"Lossless", @[

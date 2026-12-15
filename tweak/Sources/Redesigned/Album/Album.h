@@ -83,3 +83,10 @@ void SGRAlbumPickCover(NSString *albumID, void (^done)(UIImage *image));
 void SGRAlbumPickClip(NSString *albumID, void (^done)(UIImage *still, NSURL *clip));
 // The picture and the video; a pick of them still being scaled is dropped.
 void SGRAlbumRemoveCover(NSString *albumID);
+
+// Focus target track from queue preview card
+extern NSNotificationName const SGRAlbumTrackFocusRequestedNotification;
+void SGRSetAlbumTrackToFocus(NSString *uri, NSString *title);
+NSString *SGRFocusTrackTitle(void);
+NSString *SGRFocusTrackURI(void);
+void SGRClearAlbumTrackFocus(void);
