@@ -270,7 +270,24 @@ static void present(NSURL *destination, CGSize fill, CGFloat longSide, BOOL vide
     delegate.done = done;
     picker.delegate = delegate;
     SGPresentDark(picker);
-    [SGTopController() presentViewController:picker animated:YES completion:nil];
+    __block int tries = 0;
+    __block void (^showPicker)(void);
+    showPicker = ^{
+        UIViewController *top = SGTopController();
+        if (!top) {
+            showPicker = nil;
+            return;
+        }
+        if ((top.isBeingDismissed || top.isBeingPresented || top.transitionCoordinator || top.presentedViewController) && ++tries < 20) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), showPicker);
+            return;
+        }
+        showPicker = nil;
+        if (!top.presentedViewController) {
+            [top presentViewController:picker animated:YES completion:nil];
+        }
+    };
+    dispatch_async(dispatch_get_main_queue(), showPicker);
 }
 
 void SGRPickPhotoToFill(NSURL *destination, CGSize fill, CGFloat longSide, void (^done)(UIImage *image)) {

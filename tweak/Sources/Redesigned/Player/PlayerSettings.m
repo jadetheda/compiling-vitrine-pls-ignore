@@ -317,7 +317,7 @@ static NSArray<NSString *> *backgroundNotes(void) {
 }
 
 - (void)backgroundPicked {
-    SGSetInt(SGRKeyPlayerBackground, self.backgrounds.selectedSegmentIndex);
+    SGRPlayerMenuSetBackground((SGRPlayerBackgroundKind)self.backgrounds.selectedSegmentIndex);
     [self.showcase reloadBackgroundAnimated:YES];
     [self showNote];
     [self refreshVisibility];

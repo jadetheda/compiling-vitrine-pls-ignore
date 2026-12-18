@@ -23,6 +23,13 @@ static void showPhoto(UIImage *image) {
     if (field.solidBlack && SGRPlayerBackground() == SGRPlayerBackgroundPhoto) field.photo = image;
 }
 
+BOOL SGRPlayerHasPhoto(void) {
+    if (sg_photo) return YES;
+    if (![NSFileManager.defaultManager fileExistsAtPath:photoURL().path]) return NO;
+    SGRPlayerPhoto();
+    return YES;
+}
+
 UIImage *SGRPlayerPhoto(void) {
     if (!sg_loaded) {
         sg_loaded = YES;
@@ -42,8 +49,9 @@ void SGRPlayerPickPhoto(void (^done)(void)) {
     // ratio up to 2:1 (16:9 included) stays sharp and a panorama's decoded picture stays near 55 MB on the largest phones.
     CGSize screen = UIScreen.mainScreen.nativeBounds.size;
     SGRPickPhotoToFill(photoURL(), screen, 2 * MAX(screen.width, screen.height), ^(UIImage *image) {
+        if (!image) return;
         sg_loaded = YES;
         showPhoto(image);
-        done();
+        if (done) done();
     });
 }

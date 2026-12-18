@@ -96,8 +96,11 @@ NSString *SGLyricsChosenSource(NSString *trackID) { return nil; }
 NSDictionary<NSString *, SGLyricsResult *> *SGLyricsOffersSoFar(NSString *trackID, NSArray<NSString *> **asking) { return @{}; }
 void SGLyricsChooseSource(NSString *trackID, NSString *key) {}
 void SGLyricsChooseAutomatic(NSString *trackID) {}
-// The player's background (Redesigned/Player/Player.h's SGRPlayerBackgroundKind): Fluid, so the menu offers
-// Animated and the Visualizer; Show Animated Artwork switches it on.
+static BOOL sg_hasPhoto;
+BOOL SGRPlayerHasPhoto(void) { return sg_hasPhoto; }
+UIImage *SGRPlayerPhoto(void) { return nil; }
+void SGRPlayerPickPhoto(void (^done)(void)) { sg_hasPhoto = YES; if (done) done(); }
+// The player's background (Redesigned/Player/Player.h's SGRPlayerBackgroundKind): Fluid.
 NSInteger SGRPlayerBackground(void) { return sg_background; }
 void SGRPlayerMenuSetBackground(NSInteger kind) { sg_background = kind; SGPlayerMenuSetAnimatedArtwork(kind == 3); }
 @class SPTPlayerState;
@@ -637,7 +640,7 @@ static NSArray<NSString *> *quickTitles(void) {
         // The simulator's first menu of a launch is slow (UIKit loading its menu classes); `timing` measures the rest.
         check(took >= 0 && took < 1, [NSString stringWithFormat:@"the menu is on screen %.0f ms after the tap", took * 1000]);
         check(self.front.userInteractionEnabled, @"the mod's ⋯ takes touches");
-        check(menuShowsAll(@[@"Speed, Pitch & Reverb", @"Show Animated Artwork", @"More"]), @"the player's own items and More are in it");
+        check(menuShowsAll(@[@"Speed, Pitch & Reverb", @"Player Background", @"More"]), @"the player's own items and More are in it");
         check(menuShowsAll(quickTitles()), @"the quick row has Share, Add to Playlist and Add to Queue");
         check(!menuShowsAny(@[@"Go to album", @"Lyrics", @"Sleep timer"]), @"Spotify's other rows are not at the top level");
         // Spotify's sheet is asked for once the menu is up, into the mod's window, under the app's.
@@ -900,9 +903,14 @@ static NSArray<NSString *> *quickTitles(void) {
         return;
     }
     if ([run isEqualToString:@"animated"]) {
-        pick(@"Show Animated Artwork");
-        check(sg_animated, @"Show Animated Artwork switched it on");
-        [self gone:@"picked Show Animated Artwork" selected:nil from:CACurrentMediaTime() finish:finish];
+        pick(@"Player Background");
+        waitFor(^BOOL { return menuShows(@"Animated"); }, 2, ^{
+            check(menuShowsAll(@[@"Still", @"Colors", @"Fluid", @"Animated", @"Visualizer", @"Black", @"Choose Photo…"]),
+                  @"Player Background lists every background option and photo picker in Settings order");
+            pick(@"Animated");
+            check(sg_animated, @"Animated switched it on");
+            [self gone:@"picked Animated" selected:nil from:CACurrentMediaTime() finish:finish];
+        });
         return;
     }
     check(NO, [NSString stringWithFormat:@"no scenario %@", run]);
