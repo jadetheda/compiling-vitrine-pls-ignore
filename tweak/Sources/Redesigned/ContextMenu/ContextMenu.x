@@ -115,6 +115,7 @@ static UIViewController *sortPickerIn(UIViewController *controller) {
 }
 // A page a row presented as a sheet of its own (Sleep timer's), kept hidden while the menu shows its rows.
 static __weak UIViewController *sg_pageSheet;
+static __weak UIView *sg_activeAnchor;
 // The player's quick items: what the item says, its symbol, the title of Spotify's row it fires (compared
 // without case) and that row's item number, the accessibility identifier of its Encore ListRow on 9.1.78. The
 // number is matched first, so a sheet in another language still finds them; the title is the fallback.
@@ -291,6 +292,9 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 @property (nonatomic) BOOL direct;
 @property (nonatomic) BOOL libraryCreate;
 @property (nonatomic) BOOL playlistSort;
+@property (nonatomic) BOOL silentTrigger;
+@property (nonatomic, copy) NSArray<NSString *> *silentKeywords;
+@property (nonatomic, copy) NSArray<NSString *> *silentIdentifiers;
 @property (nonatomic, weak) UIView *specialNativeSource;
 @property (nonatomic) BOOL moreSortResolved, moreSortVisible;
 @property (nonatomic, strong) SGRMenuSession *transitionParent;
@@ -461,6 +465,8 @@ static void raiseHost(UIWindow *window) {
 }
 
 
+static NSMutableSet<SGRMenuSession *> *sg_silentSessions;
+
 @implementation SGRMenuSession {
     // The sheet's rows in its groups (the mod's header rows, each section, the mod's footer rows), nil until
     // the sheet has them; read once.
@@ -610,7 +616,7 @@ static void raiseHost(UIWindow *window) {
     sg_requestedAt = _requestedAt;
     // Speed and pitch's sheet test (and Edit info's) counts the ⋯'s touch, which the menu kept from Spotify's ⋯. The
     // player's only: a page's sheet taken for the player's got Edit info for the local file that plays.
-    if (self.items) SGPlayerMenuMarkPlayers();
+    if (self.items || self.silentTrigger) SGPlayerMenuMarkPlayers();
     NSString *how = nil;
     if (self.specialNativeSource) {
         sg_pendingSpecial = self;
@@ -629,6 +635,10 @@ static void raiseHost(UIWindow *window) {
         if (sg_requesting == session) sg_requesting = nil;
         if (sg_pendingSpecial == session) sg_pendingSpecial = nil;
         session->_failed = YES;
+        if (session.silentTrigger) {
+            [session dismissAll];
+            return;
+        }
         if (session.specialNativeSource && !session.ended) {
             if (session.displayed) SGRDropdownUpdate(session.anchor, [UIMenu menuWithChildren:[session unavailable]]);
             else {
@@ -1104,7 +1114,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 }
 
 - (BOOL)takePage:(UIViewController *)page presented:(BOOL)presented {
-    if (self.revealed || _page || _firedPlain || self.libraryCreate || self.playlistSort) return NO;
+    if (self.silentTrigger || self.revealed || _page || _firedPlain || self.libraryCreate || self.playlistSort) return NO;
     // A sheet of the row's own that is no menu (song credits) is shown as it is. Spotify's sheet container
     // (NavigationUI_SheetImpl.ContainerViewController, Sleep timer's on the phone) puts its menu in only as it appears, so
     // one that holds nothing yet is taken, and let go as soon as it has appeared without a menu (readPage's poll).
@@ -1546,6 +1556,9 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 }
 
 - (void)dismissAll {
+    if (self.silentTrigger) {
+        [sg_silentSessions removeObject:self];
+    }
     UIViewController *page = _pagePresented ? _page : nil;
     UIViewController *sheet = self.presented;
     [self clearPage];
@@ -1947,6 +1960,40 @@ static void rememberPage(NSString *kind) {
     if (footer.count) [groups addObject:footer];
     _groups = groups;
     [self watchNativePlaySlots];
+    if (self.silentTrigger) {
+        SGRSheetRow *matchedRow = nil;
+        for (NSArray<SGRSheetRow *> *group in _groups) {
+            for (SGRSheetRow *row in group) {
+                if (self.silentIdentifiers.count && row.identifier.length) {
+                    for (NSString *ident in self.silentIdentifiers) {
+                        if ([row.identifier isEqualToString:ident]) {
+                            matchedRow = row;
+                            break;
+                        }
+                    }
+                }
+                if (!matchedRow && self.silentKeywords.count && row.title.length) {
+                    NSString *lower = row.title.lowercaseString;
+                    for (NSString *kw in self.silentKeywords) {
+                        if ([lower containsString:kw.lowercaseString]) {
+                            matchedRow = row;
+                            break;
+                        }
+                    }
+                }
+                if (matchedRow) break;
+            }
+            if (matchedRow) break;
+        }
+        if (matchedRow) {
+            SGLog(@"system menu: silent trigger matched '%@' (identifier: %@)", matchedRow.title, matchedRow.identifier);
+            [self fire:matchedRow];
+        } else {
+            SGLog(@"system menu: silent trigger found no matching row for keywords: %@", self.silentKeywords);
+            [self dismissAll];
+        }
+        return YES;
+    }
     CFTimeInterval now = CACurrentMediaTime(), from = self.touchedAt ?: self.takenAt;
     SGLog(@"system menu: %lu of Spotify's rows and %lu of the mod's read in %.0f ms, %.2f s after the %@", (unsigned long)read,
           (unsigned long)(header.count + footer.count), (now - started) * 1000, now - from, self.touchedAt ? @"⋯ touch" : @"takeover");
@@ -2173,7 +2220,7 @@ static void rememberPage(NSString *kind) {
             [still.presentingViewController dismissViewControllerAnimated:NO completion:nil];
             return;
         }
-        if (self.playlistSort && row.path) {
+        if (self.silentTrigger || (self.playlistSort && row.path)) {
             [self dismissAll];
             return;
         }
@@ -2202,7 +2249,10 @@ static void rememberPage(NSString *kind) {
         // still on its way goes as it comes.
         if (self.direct && !presented) {
             if (pick) pick();
-            else self->_dropOnArrival = YES;
+            else {
+                self->_dropOnArrival = YES;
+                if (sg_requesting == self) sg_requesting = nil;
+            }
             return;
         }
         // A page's own menu whose sheet Spotify took down (Sleep timer's) still has the page to pick on or let go of.
@@ -2328,9 +2378,13 @@ BOOL SGPlayerMenuReplaced(UIViewController *menu) {
 
 #pragma mark - the ⋯
 
-void SGRSystemMenuWatch(UIView *button, SGRMenuItems items, SGRMenuKind kind) {
+UIView *SGRSystemMenuActiveAnchor(void) {
+    return SGBelowiOS26() ? sg_activeAnchor : SGRSystemMenuActiveAnchorIOS26();
+}
+
+void SGRSystemMenuWatchTarget(UIView *button, UIControl *spotifyTarget, SGRMenuItems items, SGRMenuKind kind) {
     if (!SGBelowiOS26()) {
-        SGRSystemMenuWatchIOS26(button, items, kind);
+        SGRSystemMenuWatchTargetIOS26(button, spotifyTarget, items, kind);
         return;
     }
     if (![button isKindOfClass:UIControl.class]) return;
@@ -2352,7 +2406,7 @@ void SGRSystemMenuWatch(UIView *button, SGRMenuItems items, SGRMenuKind kind) {
         SGLog(@"system menu: the %@ (%@) opens the menu from a button of the mod's over it", items ? @"player's ⋯" : @"page's pinned ⋯",
               NSStringFromClass(button.class));
     }
-    front.spotify = (UIControl *)button;
+    front.spotify = [spotifyTarget isKindOfClass:UIControl.class] ? spotifyTarget : nil;
     front.items = items;
     front.kind = kind;
     // VoiceOver reaches the mod's button rather than Spotify's ⋯, with the ⋯'s own words, so it opens the menu too.
@@ -2384,9 +2438,45 @@ void SGRSystemMenuWatch(UIView *button, SGRMenuItems items, SGRMenuKind kind) {
     }
 }
 
+void SGRSystemMenuWatch(UIView *button, SGRMenuItems items, SGRMenuKind kind) {
+    SGRSystemMenuWatchTarget(button, [button isKindOfClass:UIControl.class] ? (UIControl *)button : nil, items, kind);
+}
+
 UIControl *SGRSystemMenuFront(UIView *button) {
     if (!SGBelowiOS26()) return SGRSystemMenuFrontIOS26(button);
     return objc_getAssociatedObject(button, &kFrontKey);
+}
+
+void SGRSystemMenuTriggerRow(UIView *button, NSArray<NSString *> *keywords, NSArray<NSString *> *identifiers) {
+    if (!SGBelowiOS26()) {
+        SGRSystemMenuTriggerRowIOS26(button, keywords, identifiers);
+        return;
+    }
+    if (!button) return;
+    UIControl *target = nil;
+    if ([button isKindOfClass:UIControl.class]) {
+        SGRMenuFront *front = objc_getAssociatedObject(button, &kFrontKey);
+        target = front.spotify ?: (UIControl *)button;
+    }
+    if (!target) return;
+    if (!sg_silentSessions) sg_silentSessions = [NSMutableSet set];
+    SGRMenuSession *session = [SGRMenuSession new];
+    session.direct = YES;
+    session.silentTrigger = YES;
+    session.silentKeywords = [keywords copy];
+    session.silentIdentifiers = [identifiers copy];
+    session.spotify = target;
+    session.touchedAt = CACurrentMediaTime();
+    [sg_silentSessions addObject:session];
+    __weak SGRMenuSession *weakSession = session;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SGRMenuSession *s = weakSession;
+        if (s) {
+            [s dismissAll];
+            [sg_silentSessions removeObject:s];
+        }
+    });
+    [session requestSheet];
 }
 
 static SGRMenuAnchor *anchorIn(UIView *host) {
@@ -2451,6 +2541,7 @@ BOOL SGROpenLegacyPlaylistSort(UIView *source, UIView *nativeSource) {
 static void openFreshMenu(SGRMenuFront *front) {
     if (!front.window || !front.spotify || SGRDropdownIsPresentingFrom(front)) return;
     if (front.libraryCreate && front.session && !front.session.ended && !front.session.revealed) return;
+    sg_activeAnchor = front.superview ?: front;
     SGRMenuSession *session = [SGRMenuSession new];
     session.direct = YES;
     session.opened = YES;
@@ -2663,12 +2754,13 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
     // The sheet the player's menu asked Spotify for: into the mod's window, unseen.
     SGRMenuSession *requesting = sg_requesting;
     BOOL special = requesting.libraryCreate || requesting.playlistSort;
-    UIViewController *candidateSheet = requesting.libraryCreate ? sheetIn(presented) : nil;
+    UIViewController *candidateSheet = sheetIn(presented);
     NSString *outerName = NSStringFromClass(presented.class);
-    BOOL expected = !special ||
-        (requesting.libraryCreate && [candidateSheet isKindOfClass:SGRLibraryCreateSheetClass()]) ||
+    BOOL expected = special ?
+        ((requesting.libraryCreate && [candidateSheet isKindOfClass:SGRLibraryCreateSheetClass()]) ||
         (requesting.playlistSort && sortPickerIn(presented)) ||
-        (sg_dispatchingSpecial == requesting && [outerName containsString:@"Sheet"]);
+        (sg_dispatchingSpecial == requesting && [outerName containsString:@"Sheet"])) :
+        (candidateSheet != nil);
     if (requesting && expected && in != sg_host && CACurrentMediaTime() - sg_requestedAt <= kRequestWindow && !SGIsAlertController(presented)) {
         sg_requesting = nil;
         if (sg_pendingSpecial == requesting) sg_pendingSpecial = nil;

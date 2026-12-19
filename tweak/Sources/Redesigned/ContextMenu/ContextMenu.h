@@ -17,6 +17,11 @@ typedef NSString *(^SGRMenuKind)(void);
 // ⋯, and replaces `items` and `kind`. The pinned ⋯ of the entity pages needs no call: the Kit records its taps
 // (SGRPinnedMoreRecentButton).
 void SGRSystemMenuWatch(UIView *button, SGRMenuItems items, SGRMenuKind kind);
+// Same as SGRSystemMenuWatch, but `button` is a proxy ⋯ (such as the expanded Queue's Now Playing ⋯) that fires
+// `spotifyTarget` (Spotify's own Context menu control) when opened.
+void SGRSystemMenuWatchTarget(UIView *button, UIControl *spotifyTarget, SGRMenuItems items, SGRMenuKind kind);
+// Whichever watched ⋯ button opened the current or most recent system menu, so popovers anchor to it.
+UIView *SGRSystemMenuActiveAnchor(void);
 
 // The mod's button over `button`, which takes the ⋯'s touches once SGRSystemMenuWatch has been called; nil before.
 UIControl *SGRSystemMenuFront(UIView *button);
@@ -25,6 +30,9 @@ void SGRWatchLegacyLibraryCreateDropdown(UIView *source);
 // Claim only the next sorting picker presented by a pinned playlist Sort button.
 void SGRNotePlaylistSortSource(UIView *button);
 BOOL SGROpenLegacyPlaylistSort(UIView *anchor, UIView *nativeSource);
+
+// Headless row invocation on the watched ⋯ button's Spotify context menu without showing the menu sheet.
+void SGRSystemMenuTriggerRow(UIView *button, NSArray<NSString *> *keywords, NSArray<NSString *> *identifiers);
 
 // The glass the system menu has below iOS 26, on `host` under `key`: SGRMenuGlass (ContextMenuGlass.x) is what the
 // menu's platter gets (SGRMenuDim) and what the sliders' panel under the ⋯ takes for its background with a dim
