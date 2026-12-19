@@ -835,16 +835,6 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
     return index < bar.sources.count ? bar.sources[index] : nil;
 }
 
-static BOOL isSearchSource(UIView *source) {
-    UIView *live = iconIn(source);
-    id icon = live ? encoreIconOf(live) : nil;
-    NSString *glyph = live ? appleGlyphOf(live, icon) : nil;
-    if ([glyph isEqualToString:@"search"]) return YES;
-    NSString *title = labelIn(source).text.lowercaseString;
-    NSString *iconStr = iconName(icon).lowercaseString;
-    return [title isEqualToString:@"search"] || [iconStr hasPrefix:@"search"];
-}
-
 static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     if (sources.count < 2) return nil;
     for (UIView *source in [sources reverseObjectEnumerator]) {
@@ -916,7 +906,8 @@ static BOOL canShowSearchRow(UIView *stockBar, NSUInteger count) {
         stockBar.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact;
 }
 
-static void syncBarCore(UIView *stockBar, NSArray<UIView *> *sources, UIView *active, BOOL search) {    sg_stockBar = stockBar;
+static void syncBarCore(UIView *stockBar, NSArray<UIView *> *sources, UIView *active, BOOL search) {
+    sg_stockBar = stockBar;
 
     SGRSystemTabBar *bar = objc_getAssociatedObject(stockBar, &kBarKey);
     if (!bar) {
