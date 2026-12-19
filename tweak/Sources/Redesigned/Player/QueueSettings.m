@@ -294,10 +294,10 @@ static NSString *buttonTitle(NSString *ident) {
 }
 
 static NSString *buttonSubtitle(NSString *ident) {
-    if ([ident isEqualToString:SGRQueueButtonAutoplay]) return @"Continue listening to similar songs";
-    if ([ident isEqualToString:SGRQueueButtonAutoMix]) return @"Seamless transitions and crossfade";
-    if ([ident isEqualToString:SGRQueueButtonSpeedPitch]) return @"Vitrine audio effects menu";
-    if ([ident isEqualToString:SGRQueueButtonSongDNA]) return @"Key, tempo, energy and mood breakdown";
+    if ([ident isEqualToString:SGRQueueButtonAutoplay]) return @"Similar songs after the queue";
+    if ([ident isEqualToString:SGRQueueButtonAutoMix]) return @"Transitions and crossfade";
+    if ([ident isEqualToString:SGRQueueButtonSpeedPitch]) return @"Audio effects";
+    if ([ident isEqualToString:SGRQueueButtonSongDNA]) return @"Key, tempo, energy, and mood";
     return @"";
 }
 
@@ -403,9 +403,9 @@ static UIImage *buttonGlyph(NSString *ident) {
 
     if (!inlineEnabled) {
         _shownIDs = @[];
-        _hiddenLabel.text = @"Inline queue is off";
+        _hiddenLabel.text = @"Inline queue off";
         _hiddenLabel.hidden = NO;
-        _hintLabel.text = @"Turn on Inline queue below to enable queue buttons and layout options.";
+        _hintLabel.text = @"Turn on Inline queue to use these settings.";
         for (UIImageView *iv in _pillViews) iv.hidden = YES;
         [self setNeedsLayout];
         return;
@@ -413,11 +413,11 @@ static UIImage *buttonGlyph(NSString *ident) {
 
     if (!musicEnabled) {
         _shownIDs = @[];
-        _hiddenLabel.text = @"Buttons hidden above queue";
+        _hiddenLabel.text = @"Buttons hidden";
         _hiddenLabel.hidden = NO;
         _hintLabel.text = includeOuter
-            ? @"Shuffle & Repeat are hidden on the player, so turn on Buttons above queue to show them here."
-            : @"Turn on Buttons above queue to display quick actions above the queue.";
+            ? @"Shuffle & Repeat are hidden on the player. Turn this on to keep them here."
+            : @"Turn on Buttons above queue to show them.";
         for (UIImageView *iv in _pillViews) iv.hidden = YES;
         [self setNeedsLayout];
         return;
@@ -436,8 +436,8 @@ static UIImage *buttonGlyph(NSString *ident) {
     }
 
     _hintLabel.text = includeOuter
-        ? @"Shuffle & Repeat are shown here because Hide on the player › Shuffle & repeat is on."
-        : @"Shuffle & Repeat join this bar automatically when hidden under Hide on the player › Shuffle & repeat, or in landscape.";
+        ? @"Shuffle & Repeat moved here from the player."
+        : @"Shuffle & Repeat also show here when hidden on the player, or in landscape.";
 
     _shownIDs = [shownIDs copy];
     if (!shownIDs.count) {
@@ -659,15 +659,15 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
 - (NSString *)footerFor:(NSInteger)section {
     switch (section) {
         case SGRQueueSectionInlineSwitch:
-            return @"Shows the Apple Music style queue inside Now Playing instead of Spotify's native sheet. Turn this off to disable the queue options below.";
+            return @"Replaces Spotify's queue sheet with the inline queue.";
         case SGRQueueSectionMusicSwitch:
-            return @"Quick-action buttons displayed above the Now Playing queue. When Hide on the player › Shuffle & repeat is on (or in landscape), Shuffle and Repeat appear at the front of this bar.";
+            return @"Shuffle and Repeat join this bar when hidden on the player or in landscape.";
         case SGRQueueSectionButtons:
-            return @"Drag to reorder buttons. Tap a check mark to show or hide a button above the queue.";
+            return @"Drag to reorder. Tap a checkmark to show or hide.";
         case SGRQueueSectionPodcasts:
-            return @"Controls on podcasts (Sleep Timer and Spotify playback speed) appear when Hide on the player › Shuffle & repeat is on, or in landscape. Vitrine audio effects are not supported on podcasts.";
+            return @"Shows Sleep Timer and playback speed when hidden on the player or in landscape.";
         case SGRQueueSectionDisplay:
-            return @"Separate Continue Playing divides the queue into user-added and auto-continued tracks. Top section chooses between session listening history and earlier tracks in the current album or playlist. AutoPlay tip shows a reminder when the queue is empty and AutoPlay is off.";
+            return @"Top section picks what appears above Now Playing.";
         default:
             return nil;
     }
@@ -723,7 +723,7 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
             return [self switchCellForTable:table
                                  identifier:@"inlineSwitch"
                                       title:@"Inline queue"
-                                   subtitle:@"Show the queue inside Now Playing instead of Spotify's native sheet"
+                                   subtitle:nil
                                          on:inlineOn
                                     enabled:YES
                                      action:@selector(inlineQueueToggled:)];
@@ -808,28 +808,29 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
                 return [self switchCellForTable:table
                                      identifier:@"displayCell"
                                           title:@"Separate Continue Playing"
-                                       subtitle:@"Divide into user queue and Continue Playing"
+                                       subtitle:@"Split user-added and upcoming tracks"
                                              on:SGRPlayerQueueSeparateSections()
                                         enabled:inlineOn
                                          action:@selector(separateSectionsToggled:)];
             } else if (path.row == 1) {
                 UITableViewCell *cell = SGDequeueCell(table, @"displayPickCell");
                 NSString *sub = SGRPlayerQueueHistoryMode() == SGRQueueHistoryModeListeningHistory
-                    ? @"History (Played during session)"
-                    : @"Previous in context (Earlier tracks)";
+                    ? @"History"
+                    : @"Previous in context";
                 SGFillCell(cell, @"Top section", sub, inlineOn ? nil : SGGrey(), nil);
                 cell.accessoryView = nil;
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 cell.userInteractionEnabled = inlineOn;
-                cell.contentView.alpha = 1.0;
-                cell.alpha = inlineOn ? 1.0 : 0.42;
+                cell.alpha = 1.0;
+                cell.contentView.alpha = inlineOn ? 1.0 : 0.42;
                 cell.selectionStyle = inlineOn ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+                cell.accessibilityTraits = inlineOn ? UIAccessibilityTraitButton : (UIAccessibilityTraitButton | UIAccessibilityTraitNotEnabled);
                 return cell;
             } else if (path.row == 2) {
                 return [self switchCellForTable:table
                                      identifier:@"displayCell"
                                           title:@"Landscape queue"
-                                       subtitle:@"Turn the phone with the queue open"
+                                       subtitle:@"Rotate phone with queue open"
                                              on:SGFlag(SGRKeyQueueLandscape, YES)
                                         enabled:inlineOn
                                          action:@selector(landscapeQueueToggled:)];
@@ -837,7 +838,7 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
                 return [self switchCellForTable:table
                                      identifier:@"displayCell"
                                           title:@"AutoPlay tip"
-                                       subtitle:@"Show the AutoPlay suggestion when the queue is empty"
+                                       subtitle:@"Show when queue is empty and AutoPlay is off"
                                              on:SGRPlayerQueueShowAutoplayTipEnabled()
                                         enabled:inlineOn
                                          action:@selector(autoplayTipToggled:)];
@@ -954,7 +955,7 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
 
 - (void)pickHistoryMode {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Top section"
-                                                                   message:@"Choose what appears above Now Playing in the queue"
+                                                                   message:@"Shown above Now Playing."
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^selectMode)(NSInteger) = ^(NSInteger mode) {
@@ -963,10 +964,10 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
         [s notifyQueuePrefsChanged];
         [s.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRQueueSectionDisplay] withRowAnimation:UITableViewRowAnimationNone];
     };
-    [sheet addAction:[UIAlertAction actionWithTitle:@"History (Session listening)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"History" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         selectMode(SGRQueueHistoryModeListeningHistory);
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Previous in context (Album or playlist)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Previous in context" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         selectMode(SGRQueueHistoryModePreviousTracks);
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -977,12 +978,13 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
         pop.sourceView = cell ?: self.view;
         pop.sourceRect = cell ? cell.bounds : CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
     }
+    SGPresentDark(sheet);
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)resetPrompt {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset queue buttons"
-                                                                  message:@"Buttons above the queue will return to their default order and visibility."
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset buttons?"
+                                                                  message:@"Restores default order and visibility."
                                                            preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -994,6 +996,7 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
         SGRSetQueueButtonsLayout(@[]);
         [weakSelf reload];
     }]];
+    SGPresentDark(alert);
     [self presentViewController:alert animated:YES completion:nil];
 }
 

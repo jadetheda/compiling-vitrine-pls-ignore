@@ -340,7 +340,8 @@ BOOL SGIsAlertController(UIViewController *controller) {
 @end
 
 void SGPresentPopover(UIViewController *panel, UIView *from) {
-    if (!from.window) return;
+    UIWindow *ownerWindow = from.window;
+    if (!ownerWindow || CGRectIsEmpty(from.bounds)) return;
     static SGPopoverStyle *style;
     if (!style) style = [SGPopoverStyle new];
     panel.modalPresentationStyle = UIModalPresentationPopover;
@@ -350,15 +351,28 @@ void SGPresentPopover(UIViewController *panel, UIView *from) {
     popover.permittedArrowDirections = UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
     popover.delegate = style;
     SGPresentDark(panel);
+    __weak UIView *weakFrom = from;
     __block int tries = 0;
     __block void (^present)(void);
     present = ^{
+        UIView *anchor = weakFrom;
+        UIWindow *anchorWindow = anchor.window;
+        if (!anchor || !anchorWindow) {
+            present = nil;
+            return;
+        }
         UIViewController *top = SGTopController();
+        if (!top || top.view.window != anchorWindow) {
+            top = anchorWindow.rootViewController;
+            while (top.presentedViewController) top = top.presentedViewController;
+        }
         if ((top.isBeingDismissed || top.isBeingPresented || top.transitionCoordinator) && ++tries < 20) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), present);
             return;
         }
         present = nil;
+        popover.sourceView = anchor;
+        popover.sourceRect = anchor.bounds;
         [top presentViewController:panel animated:YES completion:nil];
     };
     dispatch_async(dispatch_get_main_queue(), present);
