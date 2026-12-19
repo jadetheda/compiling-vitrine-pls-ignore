@@ -6951,6 +6951,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
             if (_isPodcastMode) {
                 SGRPlayerTriggerPodcastSpeed();
             } else {
+                if (!pill.window) break;
                 [UIView performWithoutAnimation:^{ pill.transform = CGAffineTransformIdentity; }];
                 if (SGBelowiOS26()) {
                     UIViewController *panel = SGPlayerSpeedPitchPanelController();
