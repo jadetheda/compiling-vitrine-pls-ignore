@@ -572,6 +572,79 @@ static CGRect untransformed(UIView *view, UIView *host) {
     return CGRectOffset(frame, -t.tx, -t.ty);
 }
 
+// On podcasts/episodes Spotify places a mini artwork thumbnail to the left of the title inside
+// InformationElementsUnit. Track views we fade so they stay discoverable across layout passes
+// and can be cleanly restored when closing Queue or Lyrics (using alpha, never hidden).
+static NSHashTable<UIView *> *sg_hiddenInfoLeading;
+
+static BOOL isTrackedHiddenLeading(UIView *view) {
+    return view && sg_hiddenInfoLeading && [sg_hiddenInfoLeading containsObject:view];
+}
+
+static BOOL viewLooksLikeInfoLeadingMedia(UIView *view) {
+    if (!view) return NO;
+    if ([view isKindOfClass:UIImageView.class] || [view isKindOfClass:UIControl.class]) return YES;
+    if (view.layer.contents != nil) return YES;
+    if (SGClassNamed(view.class, @"ImageView") ||
+        SGClassNamed(view.class, @"Artwork") ||
+        SGClassNamed(view.class, @"Cover")) {
+        return YES;
+    }
+    for (UIView *sub in view.subviews) {
+        if (sub.hidden) continue;
+        if (viewLooksLikeInfoLeadingMedia(sub)) return YES;
+    }
+    return NO;
+}
+
+static NSArray<UIView *> *leadingInfoViews(UIView *info, UIView *titleEl) {
+    if (!info || !titleEl || ![titleEl isDescendantOfView:info]) return nil;
+    NSMutableArray<UIView *> *found = nil;
+    for (UIView *cur = titleEl; cur && cur != info; cur = cur.superview) {
+        UIView *parent = cur.superview;
+        if (!parent) break;
+        CGFloat curLeft = CGRectGetMinX(untransformed(cur, info));
+        for (UIView *sib in parent.subviews) {
+            if (sib == cur || sib.hidden) continue;
+            if (sib.alpha < 0.01 && !isTrackedHiddenLeading(sib)) continue;
+            CGRect sibRect = untransformed(sib, info);
+            if (sibRect.size.width < 24.0 || sibRect.size.height < 24.0) continue;
+            if (CGRectGetMaxX(sibRect) > curLeft + 4.0) continue;
+            BOOL visual = viewLooksLikeInfoLeadingMedia(sib) ||
+                          (sib.layer.cornerRadius > 0.5) ||
+                          (sib.subviews.count > 0 && sibRect.origin.x >= 8.0);
+            if (!visual) continue;
+            if (!found) found = [NSMutableArray array];
+            [found addObject:sib];
+        }
+    }
+    return found;
+}
+
+static void setLeadingInfoViewsHidden(NSArray<UIView *> *views, BOOL hide) {
+    if (!hide || views.count == 0) {
+        if (sg_hiddenInfoLeading.count == 0) return;
+        for (UIView *v in sg_hiddenInfoLeading.allObjects) v.alpha = 1.0;
+        [sg_hiddenInfoLeading removeAllObjects];
+        return;
+    }
+    if (!sg_hiddenInfoLeading) {
+        sg_hiddenInfoLeading = [NSHashTable weakObjectsHashTable];
+    } else if (sg_hiddenInfoLeading.count > 0) {
+        NSSet<UIView *> *keep = [NSSet setWithArray:views];
+        for (UIView *v in sg_hiddenInfoLeading.allObjects) {
+            if (![keep containsObject:v]) {
+                v.alpha = 1.0;
+                [sg_hiddenInfoLeading removeObject:v];
+            }
+        }
+    }
+    for (UIView *v in views) {
+        if (![sg_hiddenInfoLeading containsObject:v]) [sg_hiddenInfoLeading addObject:v];
+        if (v.alpha != 0.0) v.alpha = 0.0;
+    }
+}
+
 static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     SGRLyricsLayout l = {0};
     UIView *info = sg_info.viewIfLoaded, *duration = sg_duration.viewIfLoaded, *title = sg_titleElement;
@@ -588,8 +661,16 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     CGFloat thumbTop = kThumbTop;
     CGFloat stageTopGap = kLyricsTop;
 
-    // The thumbnail takes the title's own leading edge, so the two line up down the page.
-    CGFloat leading = title ? CGRectGetMinX(untransformed(title, host)) : CGRectGetMinX(area) + SGRSideMargin;
+    // The thumbnail takes the info row's leading edge (the title on songs, or Spotify's inline
+    // mini cover on podcasts/episodes) so the header, pills, and queue rows stay aligned.
+    CGFloat titleRawLeft = title ? CGRectGetMinX(untransformed(title, host)) : CGRectGetMinX(area) + SGRSideMargin;
+    CGFloat leading = titleRawLeft;
+    if (title) {
+        for (UIView *sib in leadingInfoViews(info, title)) {
+            CGFloat sibLeft = CGRectGetMinX(untransformed(sib, host));
+            if (sibLeft >= 0.0 && sibLeft < leading) leading = sibLeft;
+        }
+    }
     l.cover = cover;
     // Never over the header row: in an iPad's player column the nearest view as wide as the player is the whole
     // column, so the band began at its top and the thumbnail and title covered the header's buttons.
@@ -606,7 +687,7 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     // Beside the thumbnail when the title can be moved clear of it, under it when it cannot be found.
     CGFloat top = title ? CGRectGetMidY(l.thumb) - row.size.height / 2 : CGRectGetMaxY(l.thumb) + SGRGrid;
     l.lift = top - CGRectGetMinY(row);
-    l.shift = title ? thumbSide + thumbGap : 0;
+    l.shift = title ? (leading + thumbSide + thumbGap - titleRawLeft) : 0;
     CGFloat lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + stageTopGap;
     CGFloat stageLeft = (mode == SGRPlayerInlineModeQueue) ? 0.0 : CGRectGetMinX(area);
     CGFloat stageW    = (mode == SGRPlayerInlineModeQueue) ? host.bounds.size.width : area.size.width;
@@ -758,6 +839,8 @@ static void applyInfoPlacement(UIView *info, UIView *host, SGRLyricsLayout l, CG
     CGAffineTransform rise = CGAffineTransformMakeTranslation(0, round(lift) - scrollY);
     if (!CGAffineTransformEqualToTransform(info.transform, rise)) info.transform = rise;
     UIView *title = sg_titleElement;
+    BOOL stageOpen = isStageOpen();
+    setLeadingInfoViewsHidden(stageOpen ? leadingInfoViews(info, title) : nil, stageOpen);
     if (title) {
         CGAffineTransform slide = CGAffineTransformMakeTranslation(round(shift), 0);
         if (!CGAffineTransformEqualToTransform(title.transform, slide)) title.transform = slide;
@@ -1662,6 +1745,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             [overlay removeFromSuperview];
             clearLayerMask(overlay.thumb);
             clearLayerMask(sg_info.viewIfLoaded);
+            setLeadingInfoViewsHidden(nil, NO);
             if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
             setHeaderCenterHiddenForQueue(NO, NO, YES);
             [overlay.thumb.layer removeAllAnimations];
@@ -2171,6 +2255,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             [q setContentSlideOffset:0.0 opacity:1.0];
             clearLayerMask(overlay.thumb);
             clearLayerMask(sg_info.viewIfLoaded);
+            setLeadingInfoViewsHidden(nil, NO);
             SGRPlayerSetCoverHidden(NO);
             SGRPlayerCoverList().alpha = 1.0;
             if (sg_info.viewIfLoaded) {
@@ -2297,6 +2382,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.existingQueue.transform = CGAffineTransformIdentity;
         }
         [overlay restoreCoverList];
+        setLeadingInfoViewsHidden(nil, NO);
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1;
         [overlay removeFromSuperview];
     };
