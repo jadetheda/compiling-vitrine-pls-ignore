@@ -57,12 +57,13 @@ static const NSTimeInterval kStageSwitchInDelay = 0.095;
 static const NSTimeInterval kStageSwitchInSpring = 0.27;
 static const NSTimeInterval kStageSwitchLinesDelay = 0.115;
 
-// Lyrics -> Queue measurements from Apple Music reference: outgoing lyrics exit over 0.14s (ease-in-out)
-// down to 0.90x; incoming queue emerges at +0.085s around its own stage center from 0.90x -> 1.0x (0.16s fade, 0.28s spring).
-static const CGFloat kLyricsToQueueScale = 0.90;
-static const NSTimeInterval kLyricsToQueueOut = 0.14;
-static const NSTimeInterval kLyricsToQueueInDelay = 0.085;
-static const NSTimeInterval kLyricsToQueueInFade = 0.16;
+// Lyrics -> Queue measurements from Apple Music 60fps reference: outgoing lyrics exit over 0.16s
+// down to 0.92x; incoming queue emerges almost immediately (+0.015s) crossing 50/50 at ~83ms,
+// scaling around its own stage center from 0.92x -> 1.0x (0.15s fade, 0.28s spring).
+static const CGFloat kLyricsToQueueScale = 0.92;
+static const NSTimeInterval kLyricsToQueueOut = 0.16;
+static const NSTimeInterval kLyricsToQueueInDelay = 0.015;
+static const NSTimeInterval kLyricsToQueueInFade = 0.15;
 static const NSTimeInterval kLyricsToQueueInSpring = 0.28;
 
 // A track that changes while the lines are up has this long to bring its own before they are put away. A
@@ -1773,10 +1774,19 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
         CGAffineTransform lyricsOutTransform = CGAffineTransformMakeScale(kStageSwitchScale, kStageSwitchScale);
         CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
         CGAffineTransform lyricsToQueueStageTransform = CGAffineTransformMakeScale(kLyricsToQueueScale, kLyricsToQueueScale);
-        place(overlay, host, newL);
-        clearLayerMask(overlay.thumb);
-        clearLayerMask(sg_info.viewIfLoaded);
-        [overlay hideCoverList:SGRPlayerCoverList()];
+        [UIView performWithoutAnimation:^{
+            CGRect exitStageBounds = overlay.stage.bounds;
+            CGPoint exitStageCenter = overlay.stage.center;
+            place(overlay, host, newL);
+            if (targetMode == SGRPlayerInlineModeQueue && lyricsL.ok && exitStageBounds.size.height > 0.0) {
+                // Keep overlay.stage on its outgoing lyrics rect so lyrics don't jump while fading out.
+                overlay.stage.bounds = exitStageBounds;
+                overlay.stage.center = exitStageCenter;
+            }
+            clearLayerMask(overlay.thumb);
+            clearLayerMask(sg_info.viewIfLoaded);
+            [overlay hideCoverList:SGRPlayerCoverList()];
+        }];
 
         if (targetMode == SGRPlayerInlineModeQueue) {
             SGRPlayerSetCoverHidden(YES);
@@ -1799,6 +1809,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                         [q setHeaderOpacity:0.0];
                         [q setListSlideOffset:0.0];
                         [q setListOpacity:1.0];
+                        [q layoutIfNeeded];
                         q.alpha = 0.0;
                         q.transform = (animated && !SGRReduceMotion()) ? lyricsToQueueStageTransform : CGAffineTransformIdentity;
                     } else {
@@ -1895,7 +1906,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     [UIView animateWithDuration:0.28 delay:0.0 usingSpringWithDamping:0.90 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:returnHeader completion:stepDone];
                 }
                 [UIView animateWithDuration:kLyricsToQueueOut delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeOutLyrics completion:stepDone];
-                [UIView animateWithDuration:kLyricsToQueueInFade delay:kLyricsToQueueInDelay options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInQueue completion:stepDone];
+                [UIView animateWithDuration:kLyricsToQueueInFade delay:kLyricsToQueueInDelay options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:fadeInQueue completion:stepDone];
                 [UIView animateWithDuration:kLyricsToQueueInSpring delay:kLyricsToQueueInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:scaleInQueue completion:stepDone];
             } else if (animated) {
                 __block NSInteger running = 2;
