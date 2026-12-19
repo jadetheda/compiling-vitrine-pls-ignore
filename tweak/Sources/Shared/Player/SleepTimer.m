@@ -9,6 +9,7 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/Player/PodcastChapters.h"
 #import "Shared/Player/SleepTimer.h"
 
 static const NSTimeInterval kCheckEvery = 0.25;
@@ -25,7 +26,8 @@ static const NSTimeInterval kRestoreAfter = 1;
 static SGSleepTimerMode sg_mode;
 static NSDate *sg_end;
 // The track and the context playing when it was set, by URI.
-static NSString *sg_track, *sg_context;
+static NSString *sg_track, *sg_context, *sg_chapterTitle;
+static NSInteger sg_chapterStartMs = -1, sg_chapterEndMs = -1;
 static NSTimer *sg_timer;
 // Whether this timer's fade has started, so the log says so once.
 static BOOL sg_fading;
@@ -113,8 +115,58 @@ static void stopChecking(void) {
     sg_end = nil;
     sg_track = nil;
     sg_context = nil;
+    sg_chapterStartMs = -1;
+    sg_chapterEndMs = -1;
+    sg_chapterTitle = nil;
     sg_fading = NO;
     sg_gainSet = -1;
+}
+
+static void resolveChapter(SPTPlayerState *state) {
+    if (sg_mode != SGSleepTimerEndOfChapter || sg_chapterEndMs > 0) return;
+    NSInteger position = SGKaraokePositionMs();
+    SGPodcastChapter *chapter = SGPodcastChapterAt(state, position);
+    if (!chapter) return;
+    double duration = [state respondsToSelector:@selector(duration)] ? state.duration : 0;
+    NSInteger durationMs = duration > 0 ? llround(duration * 1000.0) : 0;
+    NSInteger resolvedEnd = chapter.endMs;
+    if (resolvedEnd <= 0 || (durationMs > chapter.startMs && resolvedEnd > durationMs)) {
+        resolvedEnd = durationMs;
+    }
+    if (resolvedEnd > 0) {
+        sg_chapterStartMs = chapter.startMs;
+        sg_chapterEndMs = resolvedEnd;
+        sg_chapterTitle = chapter.title;
+    }
+}
+
+static NSTimeInterval clampChapterLeft(SPTPlayerState *state, NSInteger position, NSInteger endMs) {
+    if (position < 0) return -1;
+    NSTimeInterval chapterLeft = MAX(0, (endMs - position) / 1000.0);
+    NSTimeInterval trackLeft = SGSleepTimerTrackLeft(state);
+    return trackLeft >= 0 ? MIN(chapterLeft, trackLeft) : chapterLeft;
+}
+
+NSTimeInterval SGSleepTimerChapterLeft(SPTPlayerState *state, NSString **titleOut) {
+    NSString *track = SGURIString(state.track.URI);
+    NSInteger position = SGKaraokePositionMs();
+    if (sg_mode == SGSleepTimerEndOfChapter && [track isEqualToString:sg_track]) {
+        resolveChapter(state);
+        if (sg_chapterEndMs > 0) {
+            if (titleOut) *titleOut = sg_chapterTitle;
+            return clampChapterLeft(state, position, sg_chapterEndMs);
+        }
+    }
+    SGPodcastChapter *chapter = SGPodcastChapterAt(state, position);
+    if (!chapter) {
+        if (titleOut) *titleOut = nil;
+        return -1;
+    }
+    if (titleOut) *titleOut = chapter.title;
+    if (chapter.endMs > 0) {
+        return clampChapterLeft(state, position, chapter.endMs);
+    }
+    return SGSleepTimerTrackLeft(state);
 }
 
 // Seconds until the pause, or -1 when it is not in sight yet (a track whose length is not known, or the
@@ -132,13 +184,21 @@ static NSTimeInterval secondsLeft(SPTPlayerState *state) {
             if (!(context == sg_context || [context isEqualToString:sg_context]) || isAutoplay(state.track)) return 0;
             return SGSleepTimerOnLastOfContext(state) ? SGSleepTimerTrackLeft(state) : -1;
         }
+        case SGSleepTimerEndOfChapter: {
+            if (![track isEqualToString:sg_track]) return 0;
+            resolveChapter(state);
+            if (sg_chapterEndMs > 0) {
+                return clampChapterLeft(state, SGKaraokePositionMs(), sg_chapterEndMs);
+            }
+            return SGSleepTimerTrackLeft(state);
+        }
         default:
             return -1;
     }
 }
 
 // The fastest the speed goes: the speed menu's most, and the hold on the cover.
-static const double kFastest = 2;
+static const double kFastest = 3.5;
 
 void SGSleepTimerPutOff(NSTimer *timer, NSTimeInterval left, NSTimeInterval fade, BOOL ofTrack) {
     if (left >= 0 && left - fade <= 1) return;
@@ -151,16 +211,22 @@ static void check(void) {
     id<SPTPlayer> player = SGKaraokePlayer();
     SPTPlayerState *state = player.state;
     NSTimeInterval left = secondsLeft(state);
-    BOOL up = left >= 0 && (sg_mode == SGSleepTimerAtTime ? left <= 0 : left < kBeforeEnd);
+    double speed = (sg_mode != SGSleepTimerAtTime && [state respondsToSelector:@selector(playbackSpeed)] && state.playbackSpeed > 1)
+        ? state.playbackSpeed : 1;
+    NSTimeInterval beforeEnd = kBeforeEnd * speed;
+    BOOL up = left >= 0 && (sg_mode == SGSleepTimerAtTime ? left <= 0 : left < beforeEnd);
     if (!up) {
         NSTimeInterval fade = SGSleepTimerFade();
         // At the end of a track shorter than the fade, the fade starts with the track.
         double duration = [state respondsToSelector:@selector(duration)] ? state.duration : 0;
+        if (sg_mode == SGSleepTimerEndOfChapter && sg_chapterEndMs > 0 && sg_chapterStartMs >= 0 && sg_chapterEndMs > sg_chapterStartMs) {
+            duration = (sg_chapterEndMs - sg_chapterStartMs) / 1000.0;
+        }
         if (sg_mode != SGSleepTimerAtTime && duration > 0) fade = MIN(fade, duration);
         float gain = left >= 0 ? SGSleepTimerGain(left, fade) : 1;
         if (gain < 1 && !sg_fading) {
             sg_fading = YES;
-            SGLog(@"sleep timer: fading over %.0f s, %.1f s left (mode %ld, track %.1f s, at %ld ms)", fade, left, (long)sg_mode,
+            SGLog(@"sleep timer: fading over %.0f s, %.1f s left (mode %ld, span %.1f s, at %ld ms)", fade, left, (long)sg_mode,
                   duration, (long)SGKaraokePositionMs());
         }
         if (gain != sg_gainSet) {
@@ -211,7 +277,30 @@ static void logQueue(SPTPlayerState *state) {
 
 void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
     static SGSleepTimerWake *wake;   // the observers are held weakly
-    if (!wake) SGAddPlayerStateObserver(wake = [SGSleepTimerWake new]);
+    if (!wake) {
+        SGAddPlayerStateObserver(wake = [SGSleepTimerWake new]);
+        [NSNotificationCenter.defaultCenter addObserverForName:SGPodcastChaptersDidLoadNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            id loadedURI = note.object;
+            dispatch_block_t handle = ^{
+                if (sg_mode == SGSleepTimerEndOfChapter && [loadedURI isEqual:sg_track]) {
+                    SPTPlayerState *cur = [(id<SPTPlayer>)SGKaraokePlayer() state];
+                    resolveChapter(cur);
+                    if (sg_chapterEndMs <= 0) {
+                        NSArray<SGPodcastChapter *> *loaded = SGPodcastChaptersForURI(sg_track);
+                        if (loaded && !loaded.count) {
+                            sg_mode = SGSleepTimerEndOfTrack;
+                            SGLog(@"sleep timer: %@ has no chapters, falling back to end of episode", sg_track);
+                        }
+                    }
+                    if (sg_timer.fireDate.timeIntervalSinceNow > kCheckEvery) {
+                        sg_timer.fireDate = NSDate.date;
+                    }
+                }
+            };
+            if (NSThread.isMainThread) handle();
+            else dispatch_async(dispatch_get_main_queue(), handle);
+        }];
+    }
     stopChecking();
     if (mode == SGSleepTimerOff || (mode == SGSleepTimerAtTime && seconds <= 0)) {
         SGPlayerSetGain(1);
@@ -223,6 +312,10 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
     sg_track = SGURIString(state.track.URI);
     sg_context = SGURIString(state.contextURI);
     if (mode == SGSleepTimerEndOfAlbum) logQueue(state);
+    if (mode == SGSleepTimerEndOfChapter) {
+        resolveChapter(state);
+        if (sg_chapterEndMs <= 0 && [sg_track hasPrefix:@"spotify:episode:"]) SGPodcastChaptersPrefetch(sg_track);
+    }
     SGLog(@"sleep timer: set (mode %ld, %.0f s), fade %.0f s", (long)mode, seconds, SGSleepTimerFade());
     sg_timer = [NSTimer timerWithTimeInterval:kCheckEvery repeats:YES block:^(NSTimer *timer) { check(); }];
     sg_timer.tolerance = kCheckEvery / 10;

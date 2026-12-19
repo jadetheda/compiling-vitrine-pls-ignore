@@ -14,6 +14,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PodcastChapters.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Headers/SPTPlayer.h"
@@ -32,7 +33,7 @@ API_AVAILABLE(ios(17.0))
 + (BOOL)showWithView:(NSInteger)view paused:(BOOL)paused line:(NSString *)line nextLine:(NSString *)nextLine
               titles:(NSArray<NSString *> *)titles artists:(NSArray<NSString *> *)artists uris:(NSArray<NSString *> *)uris
                  tab:(NSInteger)tab title:(NSString *)title artist:(NSString *)artist shuffle:(BOOL)shuffle repeatMode:(NSInteger)repeatMode
-            timerEnd:(NSDate *)timerEnd timerEndOfTrack:(BOOL)timerEndOfTrack timerEndOfAlbum:(BOOL)timerEndOfAlbum
+            timerEnd:(NSDate *)timerEnd timerEndOfTrack:(BOOL)timerEndOfTrack timerEndOfAlbum:(BOOL)timerEndOfAlbum timerEndOfChapter:(BOOL)timerEndOfChapter
                 tint:(NSString *)tint trackStart:(NSDate *)trackStart trackEnd:(NSDate *)trackEnd pausedAt:(NSNumber *)pausedAt
          translation:(NSString *)translation cover:(NSData *)cover textSize:(NSInteger)textSize
            alignment:(NSInteger)alignment noLyrics:(BOOL)noLyrics withoutLyrics:(NSInteger)withoutLyrics
@@ -445,6 +446,7 @@ static NSInteger update(void) API_AVAILABLE(ios(17.0)) {
                                         tab:tab title:title artist:artist shuffle:shuffle repeatMode:repeatMode
                                    timerEnd:sleepEnd timerEndOfTrack:sleepMode == SGSleepTimerEndOfTrack
                             timerEndOfAlbum:sleepMode == SGSleepTimerEndOfAlbum
+                          timerEndOfChapter:sleepMode == SGSleepTimerEndOfChapter
                                        tint:tint trackStart:trackStart trackEnd:trackEnd pausedAt:pausedAt translation:translation
                                       cover:cover textSize:textSize alignment:alignment noLyrics:noLyrics
                               withoutLyrics:withoutLyrics colors:colors accent:accent progressBar:progressBar showing:showing];
@@ -485,6 +487,10 @@ static void playQueued(NSString *uri) {
 }
 
 // A tap in the control menu, one of SGLiveActivityActionIntent's actions.
+@protocol SGPlayerSleepTimerControl
+- (void)setSleepTimer:(NSUInteger)type durationSeconds:(id)seconds options:(id)options loggingParams:(id)logging;
+@end
+
 static void runAction(NSString *action) {
     id<SPTPlayer> player = SGKaraokePlayer();
     SPTPlayerState *state = player.state;
@@ -511,9 +517,25 @@ static void runAction(NSString *action) {
                 result = [player setRepeatingContext:NO];
         }
     } else if ([name isEqualToString:@"timer"]) {
+        SPTSleepTimer *native = [state respondsToSelector:@selector(sleepTimer)] ? state.sleepTimer : nil;
+        if ([native respondsToSelector:@selector(type)] && native.type != 0 &&
+            [player respondsToSelector:@selector(setSleepTimer:durationSeconds:options:loggingParams:)]) {
+            @try {
+                [(id<SGPlayerSleepTimerControl>)player setSleepTimer:0 durationSeconds:nil options:nil loggingParams:nil];
+            } @catch (__unused NSException *e) {}
+        }
         if ([value isEqualToString:@"cancel"]) SGSetSleepTimer(SGSleepTimerOff, 0);
         else if ([value isEqualToString:@"track"]) SGSetSleepTimer(SGSleepTimerEndOfTrack, 0);
         else if ([value isEqualToString:@"album"]) SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+        else if ([value isEqualToString:@"chapter"]) {
+            NSString *trackURI = SGURIString(state.track.URI);
+            BOOL isEpisode = [trackURI hasPrefix:@"spotify:episode:"];
+            if (SGPodcastChapterAt(state, SGKaraokePositionMs()) || (isEpisode && !SGPodcastChaptersForURI(trackURI))) {
+                SGSetSleepTimer(SGSleepTimerEndOfChapter, 0);
+            } else {
+                SGSetSleepTimer(SGSleepTimerEndOfTrack, 0);
+            }
+        }
         else if ([value isEqualToString:@"add"]) SGSleepTimerAdd(15 * 60);
         else if (value.integerValue > 0) SGSetSleepTimer(SGSleepTimerAtTime, value.integerValue * 60);
     } else {
@@ -525,9 +547,13 @@ static void runAction(NSString *action) {
 
 // What a shortcut set the sleep timer to, for Siri to say.
 static NSString *sleepTimerText(void) {
+    SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
+    BOOL isEpisode = [SGURIString(state.track.URI) hasPrefix:@"spotify:episode:"];
+    BOOL isPodcast = isEpisode || [SGURIString(state.contextURI) hasPrefix:@"spotify:show:"];
     switch (SGSleepTimerCurrentMode()) {
-        case SGSleepTimerEndOfTrack: return @"Spotify will pause at the end of this track.";
-        case SGSleepTimerEndOfAlbum: return @"Spotify will pause at the end of this album or playlist.";
+        case SGSleepTimerEndOfTrack: return isEpisode ? @"Spotify will pause at the end of this episode." : @"Spotify will pause at the end of this track.";
+        case SGSleepTimerEndOfAlbum: return isPodcast ? @"Spotify will pause at the end of this show or playlist." : @"Spotify will pause at the end of this album or playlist.";
+        case SGSleepTimerEndOfChapter: return @"Spotify will pause at the end of this chapter.";
         case SGSleepTimerAtTime: {
             NSInteger minutes = lround(SGSleepTimerEnd().timeIntervalSinceNow / 60);
             return [NSString stringWithFormat:@"Spotify will pause in %ld minutes.", (long)minutes];

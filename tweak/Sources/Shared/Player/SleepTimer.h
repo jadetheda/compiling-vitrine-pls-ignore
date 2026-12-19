@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, SGSleepTimerMode) {
     SGSleepTimerAtTime,      // at SGSleepTimerEnd()
     SGSleepTimerEndOfTrack,  // just before the end of the track playing when it was set
     SGSleepTimerEndOfAlbum,  // just before the end of the last track of the album or playlist playing
+    SGSleepTimerEndOfChapter,// just before the end of the podcast chapter playing when it was set
 };
 
 // The fade's length, an index into SGSleepTimerFadeNames() (Live Activity page, Sleep timer section). Read
@@ -60,3 +61,6 @@ BOOL SGSleepTimerOnLastOfContext(SPTPlayerState *state);
 // Seconds of the playing track left, by the player's position and the track's length; -1 when either is
 // not known. Spotify's own timer's End of track fades by it too (SpotifySleepTimer.m).
 NSTimeInterval SGSleepTimerTrackLeft(SPTPlayerState *state);
+// Seconds left in the chapter locked by SGSleepTimerEndOfChapter, or the chapter at the playing position
+// otherwise; -1 when no chapter applies. Writes the chapter's title (maybe @"") to `titleOut` when non-NULL.
+NSTimeInterval SGSleepTimerChapterLeft(SPTPlayerState *state, NSString **titleOut);
