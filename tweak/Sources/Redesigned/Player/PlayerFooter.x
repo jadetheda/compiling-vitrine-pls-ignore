@@ -328,7 +328,7 @@ void SGRPlayerTriggerConnect(void) {
     if (connect) SGRActivate(connect);
 }
 
-static char kQueueWasOpenKey, kQueueWasSpotifyKey;
+static char kQueueWasOpenKey, kQueueWasSpotifyKey, kQueueActivePlateKey, kQueuePlateSpotifyKey;
 
 void SGRPlayerQueueChanged(void) {
     SGRPlayerMotionLyricsChanged();
@@ -338,55 +338,85 @@ void SGRPlayerQueueChanged(void) {
     BOOL open = SGRPlayerQueueOpen();
     BOOL spotify = SGRPlayerSpotifyIcons();
     SPTEncoreIconView *encore = objc_getAssociatedObject(glyph, &kEncoreKey);
+    UIImageView *plate = objc_getAssociatedObject(glyph, &kQueueActivePlateKey);
     NSNumber *wasOpen = objc_getAssociatedObject(glyph, &kQueueWasOpenKey);
     NSNumber *wasSpotify = objc_getAssociatedObject(glyph, &kQueueWasSpotifyKey);
-    if (wasOpen && wasOpen.boolValue == open && wasSpotify && wasSpotify.boolValue == spotify) {
-        if (encore) {
-            encore.hidden = open || !spotify;
-            glyph.glyph.hidden = !open && spotify;
-        }
+    if (wasOpen && wasOpen.boolValue == open && wasSpotify && wasSpotify.boolValue == spotify && plate) {
+        CGPoint mid = CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds));
+        if (!CGPointEqualToPoint(plate.center, mid)) plate.center = mid;
+        if (encore) encore.hidden = !spotify;
+        glyph.glyph.hidden = spotify;
         return;
     }
+    BOOL firstSetup = (!wasOpen || !plate);
     objc_setAssociatedObject(glyph, &kQueueWasOpenKey, @(open), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(glyph, &kQueueWasSpotifyKey, @(spotify), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    BOOL animated = glyph.window && !SGRPlayerIsTransitioning();
-    void (^mark)(void) = ^{
+    BOOL animated = !firstSetup && glyph.window && !SGRPlayerIsTransitioning();
+
+    __block SPTEncoreIconView *activeEncore = encore;
+    __block UIImageView *activePlate = plate;
+    [UIView performWithoutAnimation:^{
         glyph.opaque = NO;
         glyph.layer.opaque = NO;
-        glyph.glyph.opaque = NO;
-        glyph.glyph.layer.opaque = NO;
-        SPTEncoreIconView *activeEncore = objc_getAssociatedObject(glyph, &kEncoreKey);
-        if (open) {
-            if (activeEncore) activeEncore.hidden = YES;
-            glyph.glyph.hidden = NO;
-            glyph.glyph.image = SGRQueueActiveKnockoutIconImage(CGSizeMake(38.0, 38.0), spotify);
-            glyph.glyph.tintColor = nil;
-        } else {
-            if (spotify && !activeEncore) {
-                activeEncore = (SPTEncoreIconView *)SGRPlayerEncoreGlyphIn(glyph, @"queue");
-                if (activeEncore) activeEncore.transform = CGAffineTransformMakeScale(0.85, 0.85);
-            }
-            if (spotify && activeEncore) {
-                activeEncore.hidden = NO;
-                activeEncore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
-                glyph.glyph.hidden = YES;
-            } else {
-                if (activeEncore) activeEncore.hidden = YES;
-                glyph.glyph.hidden = NO;
-                glyph.glyph.image = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
-                glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
-            }
-        }
         glyph.backgroundColor = UIColor.clearColor;
         glyph.layer.compositingFilter = nil;
-        glyph.layer.cornerRadius = 19.0;
-        glyph.layer.cornerCurve = kCACornerCurveContinuous;
-        glyph.clipsToBounds = YES;
-        [glyph setNeedsLayout];
-        [glyph layoutIfNeeded];
+        glyph.clipsToBounds = NO;
+        glyph.layer.cornerRadius = 0.0;
+
+        if (!activePlate) {
+            activePlate = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 38.0, 38.0)];
+            activePlate.contentMode = UIViewContentModeCenter;
+            activePlate.userInteractionEnabled = NO;
+            activePlate.opaque = NO;
+            activePlate.layer.opaque = NO;
+            activePlate.alpha = open ? 1.0 : 0.0;
+            activePlate.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                                           UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+            [glyph addSubview:activePlate];
+            objc_setAssociatedObject(glyph, &kQueueActivePlateKey, activePlate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        NSNumber *plateSpotify = objc_getAssociatedObject(activePlate, &kQueuePlateSpotifyKey);
+        if (!activePlate.image || !plateSpotify || plateSpotify.boolValue != spotify) {
+            activePlate.image = SGRQueueActiveKnockoutIconImage(CGSizeMake(38.0, 38.0), spotify);
+            objc_setAssociatedObject(activePlate, &kQueuePlateSpotifyKey, @(spotify), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        activePlate.bounds = CGRectMake(0, 0, 38.0, 38.0);
+        activePlate.center = CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds));
+        activePlate.hidden = NO;
+
+        if (spotify && !activeEncore) {
+            activeEncore = (SPTEncoreIconView *)SGRPlayerEncoreGlyphIn(glyph, @"queue");
+            if (activeEncore) {
+                activeEncore.transform = CGAffineTransformMakeScale(0.85, 0.85);
+                activeEncore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+                activeEncore.alpha = open ? 0.0 : 1.0;
+            }
+        }
+        if (spotify && activeEncore) {
+            activeEncore.hidden = NO;
+            activeEncore.foregroundColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+            glyph.glyph.hidden = YES;
+        } else {
+            if (activeEncore) activeEncore.hidden = YES;
+            glyph.glyph.hidden = NO;
+            UIImage *baseSym = [UIImage systemImageNamed:kQueueSymbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize weight:UIImageSymbolWeightRegular]];
+            if (glyph.glyph.image != baseSym) glyph.glyph.image = baseSym;
+            glyph.glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+        }
+        [glyph bringSubviewToFront:activePlate];
+        glyph.accessibilityTraits = open ? (UIAccessibilityTraitButton | UIAccessibilityTraitSelected) : UIAccessibilityTraitButton;
+    }];
+
+    void (^fade)(void) = ^{
+        activePlate.alpha = open ? 1.0 : 0.0;
+        if (spotify && activeEncore) {
+            activeEncore.alpha = open ? 0.0 : 1.0;
+        } else {
+            glyph.glyph.alpha = open ? 0.0 : 1.0;
+        }
     };
-    if (animated) SGRAnimate(SGRMotionFade, mark, nil);
-    else mark();
+    if (animated) SGRAnimate(SGRMotionFade, fade, nil);
+    else fade();
 }
 
 SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host) {

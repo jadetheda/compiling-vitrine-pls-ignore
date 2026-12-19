@@ -549,11 +549,12 @@ void SGRPlayerMinimizeIfOpen(void) {
 
 typedef struct {
     BOOL ok;
+    BOOL hasInlineCover; // podcast/episode mode: keep Spotify's native inline artwork beside the title
     CGRect cover;     // where Spotify draws the cover now, in the player
-    CGRect thumb;     // where it goes
+    CGRect thumb;     // where it goes (or reference header box when hasInlineCover)
     CGRect stage;     // where the lines go
     CGFloat lift;     // how far the title row rises
-    CGFloat shift;    // how far the title slides right to clear the thumbnail, 0 when it sits under it
+    CGFloat shift;    // how far the title slides right to clear the thumbnail, 0 when it sits under it or keeps native inline cover
 } SGRLyricsLayout;
 
 static CGAffineTransform queueStageScaleTransform(SGRLyricsLayout queueL, SGRLyricsLayout lyricsL) {
@@ -573,17 +574,13 @@ static CGRect untransformed(UIView *view, UIView *host) {
 }
 
 // On podcasts/episodes Spotify places a mini artwork thumbnail to the left of the title inside
-// InformationElementsUnit. Track views we fade so they stay discoverable across layout passes
-// and can be cleanly restored when closing Queue or Lyrics (using alpha, never hidden).
-static NSHashTable<UIView *> *sg_hiddenInfoLeading;
-
-static BOOL isTrackedHiddenLeading(UIView *view) {
-    return view && sg_hiddenInfoLeading && [sg_hiddenInfoLeading containsObject:view];
-}
-
+// InformationElementsUnit. Detect it so we keep Spotify's native inline cover visible and move
+// the whole info row together instead of overlaying a duplicate thumbnail or morphing from center.
 static BOOL viewLooksLikeInfoLeadingMedia(UIView *view) {
-    if (!view) return NO;
-    if ([view isKindOfClass:UIImageView.class] || [view isKindOfClass:UIControl.class]) return YES;
+    if (!view || view.hidden || view.alpha < 0.01) return NO;
+    if ([view isKindOfClass:UIImageView.class]) {
+        return ((UIImageView *)view).image != nil || view.layer.contents != nil;
+    }
     if (view.layer.contents != nil) return YES;
     if (SGClassNamed(view.class, @"ImageView") ||
         SGClassNamed(view.class, @"Artwork") ||
@@ -591,7 +588,6 @@ static BOOL viewLooksLikeInfoLeadingMedia(UIView *view) {
         return YES;
     }
     for (UIView *sub in view.subviews) {
-        if (sub.hidden) continue;
         if (viewLooksLikeInfoLeadingMedia(sub)) return YES;
     }
     return NO;
@@ -605,44 +601,21 @@ static NSArray<UIView *> *leadingInfoViews(UIView *info, UIView *titleEl) {
         if (!parent) break;
         CGFloat curLeft = CGRectGetMinX(untransformed(cur, info));
         for (UIView *sib in parent.subviews) {
-            if (sib == cur || sib.hidden) continue;
-            if (sib.alpha < 0.01 && !isTrackedHiddenLeading(sib)) continue;
+            if (sib == cur || sib.hidden || sib.alpha < 0.01) continue;
             CGRect sibRect = untransformed(sib, info);
             if (sibRect.size.width < 24.0 || sibRect.size.height < 24.0) continue;
+            if (sibRect.size.width > 96.0 || sibRect.size.height > 96.0) continue;
+            CGFloat aspect = MAX(sibRect.size.width / sibRect.size.height,
+                                 sibRect.size.height / sibRect.size.width);
+            if (aspect > 1.6) continue;
             if (CGRectGetMaxX(sibRect) > curLeft + 4.0) continue;
-            BOOL visual = viewLooksLikeInfoLeadingMedia(sib) ||
-                          (sib.layer.cornerRadius > 0.5) ||
-                          (sib.subviews.count > 0 && sibRect.origin.x >= 8.0);
+            BOOL visual = viewLooksLikeInfoLeadingMedia(sib) || (sib.layer.cornerRadius > 0.5);
             if (!visual) continue;
             if (!found) found = [NSMutableArray array];
             [found addObject:sib];
         }
     }
     return found;
-}
-
-static void setLeadingInfoViewsHidden(NSArray<UIView *> *views, BOOL hide) {
-    if (!hide || views.count == 0) {
-        if (sg_hiddenInfoLeading.count == 0) return;
-        for (UIView *v in sg_hiddenInfoLeading.allObjects) v.alpha = 1.0;
-        [sg_hiddenInfoLeading removeAllObjects];
-        return;
-    }
-    if (!sg_hiddenInfoLeading) {
-        sg_hiddenInfoLeading = [NSHashTable weakObjectsHashTable];
-    } else if (sg_hiddenInfoLeading.count > 0) {
-        NSSet<UIView *> *keep = [NSSet setWithArray:views];
-        for (UIView *v in sg_hiddenInfoLeading.allObjects) {
-            if (![keep containsObject:v]) {
-                v.alpha = 1.0;
-                [sg_hiddenInfoLeading removeObject:v];
-            }
-        }
-    }
-    for (UIView *v in views) {
-        if (![sg_hiddenInfoLeading containsObject:v]) [sg_hiddenInfoLeading addObject:v];
-        if (v.alpha != 0.0) v.alpha = 0.0;
-    }
 }
 
 static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
@@ -665,8 +638,10 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     // mini cover on podcasts/episodes) so the header, pills, and queue rows stay aligned.
     CGFloat titleRawLeft = title ? CGRectGetMinX(untransformed(title, host)) : CGRectGetMinX(area) + SGRSideMargin;
     CGFloat leading = titleRawLeft;
-    if (title) {
-        for (UIView *sib in leadingInfoViews(info, title)) {
+    NSArray<UIView *> *leadingViews = title ? leadingInfoViews(info, title) : nil;
+    if (leadingViews.count > 0) {
+        l.hasInlineCover = YES;
+        for (UIView *sib in leadingViews) {
             CGFloat sibLeft = CGRectGetMinX(untransformed(sib, host));
             if (sibLeft >= 0.0 && sibLeft < leading) leading = sibLeft;
         }
@@ -685,9 +660,10 @@ static SGRLyricsLayout layoutIn(UIView *host, SGRPlayerInlineMode mode) {
     }
     l.thumb = CGRectMake(leading, bandTop + thumbTop, thumbSide, thumbSide);
     // Beside the thumbnail when the title can be moved clear of it, under it when it cannot be found.
+    // When Spotify's native inline cover is present (podcasts/episodes), keep the title beside it (shift = 0).
     CGFloat top = title ? CGRectGetMidY(l.thumb) - row.size.height / 2 : CGRectGetMaxY(l.thumb) + SGRGrid;
     l.lift = top - CGRectGetMinY(row);
-    l.shift = title ? (leading + thumbSide + thumbGap - titleRawLeft) : 0;
+    l.shift = (title && !l.hasInlineCover) ? (leading + thumbSide + thumbGap - titleRawLeft) : 0;
     CGFloat lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + stageTopGap;
     CGFloat stageLeft = (mode == SGRPlayerInlineModeQueue) ? 0.0 : CGRectGetMinX(area);
     CGFloat stageW    = (mode == SGRPlayerInlineModeQueue) ? host.bounds.size.width : area.size.width;
@@ -839,8 +815,6 @@ static void applyInfoPlacement(UIView *info, UIView *host, SGRLyricsLayout l, CG
     CGAffineTransform rise = CGAffineTransformMakeTranslation(0, round(lift) - scrollY);
     if (!CGAffineTransformEqualToTransform(info.transform, rise)) info.transform = rise;
     UIView *title = sg_titleElement;
-    BOOL stageOpen = isStageOpen();
-    setLeadingInfoViewsHidden(stageOpen ? leadingInfoViews(info, title) : nil, stageOpen);
     if (title) {
         CGAffineTransform slide = CGAffineTransformMakeTranslation(round(shift), 0);
         if (!CGAffineTransformEqualToTransform(title.transform, slide)) title.transform = slide;
@@ -921,6 +895,14 @@ static void applyQueueLiveHeaderScroll(SGRPlayerLyricsOverlay *overlay, UIView *
         overlay.thumb.hidden = YES;
         overlay.thumb.alpha = 0.0;
         applyInfoPlacement(sg_info.viewIfLoaded, host, l, 0.0);
+        return;
+    }
+
+    if (l.hasInlineCover) {
+        clearLayerMask(overlay.thumb);
+        overlay.thumb.hidden = YES;
+        overlay.thumb.alpha = 0.0;
+        applyInfoPlacement(sg_info.viewIfLoaded, host, l, scrollY);
         return;
     }
 
@@ -1158,7 +1140,8 @@ void SGRPlayerSetLyricsThumbHidden(BOOL hidden) {
     SGRPlayerLyricsOverlay *overlay = host ? objc_getAssociatedObject(host, &kOverlayKey) : nil;
     if (!overlay) return;
     if (SGRPlayerLyricsOpen()) {
-        overlay.thumb.alpha = (hidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
+        BOOL inlineCover = layoutIn(host, SGRPlayerInlineModeLyrics).hasInlineCover;
+        overlay.thumb.alpha = (inlineCover || hidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
     } else if (!hidden && !SGRPlayerQueueOpen()) {
         overlay.thumb.alpha = 1.0;
     }
@@ -1382,7 +1365,11 @@ static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout
         }
     }
     if (overlay.subviews.lastObject != overlay.thumb) [overlay bringSubviewToFront:overlay.thumb];
-    if (sg_inlineMode != SGRPlayerInlineModeQueue || sg_moving) {
+    if (l.hasInlineCover) {
+        clearLayerMask(overlay.thumb);
+        overlay.thumb.hidden = YES;
+        overlay.thumb.alpha = 0.0;
+    } else if (sg_inlineMode != SGRPlayerInlineModeQueue || sg_moving) {
         overlay.thumb.hidden = NO;
     }
 }
@@ -1745,7 +1732,6 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             [overlay removeFromSuperview];
             clearLayerMask(overlay.thumb);
             clearLayerMask(sg_info.viewIfLoaded);
-            setLeadingInfoViewsHidden(nil, NO);
             if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
             setHeaderCenterHiddenForQueue(NO, NO, YES);
             [overlay.thumb.layer removeAllAnimations];
@@ -1828,11 +1814,18 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     [q setListOpacity:1.0];
                 }
                 q.hidden = NO;
-                overlay.thumb.hidden = NO;
+                if (newL.hasInlineCover) {
+                    overlay.thumb.hidden = YES;
+                    overlay.thumb.alpha = 0.0;
+                } else {
+                    overlay.thumb.hidden = NO;
+                }
                 if (!wasMoving) {
-                    overlay.thumb.alpha = 1.0;
-                    overlay.thumb.transform = thumbTransform(newL);
-                    overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                    if (!newL.hasInlineCover) {
+                        overlay.thumb.alpha = 1.0;
+                        overlay.thumb.transform = thumbTransform(newL);
+                        overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                    }
                     if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                     placeTitleRow(newL);
                 }
@@ -1840,9 +1833,14 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             SGRPlayerQueueChanged();
 
             void (^returnHeader)(void) = ^{
-                overlay.thumb.alpha = 1.0;
-                overlay.thumb.transform = thumbTransform(newL);
-                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                if (newL.hasInlineCover) {
+                    overlay.thumb.hidden = YES;
+                    overlay.thumb.alpha = 0.0;
+                } else {
+                    overlay.thumb.alpha = 1.0;
+                    overlay.thumb.transform = thumbTransform(newL);
+                    overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                }
                 if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                 placeTitleRow(newL);
             };
@@ -1952,33 +1950,47 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             SGRPlayerQueueChanged();
 
             if (wasLive) {
-                overlay.thumb.hidden = NO;
+                if (newL.hasInlineCover) {
+                    overlay.thumb.hidden = YES;
+                    overlay.thumb.alpha = 0.0;
+                } else {
+                    overlay.thumb.hidden = NO;
+                }
                 BOOL scrolledOffTop = (!wasMoving && prevQueueScrollY > 36.0);
                 BOOL headerMoved = (!wasMoving && fabs(prevQueueScrollY) > 0.5 && !scrolledOffTop);
                 BOOL animateHeader = headerMoved || wasMoving;
                 if (!wasMoving) {
-                    overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                    if (!newL.hasInlineCover) overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
                     [UIView performWithoutAnimation:^{
                         if (headerMoved) {
                             BOOL visibleInStage = (prevQueueScrollY > -0.5) || (fabs(prevQueueScrollY) < newL.stage.size.height);
-                            overlay.thumb.transform = CGAffineTransformConcat(thumbTransform(newL), CGAffineTransformMakeTranslation(0.0, -prevQueueScrollY));
-                            overlay.thumb.alpha = visibleInStage ? 1.0 : 0.0;
+                            if (!newL.hasInlineCover) {
+                                overlay.thumb.transform = CGAffineTransformConcat(thumbTransform(newL), CGAffineTransformMakeTranslation(0.0, -prevQueueScrollY));
+                                overlay.thumb.alpha = visibleInStage ? 1.0 : 0.0;
+                            }
                             if (sg_info.viewIfLoaded) {
                                 sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(newL.lift) - prevQueueScrollY);
                                 sg_info.viewIfLoaded.alpha = visibleInStage ? 1.0 : 0.0;
                             }
                         } else {
-                            overlay.thumb.transform = thumbTransform(newL);
-                            overlay.thumb.alpha = scrolledOffTop ? 0.0 : 1.0;
+                            if (!newL.hasInlineCover) {
+                                overlay.thumb.transform = thumbTransform(newL);
+                                overlay.thumb.alpha = scrolledOffTop ? 0.0 : 1.0;
+                            }
                             if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = scrolledOffTop ? 0.0 : 1.0;
                             placeTitleRow(newL);
                         }
                     }];
                 }
                 void (^returnHeader)(void) = ^{
-                    overlay.thumb.alpha = 1.0;
-                    overlay.thumb.transform = thumbTransform(newL);
-                    overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                    if (newL.hasInlineCover) {
+                        overlay.thumb.hidden = YES;
+                        overlay.thumb.alpha = 0.0;
+                    } else {
+                        overlay.thumb.alpha = 1.0;
+                        overlay.thumb.transform = thumbTransform(newL);
+                        overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                    }
                     if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                     placeTitleRow(newL);
                 };
@@ -1993,7 +2005,7 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 void (^fadeInLyrics)(void) = ^{
                     overlay.stage.alpha = 1.0;
                     if (scrolledOffTop) {
-                        overlay.thumb.alpha = 1.0;
+                        if (!newL.hasInlineCover) overlay.thumb.alpha = 1.0;
                         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1.0;
                     }
                     setHeaderCenterHiddenForQueue(NO, NO, YES);
@@ -2044,18 +2056,25 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                 [q setHeaderOpacity:1.0];
                 [q setListOpacity:1.0];
                 [q setListSlideOffset:0.0];
-                overlay.thumb.hidden = NO;
-                overlay.thumb.alpha = artVisible ? 1.0 : 0.0;
-                overlay.thumb.transform = artVisible ? thumbTransformToRect(newL.cover, startArtRect) : thumbTransform(newL);
-                overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                if (newL.hasInlineCover) {
+                    overlay.thumb.hidden = YES;
+                    overlay.thumb.alpha = 0.0;
+                } else {
+                    overlay.thumb.hidden = NO;
+                    overlay.thumb.alpha = artVisible ? 1.0 : 0.0;
+                    overlay.thumb.transform = artVisible ? thumbTransformToRect(newL.cover, startArtRect) : thumbTransform(newL);
+                    overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                }
                 [UIView performWithoutAnimation:^{
                     if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 0.0;
                     placeTitleRow(newL);
                 }];
                 void (^springStep)(void) = ^{
-                    overlay.thumb.transform = thumbTransform(newL);
-                    overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
-                    overlay.thumb.alpha = 1.0;
+                    if (!newL.hasInlineCover) {
+                        overlay.thumb.transform = thumbTransform(newL);
+                        overlay.cover.layer.cornerRadius = thumbRadius(newL, YES);
+                        overlay.thumb.alpha = 1.0;
+                    }
                     placeTitleRow(newL);
                 };
                 void (^fadeOutNonLive)(void) = ^{
@@ -2173,10 +2192,18 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             if (!wasMoving) {
                 [q setListSlideOffset:listSlideDist];
                 [q setListOpacity:0.0];
-                overlay.thumb.hidden = NO;
-                overlay.thumb.alpha = fades ? 0.0 : 1.0;
-                overlay.thumb.transform = fades ? away : CGAffineTransformIdentity;
-                overlay.cover.layer.cornerRadius = thumbRadius(l, fades);
+                if (l.hasInlineCover) {
+                    overlay.thumb.hidden = YES;
+                    overlay.thumb.alpha = 0.0;
+                } else {
+                    overlay.thumb.hidden = NO;
+                    overlay.thumb.alpha = fades ? 0.0 : 1.0;
+                    overlay.thumb.transform = fades ? away : CGAffineTransformIdentity;
+                    overlay.cover.layer.cornerRadius = thumbRadius(l, fades);
+                }
+            } else if (l.hasInlineCover) {
+                overlay.thumb.hidden = YES;
+                overlay.thumb.alpha = 0.0;
             } else {
                 overlay.thumb.hidden = NO;
             }
@@ -2187,41 +2214,60 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
                     [q setTransitionArtworkHidden:YES];
                     [q setListSlideOffset:0.0];
                     [q setListOpacity:1.0];
-                    overlay.thumb.hidden = NO;
-                    overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
+                    if (l.hasInlineCover) {
+                        overlay.thumb.hidden = YES;
+                        overlay.thumb.alpha = 0.0;
+                    } else {
+                        overlay.thumb.hidden = NO;
+                        overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
+                    }
                     if (closingScrollY < -0.5) {
                         BOOL visibleInStage = (fabs(closingScrollY) < l.stage.size.height - 24.0);
-                        overlay.thumb.transform = CGAffineTransformConcat(away, CGAffineTransformMakeTranslation(0.0, -closingScrollY));
-                        overlay.thumb.alpha = visibleInStage ? 1.0 : 0.0;
+                        if (!l.hasInlineCover) {
+                            overlay.thumb.transform = CGAffineTransformConcat(away, CGAffineTransformMakeTranslation(0.0, -closingScrollY));
+                            overlay.thumb.alpha = visibleInStage ? 1.0 : 0.0;
+                        }
                         if (sg_info.viewIfLoaded) {
                             sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(l.lift) - closingScrollY);
                             sg_info.viewIfLoaded.alpha = visibleInStage ? 1.0 : 0.0;
                         }
                     } else if (closingScrollY > 36.0) {
-                        overlay.thumb.transform = away;
-                        overlay.thumb.alpha = 0.0;
+                        if (!l.hasInlineCover) {
+                            overlay.thumb.transform = away;
+                            overlay.thumb.alpha = 0.0;
+                        }
                         if (sg_info.viewIfLoaded) {
                             sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(l.lift));
                             sg_info.viewIfLoaded.alpha = 0.0;
                         }
                     } else {
-                        overlay.thumb.transform = away;
-                        overlay.thumb.alpha = 1.0;
+                        if (!l.hasInlineCover) {
+                            overlay.thumb.transform = away;
+                            overlay.thumb.alpha = 1.0;
+                        }
                         if (sg_info.viewIfLoaded) {
                             sg_info.viewIfLoaded.transform = CGAffineTransformMakeTranslation(0.0, round(l.lift));
                             sg_info.viewIfLoaded.alpha = 1.0;
                         }
                     }
                 } else {
-                    BOOL closeArtVisible = [q isNowPlayingArtworkFullyVisible];
+                    BOOL closeArtVisible = !l.hasInlineCover && [q isNowPlayingArtworkFullyVisible];
                     CGRect closeArtRect = closeArtVisible ? [q visibleNowPlayingArtworkFrameInView:host] : l.thumb;
                     [q setTransitionArtworkHidden:closeArtVisible];
                     [q setContentSlideOffset:0.0 opacity:1.0];
-                    overlay.thumb.hidden = NO;
-                    overlay.thumb.alpha = closeArtVisible ? 1.0 : 0.0;
-                    overlay.thumb.transform = closeArtVisible ? thumbTransformToRect(l.cover, closeArtRect) : away;
-                    overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
+                    if (l.hasInlineCover) {
+                        overlay.thumb.hidden = YES;
+                        overlay.thumb.alpha = 0.0;
+                    } else {
+                        overlay.thumb.hidden = NO;
+                        overlay.thumb.alpha = closeArtVisible ? 1.0 : 0.0;
+                        overlay.thumb.transform = closeArtVisible ? thumbTransformToRect(l.cover, closeArtRect) : away;
+                        overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
+                    }
                 }
+            } else if (l.hasInlineCover) {
+                overlay.thumb.hidden = YES;
+                overlay.thumb.alpha = 0.0;
             } else {
                 overlay.thumb.hidden = NO;
             }
@@ -2229,9 +2275,14 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
 
         void (^springStep)(void) = ^{
             SGRPlayerQueueChanged();
-            overlay.thumb.transform = (open || fades) ? away : CGAffineTransformIdentity;
-            overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
-            overlay.thumb.alpha = (!open && fades) ? 0.0 : 1.0;
+            if (l.hasInlineCover) {
+                overlay.thumb.hidden = YES;
+                overlay.thumb.alpha = 0.0;
+            } else {
+                overlay.thumb.transform = (open || fades) ? away : CGAffineTransformIdentity;
+                overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
+                overlay.thumb.alpha = (!open && fades) ? 0.0 : 1.0;
+            }
             q.transform = CGAffineTransformIdentity;
             [q setListSlideOffset:(open ? 0.0 : listSlideDist)];
             placeTitleRow(l);
@@ -2255,7 +2306,6 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             [q setContentSlideOffset:0.0 opacity:1.0];
             clearLayerMask(overlay.thumb);
             clearLayerMask(sg_info.viewIfLoaded);
-            setLeadingInfoViewsHidden(nil, NO);
             SGRPlayerSetCoverHidden(NO);
             SGRPlayerCoverList().alpha = 1.0;
             if (sg_info.viewIfLoaded) {
@@ -2324,9 +2374,14 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
     CGAffineTransform away = thumbTransform(l);
     BOOL fades = SGRPlayerMotionShowing();
 
-    overlay.thumb.transform = open && !fades ? CGAffineTransformIdentity : away;
-    overlay.thumb.alpha = open && fades ? 0 : 1;
-    overlay.cover.layer.cornerRadius = thumbRadius(l, fades || !open);
+    if (l.hasInlineCover) {
+        overlay.thumb.hidden = YES;
+        overlay.thumb.alpha = 0;
+    } else {
+        overlay.thumb.transform = open && !fades ? CGAffineTransformIdentity : away;
+        overlay.thumb.alpha = open && fades ? 0 : 1;
+        overlay.cover.layer.cornerRadius = thumbRadius(l, fades || !open);
+    }
 
     CGAffineTransform entering = SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kLyricsEnterScale, kLyricsEnterScale);
 
@@ -2351,12 +2406,18 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
     }
 
     void (^move)(void) = ^{
-        overlay.thumb.transform = open || fades ? away : CGAffineTransformIdentity;
-        overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
+        if (!l.hasInlineCover) {
+            overlay.thumb.transform = open || fades ? away : CGAffineTransformIdentity;
+            overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
+        }
         placeTitleRow(l);
     };
     void (^fade)(void) = ^{
-        overlay.thumb.alpha = (!open && fades) || sg_thumbKeptHidden ? 0 : 1;
+        if (l.hasInlineCover) {
+            overlay.thumb.alpha = 0;
+        } else {
+            overlay.thumb.alpha = (!open && fades) || sg_thumbKeptHidden ? 0 : 1;
+        }
         sg_floating.viewIfLoaded.alpha = open ? 0 : 1;
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1;
         if (!open && overlay.existingQueue && !overlay.existingQueue.hidden) {
@@ -2382,7 +2443,6 @@ static void setMode(SGRPlayerInlineMode targetMode, BOOL animated) {
             overlay.existingQueue.transform = CGAffineTransformIdentity;
         }
         [overlay restoreCoverList];
-        setLeadingInfoViewsHidden(nil, NO);
         if (sg_info.viewIfLoaded) sg_info.viewIfLoaded.alpha = 1;
         [overlay removeFromSuperview];
     };
@@ -2533,14 +2593,21 @@ static void replace(void) {
     }
     if (sg_inlineMode == SGRPlayerInlineModeLyrics) {
         clearLayerMask(overlay.thumb);
-        overlay.thumb.transform = thumbTransform(l);
+        if (!l.hasInlineCover) {
+            overlay.thumb.transform = thumbTransform(l);
+        }
         if (keepsStage) {
             overlay.stage.hidden = NO;
             overlay.stage.alpha = 1.0;
             overlay.stage.transform = CGAffineTransformIdentity;
-            overlay.thumb.hidden = NO;
-            if (![overlay.thumb.layer animationForKey:@"opacity"]) {
-                overlay.thumb.alpha = (sg_thumbKeptHidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
+            if (l.hasInlineCover) {
+                overlay.thumb.hidden = YES;
+                overlay.thumb.alpha = 0.0;
+            } else {
+                overlay.thumb.hidden = NO;
+                if (![overlay.thumb.layer animationForKey:@"opacity"]) {
+                    overlay.thumb.alpha = (sg_thumbKeptHidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
+                }
             }
             overlay.lyrics.hidden = NO;
             overlay.lyrics.alpha = 1.0;

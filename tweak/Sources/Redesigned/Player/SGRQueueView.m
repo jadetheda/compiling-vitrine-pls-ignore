@@ -13,6 +13,7 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "Player.h"
+#import "Redesigned/ContextMenu/SGRDropdownController.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Redesigned/Album/Album.h"
@@ -6903,6 +6904,11 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
             if (_isPodcastMode) {
                 SGRPlayerTriggerPodcastSpeed();
             } else {
+                [UIView performWithoutAnimation:^{ pill.transform = CGAffineTransformIdentity; }];
+                if (SGBelowiOS26()) {
+                    UIViewController *panel = SGPlayerSpeedPitchPanelController();
+                    if (SGRDropdownPresentContent(pill, panel, panel.preferredContentSize)) break;
+                }
                 SGPlayerShowSpeedPitchPanel(pill);
             }
             break;
