@@ -821,9 +821,10 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
                 cell.accessoryView = nil;
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
                 cell.userInteractionEnabled = inlineOn;
-                cell.contentView.alpha = 1.0;
-                cell.alpha = inlineOn ? 1.0 : 0.42;
+                cell.alpha = 1.0;
+                cell.contentView.alpha = inlineOn ? 1.0 : 0.42;
                 cell.selectionStyle = inlineOn ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+                cell.accessibilityTraits = inlineOn ? UIAccessibilityTraitButton : (UIAccessibilityTraitButton | UIAccessibilityTraitNotEnabled);
                 return cell;
             } else if (path.row == 2) {
                 return [self switchCellForTable:table
@@ -977,6 +978,7 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
         pop.sourceView = cell ?: self.view;
         pop.sourceRect = cell ? cell.bounds : CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
     }
+    SGPresentDark(sheet);
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -994,6 +996,7 @@ typedef NS_ENUM(NSInteger, SGRQueueSection) {
         SGRSetQueueButtonsLayout(@[]);
         [weakSelf reload];
     }]];
+    SGPresentDark(alert);
     [self presentViewController:alert animated:YES completion:nil];
 }
 

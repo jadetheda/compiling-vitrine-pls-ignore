@@ -3012,8 +3012,6 @@ static UIImage *SGRExplicitBadgeImageRow(void) {
     return badge;
 }
 
-// Draws Apple Music's exact overlapping two-circles AutoMix/Transitions glyph into the current context,
-// centered at `center`. Measured 1:1 from Apple Music: total width 21.3 pt, height 12.7 pt, right hole 4.0 pt.
 // ============================================================================
 // SGRQueueRowView: Individual Track Row (Zero 1px Dividers, Cached Artwork)
 // ============================================================================
@@ -6071,10 +6069,10 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
         CGFloat h = MAX(72.0, ceil(rect.size.height) + 4.0);
         _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, maxW, h);
         CGFloat viewportH = _scrollView.bounds.size.height > 100.0 ? _scrollView.bounds.size.height : self.bounds.size.height;
-        CGFloat portraitCenterY = (viewportH > topY + h + 24.0)
-            ? (topY + (viewportH - topY) * 0.44)
-            : (topY + 95.0);
-        _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : portraitCenterY);
+        CGFloat centerY = _landscapeMode
+            ? MIN(170.0, MAX(topY + h * 0.5 + 8.0, (topY + viewportH) * 0.45))
+            : ((viewportH > topY + h + 24.0) ? (topY + (viewportH - topY) * 0.44) : (topY + 95.0));
+        _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, centerY);
         return;
     }
     _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, 300.0, 56.0);
