@@ -3994,6 +3994,7 @@ static inline BOOL SGRIsDJSession(void) {
     NSSet<NSString *> *_pendingMoveUpAnimatedKeys;
     NSAttributedString *_emptyPromptAutoplayOffText;
     NSAttributedString *_emptyPromptAutoplayOnText;
+    NSAttributedString *_emptyPromptPodcastText;
     NSInteger _emptyPromptConfiguredMode;
     CGFloat _portraitSideMargin;
     BOOL _landscapeMode;
@@ -4530,7 +4531,7 @@ static CGFloat SGRQueueComputePillWidth(CGFloat containerWidth, CGFloat sideMarg
     [_continueHeaderView addSubview:_nextDJSetContinueButton];
 
     _emptyQueuePromptLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _emptyQueuePromptLabel.numberOfLines = 2;
+    _emptyQueuePromptLabel.numberOfLines = 0;
     _emptyQueuePromptLabel.textAlignment = NSTextAlignmentCenter;
     _emptyQueuePromptLabel.hidden = YES;
     _emptyQueuePromptLabel.layer.compositingFilter = @"plusL";
@@ -4552,6 +4553,25 @@ static CGFloat SGRQueueComputePillWidth(CGFloat containerWidth, CGFloat sideMarg
     _emptyPromptAutoplayOffText = [promptStr copy];
     _emptyPromptAutoplayOnText = [[NSAttributedString alloc] initWithString:@"There\u2019s no music in the queue."
                                                                  attributes:@{NSFontAttributeName: promptFont, NSForegroundColorAttributeName: promptColor}];
+    NSMutableParagraphStyle *podTitlePara = [[NSMutableParagraphStyle alloc] init];
+    podTitlePara.alignment = NSTextAlignmentCenter;
+    podTitlePara.paragraphSpacing = 5.0;
+    NSMutableParagraphStyle *podSubPara = [[NSMutableParagraphStyle alloc] init];
+    podSubPara.alignment = NSTextAlignmentCenter;
+    podSubPara.lineSpacing = 1.5;
+    NSMutableAttributedString *podStr = [[NSMutableAttributedString alloc] initWithString:@"Your Queue is Empty\n"
+                                                                               attributes:@{
+        NSFontAttributeName: SGRQueueFont(20.0, UIFontWeightSemibold),
+        NSForegroundColorAttributeName: UIColor.whiteColor,
+        NSParagraphStyleAttributeName: podTitlePara
+    }];
+    [podStr appendAttributedString:[[NSAttributedString alloc] initWithString:@"Episodes you add to the\nqueue will appear here."
+                                                                   attributes:@{
+        NSFontAttributeName: SGRQueueFont(16.0, UIFontWeightRegular),
+        NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.55],
+        NSParagraphStyleAttributeName: podSubPara
+    }]];
+    _emptyPromptPodcastText = [podStr copy];
     [self configureEmptyQueuePromptForAutoplay:SGFlag(SGRKeyQueueAutoplay, YES)];
     [_scrollView addSubview:_emptyQueuePromptLabel];
 }
@@ -5818,7 +5838,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 }
 
 - (void)layoutAutoplaySubheaderForWidth:(CGFloat)w splitIndex:(NSUInteger)splitIdx {
-    if (splitIdx == NSNotFound || splitIdx == 0 || splitIdx >= _futureItems.count) {
+    if (_isPodcastMode || splitIdx == NSNotFound || splitIdx == 0 || splitIdx >= _futureItems.count) {
         _autoplaySubheaderView.hidden = YES;
         _autoplaySubheaderView.alpha = 1.0;
         return;
@@ -5988,16 +6008,26 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 #pragma mark - Layout, Sticky Headers & Feathered Clipping Planes
 
 - (void)configureEmptyQueuePromptForAutoplay:(BOOL)autoplayOn {
-    BOOL showOffTip = (!autoplayOn && SGRPlayerQueueShowAutoplayTipEnabled());
-    NSInteger mode = showOffTip ? 0 : 1;
-    if (_emptyPromptConfiguredMode == mode) return;
-    NSAttributedString *target = showOffTip ? _emptyPromptAutoplayOffText : _emptyPromptAutoplayOnText;
-    if (!target) return;
+    NSInteger mode;
+    NSAttributedString *target;
+    NSString *accessLabel;
+    if (_isPodcastMode) {
+        mode = 2;
+        target = _emptyPromptPodcastText;
+        accessLabel = @"Your Queue is Empty. Episodes you add to the queue will appear here.";
+    } else {
+        BOOL showOffTip = (!autoplayOn && SGRPlayerQueueShowAutoplayTipEnabled());
+        mode = showOffTip ? 0 : 1;
+        target = showOffTip ? _emptyPromptAutoplayOffText : _emptyPromptAutoplayOnText;
+        accessLabel = showOffTip
+            ? @"To keep music playing, turn on AutoPlay."
+            : @"There\u2019s no music in the queue.";
+    }
+    if (_emptyPromptConfiguredMode == mode || !target) return;
     _emptyPromptConfiguredMode = mode;
+    _emptyQueuePromptLabel.layer.compositingFilter = _isPodcastMode ? nil : @"plusL";
     _emptyQueuePromptLabel.attributedText = target;
-    _emptyQueuePromptLabel.accessibilityLabel = showOffTip
-        ? @"To keep music playing, turn on AutoPlay."
-        : @"There\u2019s no music in the queue.";
+    _emptyQueuePromptLabel.accessibilityLabel = accessLabel;
 }
 
 - (void)cleanupDyingContinueRows {
@@ -6030,9 +6060,25 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
 }
 
 - (void)placeEmptyQueuePromptForWidth:(CGFloat)w {
+    CGFloat topY = [self firstSectionHeaderNaturalDocY];
+    if (_isPodcastMode) {
+        CGFloat maxW = MIN(300.0, MAX(220.0, w - [self sideMargin] * 2.0));
+        CGRect rect = _emptyPromptPodcastText
+            ? [_emptyPromptPodcastText boundingRectWithSize:CGSizeMake(maxW, CGFLOAT_MAX)
+                                                    options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)
+                                                    context:nil]
+            : CGRectMake(0.0, 0.0, maxW, 76.0);
+        CGFloat h = MAX(72.0, ceil(rect.size.height) + 4.0);
+        _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, maxW, h);
+        CGFloat viewportH = _scrollView.bounds.size.height > 100.0 ? _scrollView.bounds.size.height : self.bounds.size.height;
+        CGFloat portraitCenterY = (viewportH > topY + h + 24.0)
+            ? (topY + (viewportH - topY) * 0.44)
+            : (topY + 95.0);
+        _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : portraitCenterY);
+        return;
+    }
     _emptyQueuePromptLabel.bounds = CGRectMake(0.0, 0.0, 300.0, 56.0);
-    CGFloat portraitCenterY = [self firstSectionHeaderNaturalDocY] + 95.0;
-    _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : portraitCenterY);
+    _emptyQueuePromptLabel.center = CGPointMake(w * 0.5, _landscapeMode ? 185.0 : (topY + 95.0));
 }
 
 - (CGFloat)historyHeaderPinOffset {
@@ -6760,6 +6806,7 @@ static UIImage *SGRNowPlayingDislikeImageFromControl(UIView *banBtn) {
     if (podcastMode != _isPodcastMode) {
         _isPodcastMode = podcastMode;
         [self refreshActivePillSlotsCache];
+        [self configureEmptyQueuePromptForAutoplay:SGFlag(SGRKeyQueueAutoplay, YES)];
         _lastPillRenderSize = CGSizeZero;
         _lastSleepMenuKey = nil;
         [self setNeedsLayout];
