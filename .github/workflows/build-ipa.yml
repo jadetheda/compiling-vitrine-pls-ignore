@@ -33,7 +33,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
 
@@ -53,7 +53,13 @@ jobs:
 
       - name: Install tools
         run: |
-          brew install make dpkg ldid
+          sudo rm -f /usr/local/bin/openssl /usr/local/bin/c_rehash /usr/local/share/man/man1/openssl* /usr/local/etc/openssl* 2>/dev/null || true
+          brew unlink openssl@1.1 2>/dev/null || true
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --overwrite make dpkg ldid || true
+          brew link --overwrite openssl@3 2>/dev/null || true
+          brew link --overwrite dpkg 2>/dev/null || true
+          brew link --overwrite ldid 2>/dev/null || true
+          which make dpkg-deb ldid
           python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
 
       # Inputs reach the shell through the environment, never pasted into the script, so a link cannot run code.
@@ -89,7 +95,26 @@ jobs:
           BIN="vitrine-${{ github.run_id }}"
           echo "### filebin.net download" >> "$GITHUB_STEP_SUMMARY"
           for f in out/*.ipa; do
-            curl -fsS -X POST -H "Content-Type: application/octet-stream" --data-binary "@$f" "https://filebin.net/$BIN/$(basename "$f")" >/dev/null
-            echo "- https://filebin.net/$BIN/$(basename "$f")" >> "$GITHUB_STEP_SUMMARY"
+            name="$(basename "$f")"
+            ok=0
+            for attempt in 1 2 3 4; do
+              if [ "$attempt" -eq 1 ]; then
+                BIN="vitrine-${{ github.run_id }}"
+              else
+                BIN="vitrine-${{ github.run_id }}-$(openssl rand -hex 3)"
+              fi
+              echo "Uploading $name to https://filebin.net/$BIN/$name (attempt $attempt)..."
+              if curl -fsS --retry 2 --retry-delay 5 --retry-connrefused -X POST -H "Content-Type: application/octet-stream" --data-binary "@$f" "https://filebin.net/$BIN/$name" >/dev/null; then
+                echo "Uploaded: https://filebin.net/$BIN/$name"
+                echo "- https://filebin.net/$BIN/$name" >> "$GITHUB_STEP_SUMMARY"
+                ok=1
+                break
+              fi
+              sleep 5
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::warning::filebin.net upload failed after 4 attempts; download from workflow artifacts instead."
+              exit 1
+            fi
           done
           echo "- _filebin deletes bins after a few days of inactivity, download promptly._" >> "$GITHUB_STEP_SUMMARY"
