@@ -294,6 +294,11 @@ static CGFloat SGRSwipeRubberBand(CGFloat raw, CGFloat limit) {
     CGFloat c = 0.55;
     return limit + (over * dimension * c) / (dimension + c * over);
 }
+
+static CGFloat SGRBoundedRubberBand(CGFloat over, CGFloat maxOffset) {
+    if (over <= 0.0 || maxOffset <= 0.0) return 0.0;
+    return maxOffset * (1.0 - exp(-over / (maxOffset * 1.4)));
+}
 static const CGFloat kQueueSnapThreshold = 200.0; // Apple Music 200pt pull/haptic commit threshold (Music NowPlayingQueueViewController)
 static const CGFloat kQueuePosEps = 0.5;          // Sub-pixel / Retina rounding guard for scroll positions
 static const CGFloat kQueueVelEps = 1e-3;         // UIKit velocity is in pt/ms; 1e-3 pt/ms = 1 pt/s
@@ -9792,9 +9797,9 @@ static void SGROpenURIAndMinimizePlayer(NSString *uri) {
     CGFloat rawCenterY = locInContainer.y - _dragGrabOffsetY;
     CGFloat targetCenterY = rawCenterY;
     if (rawCenterY < minCenterY) {
-        targetCenterY = minCenterY - SGRSwipeRubberBand(minCenterY - rawCenterY, 0.0, kQueueDragBoundaryRubberMax);
+        targetCenterY = minCenterY - SGRBoundedRubberBand(minCenterY - rawCenterY, kQueueDragBoundaryRubberMax);
     } else if (rawCenterY > maxCenterY) {
-        targetCenterY = maxCenterY + SGRSwipeRubberBand(rawCenterY - maxCenterY, 0.0, kQueueDragBoundaryRubberMax);
+        targetCenterY = maxCenterY + SGRBoundedRubberBand(rawCenterY - maxCenterY, kQueueDragBoundaryRubberMax);
     }
     _dragSnapshotView.center = CGPointMake(w * 0.5, targetCenterY);
 
