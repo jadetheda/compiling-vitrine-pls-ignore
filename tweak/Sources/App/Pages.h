@@ -19,6 +19,8 @@ UIViewController *SGPlayerSettingsPage(void);
 UIViewController *SGDJSettingsPage(void);
 UIViewController *SGLyricsSettingsPage(void);   // with Sing (Shared/Sing) on it
 UIViewController *SGAPIKeysPage(void);          // every key the user brings, whatever uses it
+UIViewController *SGRQueueSettingsPage(void);
+NSArray<NSString *> *SGRQueueSearchTerms(void);
 UIViewController *SGNavbarPage(void);       // the tab editor of whichever look is stored
 // App language: the language of the mod's settings pages (Core/SGLanguage.h), and the name of the one chosen.
 UIViewController *SGLanguagePage(void);

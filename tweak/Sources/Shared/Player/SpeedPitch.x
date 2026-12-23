@@ -1411,6 +1411,18 @@ double SGPlayerSilenceLeftOut(void) {
     return sg_leftOutBefore + (trim ? SGTrimSilenceCut(trim) : 0);
 }
 
+NSNotificationName const SGPlayerSpeedPitchDidChangeNotification = @"SGPlayerSpeedPitchDidChangeNotification";
+
+void SGNotifySpeedPitchChanged(void) {
+    if (NSThread.isMainThread) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedPitchDidChangeNotification object:nil];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedPitchDidChangeNotification object:nil];
+        });
+    }
+}
+
 static void setSpeed(double speed) {
     if (!tapped()) return;
     sg_speedWaits = NO;
@@ -1424,6 +1436,7 @@ static void setSpeed(double speed) {
     storeFloat(&sg_speedBits, sg_speed);
     setPullLimits();
     apply();
+    SGNotifySpeedPitchChanged();
 }
 
 float SGPlayerPitch(void) {
@@ -1434,6 +1447,7 @@ static void setPitch(float semitones) {
     if (!SGPlayerPitchAvailable()) return;
     sg_semitones = semitones;
     apply();
+    SGNotifySpeedPitchChanged();
 }
 
 #pragma mark - a song's own
@@ -1580,6 +1594,7 @@ void SGSetPlayerPitchFollowsSpeed(BOOL follows) {
     SGTimePitch *unit = atomic_load(&sg_pull);
     if (unit) SGTimePitchSetFollows(unit, follows);
     apply();
+    SGNotifySpeedPitchChanged();
 }
 
 BOOL SGPlayerPitchAvailable(void) {

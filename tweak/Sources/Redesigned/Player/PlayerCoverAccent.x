@@ -242,11 +242,17 @@ static void paintLayers(CALayer *layer) {
 }
 
 static void paintTree(UIView *root) {
-    static Class lottie;
-    if (!lottie) lottie = NSClassFromString(@"Lottie.LottieAnimationView");
+    static Class lottie, glyphViewCls, glyphButtonCls;
+    static dispatch_once_t clsOnce;
+    dispatch_once(&clsOnce, ^{
+        lottie = NSClassFromString(@"Lottie.LottieAnimationView");
+        glyphViewCls = NSClassFromString(@"SGRGlyphView");
+        glyphButtonCls = NSClassFromString(@"SGRGlyphButton");
+    });
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     SGForEachView(root, ^(UIView *view) {
+        if ((glyphViewCls && [view isKindOfClass:glyphViewCls]) || (glyphButtonCls && [view isKindOfClass:glyphButtonCls])) return;
         if ([view.accessibilityIdentifier isEqualToString:SGRPlainCheckIdentifier]) view.tintColor = sg_cover < 0 ? SGRAccent() : coverColor();
         else if ([view isKindOfClass:UIImageView.class]) paintImageView((UIImageView *)view);
         else if (lottie && [view isKindOfClass:lottie]) paintLayers(view.layer);
@@ -314,6 +320,7 @@ void SGRPlayerSetCoverAccent(UIColor *cover) {
     SGRPlayerPaintCover(sg_stack);
     sg_barSearched = nil; // a new cover looks again, for a button the last bar state did not have
     paintBar(sgr_nowPlayingRoot);
+    [[NSNotificationCenter defaultCenter] postNotificationName:SGRPlayerCoverAccentDidChangeNotification object:nil];
 }
 
 // A button in the player's stack, or the mini player's device or like button, laid out: Spotify hands it a new state's

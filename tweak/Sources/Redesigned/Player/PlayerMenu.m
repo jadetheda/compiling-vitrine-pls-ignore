@@ -18,9 +18,11 @@
 // The item says under its name what is not as Spotify plays it, so the menu reads as a settings summary.
 #import <math.h>
 #import "Core/SGCore.h"
+#import "Headers/SPTPlayer.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
-#import "Headers/SPTPlayer.h"
+#import "Redesigned/Kit/SGRKit.h"
+#import "Shared/Navigation/Links.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/PodcastChapters.h"
 #import "Shared/Player/SleepTimer.h"
@@ -33,6 +35,13 @@
 #import "Settings/SGPageStyle.h"
 #import "Player.h"
 #import "Redesigned/Theme/PlayerSkin.h"
+
+static __weak UIView *sg_moreButton;   // Spotify's ⋯ in HeaderElementsUnit
+static __weak UIView *sg_proxyButton;  // Queue's Now Playing ⋯ proxy
+
+static UIView *activeMoreAnchor(void) {
+    return SGRSystemMenuActiveAnchor() ?: sg_moreButton ?: sg_proxyButton;
+}
 
 static UIImage *symbol(NSString *name) {
     return [UIImage systemImageNamed:name];
@@ -65,11 +74,12 @@ static UIAction *soundMenu(UIView *anchor) {
     if (SGPlayerReverb() > 0) [changed addObject:[NSString stringWithFormat:@"Reverb %.0f%%", SGPlayerReverb()]];
     UIAction *open = [UIAction actionWithTitle:@"Speed, Pitch & Reverb" image:symbol(@"slider.horizontal.3") identifier:SGRDropdownSpeedAction
                                        handler:^(UIAction *action) {
+        UIView *anchor = activeMoreAnchor();
         if (SGBelowiOS26()) {
             UIViewController *panel = SGPlayerSpeedPitchPanelController();
-            if (SGRDropdownPresentContent(from, panel, panel.preferredContentSize)) return;
+            if (SGRDropdownPresentContent(from ?: anchor, panel, panel.preferredContentSize)) return;
         }
-        SGPlayerShowSpeedPitchPanel(from);
+        SGPlayerShowSpeedPitchPanel(from ?: anchor);
     }];
     open.subtitle = changed.count ? [changed componentsJoinedByString:@", "] : @"Normal";
     return open;
@@ -296,16 +306,26 @@ static const CGFloat kSourcePanelWidth = 300, kSourcePanelMaxHeight = 440;
 }
 @end
 
+void SGRPlayerShowLyricsSourcePanel(UIView *from) {
+    NSString *track = SGKaraokePlayingTrack();
+    if (!SGLyricsEnabled() || !track.length) return;
+    SGRLyricsSourcePanel *panel = [SGRLyricsSourcePanel new];
+    panel.track = track;
+    panel.preferredContentSize = CGSizeMake(kSourcePanelWidth, 200);
+    SGPresentPopover(panel, from ?: activeMoreAnchor());
+}
+
 // `anchor` is the button the menu opened from (the ⋯, or the lyrics button held), which the panel comes from.
 static UIAction *lyricsSourceItem(UIView *anchor) {
     NSString *track = SGKaraokePlayingTrack();
     if (!SGLyricsEnabled() || !track.length || [sheetKind() isEqualToString:@"episode"]) return nil;
     __weak UIView *from = anchor;
     UIAction *open = [UIAction actionWithTitle:@"Lyrics Source" image:symbol(@"quote.bubble") identifier:SGRDropdownLyricsAction handler:^(UIAction *action) {
+        UIView *target = from ?: activeMoreAnchor();
         if (SGBelowiOS26() && SGUseLegacyGlass()) {
             watchLiveLyrics();
             __block NSString *asked = nil;
-            if (SGRDropdownPresentLiveRows(from, ^UIMenu *{
+            if (SGRDropdownPresentLiveRows(target, ^UIMenu *{
                 NSString *current = SGKaraokePlayingTrack();
                 if (current != asked && ![current isEqualToString:asked]) {
                     asked = current;
@@ -317,8 +337,8 @@ static UIAction *lyricsSourceItem(UIView *anchor) {
         SGRLyricsSourcePanel *panel = [SGRLyricsSourcePanel new];
         panel.track = SGKaraokePlayingTrack();
         panel.preferredContentSize = CGSizeMake(kSourcePanelWidth, 200);
-        if (SGBelowiOS26() && SGRDropdownPresentAdaptiveContent(from, panel, panel.preferredContentSize)) return;
-        SGPresentPopover(panel, from);
+        if (SGBelowiOS26() && SGRDropdownPresentAdaptiveContent(target, panel, panel.preferredContentSize)) return;
+        SGPresentPopover(panel, target);
     }];
     open.subtitle = SGLyricsCreditFor(track);
     return open;
@@ -476,11 +496,23 @@ static NSString *sleepTimerSummary(SGSleepTimerMode mode, SPTSleepTimer *native,
     return SGL(@"Off");
 }
 
-static UIAction *endOfChapterAction(void) {
+NSString *SGRPlayerSleepTimerSummary(BOOL *activeOut) {
+    SPTPlayerState *state = activePlayerState();
+    SPTSleepTimer *native = [state respondsToSelector:@selector(sleepTimer)] ? state.sleepTimer : nil;
+    NSUInteger nativeType = [native respondsToSelector:@selector(type)] ? native.type : 0;
+    NSString *trackURI = SGURIString(state.track.URI);
+    BOOL isEpisode = [trackURI hasPrefix:@"spotify:episode:"];
+    BOOL isPodcast = isEpisode || [SGURIString(state.contextURI) hasPrefix:@"spotify:show:"];
+    return sleepTimerSummary(SGSleepTimerCurrentMode(), native, nativeType, isEpisode, isPodcast, activeOut);
+}
+
+static UIAction *endOfChapterAction(void (^onChange)(void)) {
+    void (^changeBlock)(void) = [onChange copy];
     UIAction *action = [UIAction actionWithTitle:SGL(@"End of Chapter") image:symbol(@"bookmark") identifier:nil
                                          handler:^(__unused UIAction *picked) {
         clearSpotifyNativeSleepTimerIfAny();
         SGSetSleepTimer(SGSleepTimerEndOfChapter, 0);
+        if (changeBlock) changeBlock();
     }];
     if (SGSleepTimerCurrentMode() == SGSleepTimerEndOfChapter) action.state = UIMenuElementStateOn;
     return action;
@@ -491,7 +523,8 @@ static const NSTimeInterval kChaptersWait = 5;
 
 // End of Chapter for an episode whose chapters were asked for as this menu opened: the menu's loading row until the
 // answer, then the row, or none.
-static UIMenuElement *awaitedEndOfChapter(NSString *episode) {
+static UIMenuElement *awaitedEndOfChapter(NSString *episode, void (^onChange)(void)) {
+    void (^changeBlock)(void) = [onChange copy];
     return [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         __block id loaded;
         __block BOOL answered = NO;
@@ -502,7 +535,7 @@ static UIMenuElement *awaitedEndOfChapter(NSString *episode) {
             loaded = nil;
             SPTPlayerState *state = activePlayerState();
             BOOL playing = [SGURIString(state.track.URI) isEqualToString:episode];
-            completion(playing && SGPodcastChapterAt(state, positionMsForState(state)) ? @[endOfChapterAction()] : @[]);
+            completion(playing && SGPodcastChapterAt(state, positionMsForState(state)) ? @[endOfChapterAction(changeBlock)] : @[]);
         };
         if (SGPodcastChaptersForURI(episode) || SGPodcastChaptersFailedForURI(episode)) {
             answer();
@@ -517,7 +550,8 @@ static UIMenuElement *awaitedEndOfChapter(NSString *episode) {
     }];
 }
 
-static UIMenu *sleepTimerMenu(void) {
+UIMenu *SGRPlayerSleepTimerMenu(NSString *title, void (^onChange)(void)) {
+    void (^changeBlock)(void) = [onChange copy];
     SGSleepTimerMode modMode = SGSleepTimerCurrentMode();
     SPTPlayerState *state = activePlayerState();
     SPTSleepTimer *native = [state respondsToSelector:@selector(sleepTimer)] ? state.sleepTimer : nil;
@@ -533,6 +567,7 @@ static UIMenu *sleepTimerMenu(void) {
         UIAction *turnOff = [UIAction actionWithTitle:SGL(@"Turn Off Timer") image:symbol(@"xmark.circle") identifier:nil handler:^(__unused UIAction *action) {
             SGSetSleepTimer(SGSleepTimerOff, 0);
             clearSpotifyNativeSleepTimerIfAny();
+            if (changeBlock) changeBlock();
         }];
         turnOff.attributes = UIMenuElementAttributesDestructive;
         turnOff.subtitle = summary;
@@ -554,6 +589,7 @@ static UIMenu *sleepTimerMenu(void) {
         UIAction *act = [UIAction actionWithTitle:label image:nil identifier:nil handler:^(__unused UIAction *action) {
             clearSpotifyNativeSleepTimerIfAny();
             SGSetSleepTimer(SGSleepTimerAtTime, secs);
+            if (changeBlock) changeBlock();
         }];
         [timeActions addObject:act];
     }
@@ -563,9 +599,9 @@ static UIMenu *sleepTimerMenu(void) {
     if (isEpisode) {
         if (!SGPodcastChaptersForURI(trackURI)) SGPodcastChaptersPrefetch(trackURI);
         if (SGPodcastChapterAt(state, positionMsForState(state)) || (modMode == SGSleepTimerEndOfChapter && !SGPodcastChaptersFailedForURI(trackURI))) {
-            [endChildren addObject:endOfChapterAction()];
+            [endChildren addObject:endOfChapterAction(changeBlock)];
         } else if (!SGPodcastChaptersForURI(trackURI) && !SGPodcastChaptersFailedForURI(trackURI)) {
-            [endChildren addObject:awaitedEndOfChapter(trackURI)];
+            [endChildren addObject:awaitedEndOfChapter(trackURI, changeBlock)];
         }
     }
 
@@ -575,6 +611,7 @@ static UIMenu *sleepTimerMenu(void) {
                                            handler:^(__unused UIAction *action) {
         clearSpotifyNativeSleepTimerIfAny();
         SGSetSleepTimer(SGSleepTimerEndOfTrack, 0);
+        if (changeBlock) changeBlock();
     }];
     if (modMode == SGSleepTimerEndOfTrack || (modMode == SGSleepTimerOff && nativeType == 2)) {
         endTrack.state = UIMenuElementStateOn;
@@ -587,6 +624,7 @@ static UIMenu *sleepTimerMenu(void) {
                                              handler:^(__unused UIAction *action) {
         clearSpotifyNativeSleepTimerIfAny();
         SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+        if (changeBlock) changeBlock();
     }];
     if (modMode == SGSleepTimerEndOfAlbum) {
         endContext.state = UIMenuElementStateOn;
@@ -594,17 +632,17 @@ static UIMenu *sleepTimerMenu(void) {
     [endChildren addObject:endContext];
     [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:endChildren]];
 
-    UIMenu *menu = [UIMenu menuWithTitle:SGL(@"Sleep Timer") image:symbol(active ? @"moon.zzz.fill" : @"moon.zzz")
-                              identifier:kSleepTimerMenu options:0 children:groups];
-    menu.subtitle = summary;
+    UIMenu *menu = [UIMenu menuWithTitle:title ?: @"" image:title.length ? symbol(active ? @"moon.zzz.fill" : @"moon.zzz") : nil
+                              identifier:title.length ? kSleepTimerMenu : nil options:0 children:groups];
+    if (title.length) menu.subtitle = summary;
     return menu;
 }
 
 static NSArray<UIMenuElement *> *playerItems(UIView *more) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObject:soundMenu(more)];
-    [items addObject:sleepTimerMenu()];
+    [items addObject:SGRPlayerSleepTimerMenu(SGL(@"Sleep Timer"), nil)];
     [items addObject:SGRPlayerCustomizeItem(more)];
-    UIAction *lyrics = lyricsSourceItem(more);
+    UIAction *lyrics = lyricsSourceItem(more ?: sg_moreButton);
     if (lyrics) [items addObject:lyrics];
     UIMenu *timing = lyricsTimingItem(more, nil);
     if (timing) [items addObject:timing];
@@ -671,14 +709,44 @@ static void watch(UIView *button, UIAction *(^extra)(void), SGRMenuKind kind) {
 }
 
 void SGRPlayerMenuWatch(UIView *button) {
+    sg_moreButton = button;
     sg_djMenu = NO;
     watch(button, nil, ^NSString *{ return sheetKind(); });
+    UIView *proxy = sg_proxyButton;
+    if (proxy && [button isKindOfClass:UIControl.class]) {
+        __weak UIView *more = button;
+        SGRSystemMenuWatchTarget(proxy, (UIControl *)button, ^NSArray<UIMenuElement *> *{ return playerItems(more); }, ^NSString *{ return sheetKind(); });
+    }
+}
+
+void SGRPlayerMenuWatchProxy(UIView *button) {
+    if (!button) return;
+    sg_proxyButton = button;
+    UIControl *target = [sg_moreButton isKindOfClass:UIControl.class] ? (UIControl *)sg_moreButton : nil;
+    __weak UIView *more = sg_moreButton ?: button;
+    SGRSystemMenuWatchTarget(button, target, ^NSArray<UIMenuElement *> *{ return playerItems(more); }, ^NSString *{ return sheetKind(); });
 }
 
 // The AI DJ's sheet has rows of its own (feedback, language, voice), so it is kept apart from a song's.
+void SGRPlayerTriggerSongDNA(void) {
+    if (!sg_moreButton) return;
+    SPTPlayerTrack *track = SGPlayerState().track;
+    if (!track) return;
+    NSString *uri = SGURIString(track.URI);
+    if ([uri containsString:@":episode:"]) return;
+    NSArray<NSString *> *keywords = @[@"songdna", @"song dna"];
+    SGRSystemMenuTriggerRow(sg_moreButton, keywords, nil);
+}
+
 void SGRDJPlayerMenuWatch(UIView *button) {
+    sg_moreButton = button;
     sg_djMenu = YES;
     watch(button, nil, ^NSString *{ return @"dj"; });
+    UIView *proxy = sg_proxyButton;
+    if (proxy && [button isKindOfClass:UIControl.class]) {
+        __weak UIView *more = button;
+        SGRSystemMenuWatchTarget(proxy, (UIControl *)button, ^NSArray<UIMenuElement *> *{ return playerItems(more); }, ^NSString *{ return @"dj"; });
+    }
 }
 
 void SGRPlayerLandscapeMenuWatch(UIView *button, void (^turnBack)(void)) {

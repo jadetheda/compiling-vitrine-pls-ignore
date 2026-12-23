@@ -26,6 +26,8 @@ typedef struct {
     NSInteger milliseconds;   // the crossfade's length; Spotify's slider moves in whole seconds
 } SGTransitionSettings;
 
+extern NSNotificationName const SGAutoMixDidChangeNotification;
+
 // NO until Spotify has read its user's settings, a few seconds into the launch (SGSpotifyPreferences).
 BOOL SGTransitionSettingsRead(SGTransitionSettings *settings);
 BOOL SGTransitionSettingsWrite(SGTransitionSettings settings);
