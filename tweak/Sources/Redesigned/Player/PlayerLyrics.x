@@ -1575,7 +1575,7 @@ static NSArray<UIView *> *queueBottomControlViews(void) {
     if (stack) {
         for (UIView *view in stack.subviews) {
             if ([floating isDescendantOfView:view] || [info isDescendantOfView:view]) continue;
-            if (!view.hidden && view.alpha > 0.01) [views addObject:view];
+            if ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01)) [views addObject:view];
         }
         return views;
     }
@@ -1589,7 +1589,7 @@ static NSArray<UIView *> *queueBottomControlViews(void) {
         if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
         if (view == info) return;
         for (NSString *unit in names) {
-            if (SGClassEndsWith(owner.class, unit) && !view.hidden && view.alpha > 0.01) [views addObject:view];
+            if (SGClassEndsWith(owner.class, unit) && ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01))) [views addObject:view];
         }
     });
     return views;

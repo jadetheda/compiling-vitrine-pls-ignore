@@ -309,15 +309,16 @@ void SGRCollectionCheckSaved(NSURL *url, void (^completion)(BOOL known, BOOL sav
     if (!completion) return;
     id provider = url ? currentProvider() : nil;
     Class stateClass = NSClassFromString(@"SPTCollectionPlatformState");
-    if (!url || !provider || ![stateClass respondsToSelector:@selector(saved)]) {
+    id savedFlag = [stateClass respondsToSelector:@selector(saved)] ? [(Class<SGRCollectionState>)stateClass saved] : nil;
+    if (!url || !provider || ![savedFlag respondsToSelector:@selector(rawValue)]) {
         dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, NO); });
         return;
     }
-    id savedFlag = [(Class<SGRCollectionState>)stateClass saved];
+    NSInteger saved = [(id<SGRCollectionState>)savedFlag rawValue];
     SGROneShotCollectionCheck *box = [SGROneShotCollectionCheck new];
     id token = [(id<SGRCollectionStateProvider>)provider subscribeCollectionStateForURL:url completion:^(id state, NSError *error) {
-        BOOL ok = (!error && [state respondsToSelector:@selector(contains:)]);
-        BOOL isSaved = ok ? [(id<SGRCollectionState>)state contains:savedFlag] : NO;
+        BOOL ok = (!error && [state respondsToSelector:@selector(rawValue)]);
+        BOOL isSaved = ok ? (([(id<SGRCollectionState>)state rawValue] & saved) == saved) : NO;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (box.done) return;
             box.done = YES;
