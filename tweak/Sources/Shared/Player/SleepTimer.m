@@ -11,6 +11,8 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Player/SleepTimer.h"
 
+NSNotificationName const SGSleepTimerDidChangeNotification = @"SGSleepTimerDidChangeNotification";
+
 static const NSTimeInterval kCheckEvery = 0.25;
 // The end of track and end of album timers pause this close to the end, so the next track never starts.
 static const NSTimeInterval kBeforeEnd = 0.5;
@@ -197,6 +199,7 @@ static void check(void) {
     }
     SGSleepTimerMode mode = sg_mode;
     stopChecking();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGSleepTimerDidChangeNotification object:nil];
     if (!state.isPaused) [player pause:nil];
     SGLog(@"sleep timer: up (mode %ld), %@%@", (long)mode, state.isPaused ? @"already paused" : @"paused",
           SGSleepTimerFade() > 0 ? @"" : @", no fade (Off)");
@@ -240,6 +243,7 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
     stopChecking();
     if (mode == SGSleepTimerOff || (mode == SGSleepTimerAtTime && seconds <= 0)) {
         SGPlayerSetGain(1);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGSleepTimerDidChangeNotification object:nil];
         return;
     }
     SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
@@ -251,6 +255,7 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
     SGLog(@"sleep timer: set (mode %ld, %.0f s), fade %.0f s", (long)mode, seconds, SGSleepTimerFade());
     sg_timer = SGSleepTimerMake(^{ check(); });
     check();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGSleepTimerDidChangeNotification object:nil];
 }
 
 void SGSleepTimerAdd(NSTimeInterval seconds) {

@@ -32,6 +32,7 @@ NSInteger SGSleepTimerFadeChoice(void);
 // The fade picked, in seconds; 0 for Off, which pauses at full volume.
 NSTimeInterval SGSleepTimerFade(void);
 
+extern NSNotificationName const SGSleepTimerDidChangeNotification;
 SGSleepTimerMode SGSleepTimerCurrentMode(void);
 // The end of an SGSleepTimerAtTime timer, nil for the others.
 NSDate *SGSleepTimerEnd(void);

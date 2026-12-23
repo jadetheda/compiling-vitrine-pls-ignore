@@ -684,6 +684,7 @@ static BOOL hasWords(SGKaraokeLine *line) {
         _scroll.contentOffset = CGPointZero;
         // The stack stood still while browsing: put back on the song, which a paused one would never do.
         if (browsed) [self placeLinesAnimated:NO];
+        [self resetQueueSwitchEntrance];
     }
     _covered = SGRCoveredByWindow(self);
     [self tellPiP];
@@ -1726,6 +1727,25 @@ static BOOL sweeps(SGKaraokeLine *run, BOOL sweepsEstimates) {
     }
     *focus = breakLine >= 0 ? breakLine : found ? sung[0] : last;
     return found;
+}
+
+
+- (void)prepareForQueueSwitchEntrance {
+    _scroll.alpha = 0.0;
+    _scroll.transform = CGAffineTransformIdentity;
+}
+
+- (void)animateQueueSwitchEntranceWithDelay:(NSTimeInterval)delay completion:(void (^)(BOOL finished))completion {
+    [UIView animateWithDuration:0.20 delay:delay
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self->_scroll.alpha = 1.0;
+    } completion:completion];
+}
+
+- (void)resetQueueSwitchEntrance {
+    _scroll.alpha = 1.0;
+    _scroll.transform = CGAffineTransformIdentity;
 }
 
 @end

@@ -6,6 +6,8 @@
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "AutoMix.h"
 
+NSNotificationName const SGAutoMixDidChangeNotification = @"SGAutoMixDidChangeNotification";
+
 @interface SPTCoreProductState : NSObject
 - (NSString *)stringForKey:(NSString *)key;
 @end
@@ -35,6 +37,13 @@ BOOL SGTransitionSettingsWrite(SGTransitionSettings settings) {
     preferences.audioCrossfadeTime = settings.milliseconds;
     preferences.audioCrossfade = settings.crossfade;
     preferences.audioAutomix = settings.automix;
+    if (NSThread.isMainThread) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAutoMixDidChangeNotification object:nil];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:SGAutoMixDidChangeNotification object:nil];
+        });
+    }
     return YES;
 }
 

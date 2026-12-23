@@ -123,6 +123,115 @@ void SGRPlayerLyricsChanged(void);
 // (PlayerFooter.x) and the AI DJ's (DJPlayer.x) share it. Only the one asked for last is followed by
 // SGRPlayerLyricsChanged, which is the footer on screen: each layout of a footer asks again.
 SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host);
+
+#pragma mark - the queue in the player (PlayerLyrics.x / PlayerFooter.x)
+
+// Whether the player is showing the inline Up Next queue.
+BOOL SGRPlayerQueueOpen(void);
+
+// Toggles the inline queue on and off; transitions directly between lyrics and queue when lyrics are open.
+void SGRPlayerToggleQueue(void);
+
+// Whether the inline queue is open or pending immediate expansion on a rising player.
+BOOL SGRPlayerQueueOpening(void);
+// Expands the player if minimized and opens the inline Up Next queue directly.
+void SGRPlayerOpenQueue(void);
+
+// Notifies footer and visual components that queue state changed.
+void SGRPlayerQueueChanged(void);
+
+// The queue glyph of the footer, made on first ask in `host`.
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host);
+// Triggers Spotify's Connect output switcher sheet from custom surfaces (such as the landscape queue footer).
+void SGRPlayerTriggerConnect(void);
+// Triggers Spotify's native podcast playback speed control popup from custom surfaces.
+void SGRPlayerTriggerPodcastSpeed(void);
+
+// Live context title displayed at the top of Now Playing (HeaderElementsUnit), nil/empty when unavailable.
+NSString *SGRPlayerHeaderContextTitle(void);
+// Live corner radius (normalized to a 48pt cover) of Spotify's inline podcast artwork in InformationElementsUnit, or 0 when unavailable.
+CGFloat SGRPlayerHeaderPodcastCoverRadius(BOOL *outContinuous);
+// Syncs whether the center context label in HeaderElementsUnit is hidden while Continue Playing visibly shows it.
+void SGRPlayerSyncHeaderForQueue(BOOL animated);
+// Minimizes the fullscreen Now Playing sheet so an entity page opened beneath it is visible.
+void SGRPlayerMinimizeIfOpen(void);
+// Hides or restores Spotify's bottom playback controls while dragging to reorder rows in the Portrait Queue,
+// expanding the queue viewport to the bottom of the screen to match Apple Music.
+void SGRPlayerSetQueueControlsHidden(BOOL hidden, BOOL animated);
+
+
+// Option to enable or opt out of the inline Apple Music style queue inside Now Playing (on by default).
+#define SGRKeyQueueInline @"spotifyglass.redesign.queue.inline"
+static inline BOOL SGRPlayerQueueInlineEnabled(void) {
+    return SGFlag(SGRKeyQueueInline, YES);
+}
+
+// Setting to divide queue into 'Queue' and 'Continue Playing' (on by default) or unify all into 'Queue'.
+#define SGRKeyQueueSeparateSections @"spotifyglass.redesign.queue.separateSections"
+static inline BOOL SGRPlayerQueueSeparateSections(void) {
+    return SGFlag(SGRKeyQueueSeparateSections, YES);
+}
+
+// Setting to show the "turn on AutoPlay" prompt when the queue is empty and AutoPlay is off (on by default).
+#define SGRKeyQueueShowAutoplayTip @"spotifyglass.redesign.queue.showAutoplayTip"
+static inline BOOL SGRPlayerQueueShowAutoplayTipEnabled(void) {
+    return SGFlag(SGRKeyQueueShowAutoplayTip, YES);
+}
+
+// Master switches and layout for configurable buttons above the inline queue.
+#define SGRKeyQueueShowButtons @"spotifyglass.redesign.queue.showButtons"
+#define SGRKeyQueueShowPodcastButtons @"spotifyglass.redesign.queue.showPodcastButtons"
+#define SGRKeyQueueButtonsLayout @"spotifyglass.redesign.queue.buttonsLayout"
+
+extern NSString *const SGRQueueButtonAutoplay;
+extern NSString *const SGRQueueButtonAutoMix;
+extern NSString *const SGRQueueButtonSleepTimer;
+extern NSString *const SGRQueueButtonSpeedPitch;
+extern NSString *const SGRQueueButtonAudioEffects;
+extern NSString *const SGRQueueButtonSongDNA;
+
+extern NSString *const SGRQueueButtonID;
+extern NSString *const SGRQueueButtonHidden;
+
+#define SGRKeyQueuePodcastButtonsLayout @"spotifyglass.redesign.queue.podcastButtonsLayout"
+
+BOOL SGRPlayerQueueShowMusicButtons(void);
+BOOL SGRPlayerQueueShowPodcastButtons(void);
+NSArray<NSDictionary *> *SGRQueueButtonsLayout(void);
+void SGRSetQueueButtonsLayout(NSArray<NSDictionary *> *layout);
+void SGRSetQueueButtonVisible(NSString *buttonID, BOOL visible);
+NSArray<NSString *> *SGRQueueActiveMusicButtonIDs(void);
+
+NSArray<NSDictionary *> *SGRQueuePodcastButtonsLayout(void);
+void SGRSetQueuePodcastButtonsLayout(NSArray<NSDictionary *> *layout);
+void SGRSetQueuePodcastButtonVisible(NSString *buttonID, BOOL visible);
+NSArray<NSString *> *SGRQueueActivePodcastButtonIDs(void);
+
+UIViewController *SGRQueueSettingsPage(void);
+NSArray<NSString *> *SGRQueueSearchTerms(void);
+
+UIImage *SGRRenderQueuePillImage(CGSize size, BOOL active, NSString *symbolName, NSString *text, BOOL isTransitionsGlyph, BOOL isSongDNAGlyph);
+
+// Legacy individual visibility keys kept in sync for backwards compatibility.
+#define SGRKeyQueueShowAutoplay @"spotifyglass.redesign.queue.showAutoplay"
+#define SGRKeyQueueShowTransitions @"spotifyglass.redesign.queue.showTransitions"
+#define SGRPlayerQueuePillsVisibilityDidChangeNotification @"SGRPlayerQueuePillsVisibilityDidChangeNotification"
+static inline BOOL SGRPlayerQueueShowAutoplayEnabled(void) {
+    return SGFlag(SGRKeyQueueShowAutoplay, YES);
+}
+static inline BOOL SGRPlayerQueueShowTransitionsEnabled(void) {
+    return SGFlag(SGRKeyQueueShowTransitions, YES);
+}
+
+// Choice for upper section in queue: Listening history or previous context tracks.
+#define SGRKeyQueueHistoryMode @"spotifyglass.redesign.queue.historyMode"
+typedef NS_ENUM(NSInteger, SGRQueueHistoryMode) {
+    SGRQueueHistoryModeListeningHistory = 0,
+    SGRQueueHistoryModePreviousTracks = 1,
+};
+static inline SGRQueueHistoryMode SGRPlayerQueueHistoryMode(void) {
+    return (SGRQueueHistoryMode)SGInt(SGRKeyQueueHistoryMode, SGRQueueHistoryModeListeningHistory);
+}
 // An Endless_DJMusicImpl class of the AI DJ's player by its Swift name, under the mangled spelling or the
 // dotted one the trees print; nil when the app has neither.
 static inline Class SGRDJClass(NSString *name) {
@@ -165,16 +274,23 @@ BOOL SGRPlayerConnectVolumeActive(void);
 // Off until switched on, read at launch. The cover's color (a gray one gives the accent back), and a paint of Spotify's
 // bottom stack, which the footer's layout asks for.
 #define SGRKeyPlayerFollowsCover @"spotifyglass.redesign.player.followsCover"
+#define SGRPlayerCoverAccentDidChangeNotification @"SGRPlayerCoverAccentDidChangeNotification"
 BOOL SGRPlayerFollowsCover(void);
 void SGRPlayerSetCoverAccent(UIColor *cover);
 void SGRPlayerPaintCover(UIView *stack);
 
-// Shuffle and repeat left out of the controls (PlayerControls.x), each on its own switch under Hide on the player, the
-// way the Music app keeps them off its main controls. Off until switched on, read at launch. The buttons go by alpha
-// and keep their slots. With one gone, previous, play and next stay where they are, centered; with both gone,
-// previous and next move out a quarter of the row either side of play, as the Music app spaces them (issue #162).
-#define SGRKeyPlayerHideShuffle @"spotifyglass.redesign.player.hideShuffle"
-#define SGRKeyPlayerHideRepeat @"spotifyglass.redesign.player.hideRepeat"
+// Hides the outer player controls (Shuffle & Repeat for music; Sleep Timer & Speed for podcasts) in the
+// bottom player bar across main player, lyrics, and queue, splaying skip controls outward and keeping those
+// controls in the queue header pill bar instead. Applies live.
+#define SGRKeyPlayerHideOuterControls @"spotifyglass.redesign.player.hideOuterControls"
+#define SGRKeyPlayerHidePodcastOuterControls @"spotifyglass.redesign.player.hidePodcastOuterControls"
+#define SGRPlayerOuterControlsVisibilityDidChangeNotification @"SGRPlayerOuterControlsVisibilityDidChangeNotification"
+static inline BOOL SGRPlayerHideOuterControlsEnabled(void) {
+    return SGHidden(SGRKeyPlayerHideOuterControls);
+}
+static inline BOOL SGRPlayerHidePodcastOuterControlsEnabled(void) {
+    return SGHidden(SGRKeyPlayerHidePodcastOuterControls);
+}
 
 // Spotify's icons in the footer row (PlayerFooter.x, DJPlayer.x): Connect and the queue keep Spotify's own glyphs
 // instead of the Music app's, Lyrics and the AI DJ's Queue draw Spotify's Encore glyphs, and the AI DJ's button keeps
@@ -199,16 +315,29 @@ UIView *SGRPlayerEncoreGlyphIn(SGRGlyphButton *button, NSString *name);
 #define SGRKeyLyricsKeepAwake @"spotifyglass.redesign.lyrics.keepAwake"
 // Leave the lyrics open when the player minimizes (PlayerLyrics.x). Off until switched on.
 #define SGRKeyLyricsKeepOnMinimize @"spotifyglass.redesign.lyrics.keepOnMinimize"
+#define SGRKeyQueueLandscape @"spotifyglass.redesign.queue.landscape"
 // Shown or put away by hand, for the harness and the driver.
 void SGRPlayerShowLandscape(BOOL show);
 // The lyrics opened or closed, or the playing track's lines came in or turned out to be none (PlayerFooter.x,
 // PlayerLyrics.x): the landscape screen shows them as the portrait player does.
 void SGRPlayerLandscapeLyricsChanged(void);
+void SGRPlayerLandscapeLinesChanged(void);
+// Notifies the landscape screen when inline Lyrics or Queue mode changes.
+void SGRPlayerLandscapeModeChanged(void);
+// Reads or restores the inline Queue's vertical scroll offset across Portrait <-> Landscape rotation.
+CGFloat SGRPlayerQueueScrollOffset(void);
+void SGRPlayerSetQueueScrollOffset(CGFloat offset);
+// Snapshots the portrait Queue bottom transport chrome (progress bar, playback controls, volume slider) for rotation.
+UIView *SGRPlayerSnapshotQueueTransport(void);
+// AI DJ availability and activation across portrait and landscape screens.
+BOOL SGRPlayerDJAvailable(void);
+void SGRPlayerTriggerDJ(void);
+UIView *SGRPlayerFooterRow(void);
+UIView *SGRPlayerHost(void);
 // Spotify's music video came up in the player or went (PlayerMotion.x): the landscape screen has no place for it.
 void SGRPlayerLandscapeVideoChanged(void);
 // The ⋯ menu switched the background (PlayerVisualiser.m).
 void SGRPlayerLandscapeBackgroundChanged(void);
-
 // What the landscape screen takes from the portrait player, which goes on under it:
 // SPTNowPlayingView, where Spotify's own buttons are looked up; nil until the player has laid out (PlayerLyrics.x).
 UIView *SGRPlayerSpotifyView(void);
@@ -326,3 +455,43 @@ void SGRPlayerMenuWatch(UIView *button);
 void SGRPlayerLyricsMenuWatch(UIView *button);
 // The same for the AI DJ's player, whose sheet has rows of its own.
 void SGRDJPlayerMenuWatch(UIView *button);
+
+// Headless SongDNA trigger: opens SongDNA from the current track's context menu without showing the context menu sheet.
+void SGRPlayerTriggerSongDNA(void);
+// Watches a proxy ⋯ button (Queue's Now Playing mini-card ⋯) so tapping it opens the exact same system menu.
+void SGRPlayerMenuWatchProxy(UIView *button);
+// Opens the Lyrics Source popover anchored to `from`.
+void SGRPlayerShowLyricsSourcePanel(UIView *from);
+// Current Sleep Timer status summary ("Off", "15 min left", "End of Track"...) and whether a timer is active.
+NSString *SGRPlayerSleepTimerSummary(BOOL *activeOut);
+// Builds the Sleep Timer UIMenu (with optional submenu title and post-selection callback).
+UIMenu *SGRPlayerSleepTimerMenu(NSString *title, void (^onChange)(void));
+
+// Posted when InformationElementsUnit lays out or updates trailing controls (Save, optional negative X).
+extern NSNotificationName const SGRPlayerInfoDidUpdateNotification;
+UIView *SGRPlayerInfoAddButton(void);
+UIView *SGRPlayerInfoDislikeButton(void);
+
+typedef struct {
+    BOOL valid;
+    CGFloat textLeft;
+    CGFloat textMaxRight;
+    CGRect titleFrame;
+    CGRect subtitleFrame;
+    BOOL hasAddButton;
+    CGPoint addButtonCenter;
+    BOOL hasDislikeButton;
+    CGPoint dislikeButtonCenter;
+    BOOL hasInlineCover;
+    CGFloat mediaBottomY;
+} SGRPlayerInfoLayoutMetrics;
+
+// Reads live header geometry, fonts, colors, and trailing control centers from InformationElementsUnit
+// mapped into the 72pt Portrait Queue Now Playing card coordinate space.
+BOOL SGRPlayerReadInfoLayoutMetrics(SGRPlayerInfoLayoutMetrics *outMetrics,
+                                    UIFont * __autoreleasing *outTitleFont,
+                                    UIColor * __autoreleasing *outTitleColor,
+                                    UIFont * __autoreleasing *outSubtitleFont,
+                                    UIColor * __autoreleasing *outSubtitleColor);
+// Syncs live overlay.thumb and InformationElementsUnit position, visibility, and stage-edge feather mask while Portrait Queue scrolls.
+void SGRPlayerSyncQueueLiveHeaderForScroll(CGFloat scrollY);

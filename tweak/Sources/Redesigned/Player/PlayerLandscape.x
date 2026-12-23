@@ -35,6 +35,7 @@
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Player.h"
 #import "PlayerLandscape.h"
+#import "SGRQueueView.h"
 
 // The trailing column, as shares of the screen's width, and the rows on it, as shares of its height. A screen taller
 // than an iPhone's keeps the rows this close together in its middle, the last one at its bottom.
@@ -51,6 +52,10 @@ static char kAddKey, kMoreKey, kShuffleKey, kRepeatKey, kCloseKey, kQueueKey;
 static UIWindow *sg_window;
 // Shut from the screen: turning the phone again does not reopen it until it has stood upright.
 static BOOL sg_shut;
+
+static BOOL shouldShowLandscapeQueue(void) {
+    return SGFlag(SGRKeyQueueLandscape, YES) && SGRPlayerQueueInlineEnabled() && SGRPlayerQueueOpen();
+}
 
 // Opaque once shown: the player under it holds its lines, field and visualizer still until it goes.
 static void coverWith(UIWindow *window) {
@@ -94,6 +99,7 @@ static id<SPTPlayer> player(void) {
 #pragma mark - the screen
 
 @interface SGRLandscapeLyricsController : UIViewController <SGPlayerStateObserver, UIGestureRecognizerDelegate>
+@property (nonatomic, assign) BOOL closingToPortrait;
 @end
 
 @implementation SGRLandscapeLyricsController {
@@ -110,6 +116,11 @@ static id<SPTPlayer> player(void) {
     UIView *_stage;                  // the lines' own view: the karaoke view dims every sibling it has
     SGRKaraokeView *_lyrics;         // made the first time they are open, and kept
     BOOL _lines;                     // the lyrics are on the column
+    BOOL _showingQueue;              // Apple Music landscape queue is on the right column
+    BOOL _queueNeedsInitialOffset;
+    UIImageView *_queueCover;
+    UIView *_queueGrabberPill;
+    SGRQueueView *_queueView;
     BOOL _alone;                     // and the buttons are away
     BOOL _touching, _episode;
     NSString *_uri;                  // the track _artist is of
@@ -170,6 +181,23 @@ static id<SPTPlayer> player(void) {
     [view addSubview:_field];
     _cover = [SGRLandscapeCover new];
     [view addSubview:_cover];
+    _queueCover = [UIImageView new];
+    _queueCover.contentMode = UIViewContentModeScaleAspectFill;
+    _queueCover.clipsToBounds = YES;
+    _queueCover.layer.cornerRadius = 10.0;
+    _queueCover.layer.cornerCurve = kCACornerCurveContinuous;
+    _queueCover.alpha = 0.0;
+    _queueCover.hidden = YES;
+    [view addSubview:_queueCover];
+    _queueGrabberPill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 60.0, 4.0)];
+    _queueGrabberPill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30];
+    _queueGrabberPill.layer.cornerRadius = 2.0;
+    _queueGrabberPill.layer.compositingFilter = @"plusL";
+    _queueGrabberPill.userInteractionEnabled = NO;
+    _queueGrabberPill.alpha = 0.0;
+    _queueGrabberPill.hidden = YES;
+    [view addSubview:_queueGrabberPill];
+    _queueNeedsInitialOffset = YES;
     [self artworkChanged];
 
     _stage = [UIView new];
@@ -216,6 +244,11 @@ static id<SPTPlayer> player(void) {
     _routeName.isAccessibilityElement = NO;
     [view addSubview:_routeName];
     _queue = [self button:@"list.bullet" size:kFootSize label:@"Queue" in:view tap:^(SGRLandscapeLyricsController *screen) {
+        if (SGRPlayerQueueInlineEnabled()) {
+            SGRPlayerToggleQueue();
+            [screen showLyrics];
+            return;
+        }
         UIControl *queue = spotifyControl(@"QueueButtonNowPlaying", &kQueueKey);
         if (queue) SGRActivate(queue);
         else SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);   // the AI DJ's player has no button of Spotify's
@@ -307,6 +340,30 @@ static id<SPTPlayer> player(void) {
     put(_queue, right - kFootSize / 2, foot);
     _routeName.frame = CGRectMake(left + kButton, foot + kFootSize / 2 + 4, column - 2 * kButton, ceil(_routeName.font.lineHeight));
 
+    if (_showingQueue) {
+        CGFloat W = width, H = height;
+        _queueGrabberPill.bounds = CGRectMake(0.0, 0.0, 60.0, 4.0);
+        _queueGrabberPill.center = CGPointMake(W * 0.5, 17.0);
+        CGFloat coverSide = round(H * (291.0 / 390.0));
+        CGFloat coverX = round(W * (79.0 / 844.0));
+        CGFloat coverY = round((H - coverSide) * 0.5);
+        _queueCover.frame = CGRectMake(coverX, coverY, coverSide, coverSide);
+        CGFloat innerLeft = round(W * (415.0 / 844.0));
+        CGFloat innerWidth = round(W * (368.0 / 844.0));
+        CGFloat queueX = innerLeft - 32.0;
+        CGFloat queueW = innerWidth + 64.0;
+        _queueView.frame = CGRectMake(queueX, 0.0, queueW, H);
+        [_queueView layoutIfNeeded];
+        if (_queueNeedsInitialOffset) {
+            _queueNeedsInitialOffset = NO;
+            _queueView.currentScrollOffset = SGRPlayerQueueScrollOffset();
+        }
+        CGFloat footerCenterY = H - 61.17;
+        put(_lyricsButton, innerLeft + 18.5, footerCenterY);
+        put(_route, innerLeft + innerWidth * 0.5, footerCenterY);
+        put(_queue, innerLeft + innerWidth - 19.0, footerCenterY);
+        _routeName.frame = CGRectMake(innerLeft + kButton, footerCenterY + kFootSize / 2 + 4, innerWidth - 2 * kButton, ceil(_routeName.font.lineHeight));
+    }
     [self placeStage];
 }
 
@@ -355,7 +412,10 @@ static id<SPTPlayer> player(void) {
 - (void)artworkChanged {
     NSString *identity = nil;
     UIImage *art = SGRNowPlayingArtwork(NULL, &identity);
-    if (art) [_field setArtwork:art identity:identity animated:YES];
+    if (art) {
+        [_field setArtwork:art identity:identity animated:YES];
+        _queueCover.image = art;
+    }
     [self showModes];
 }
 
@@ -370,6 +430,7 @@ static id<SPTPlayer> player(void) {
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (!state) return;
+    if (_showingQueue) [_queueView updateWithState:state];
     NSString *uri = SGURIString(state.track.URI);
     _title.text = state.track.trackTitle;
     if (![uri isEqualToString:_uri]) {
@@ -535,32 +596,84 @@ static id<SPTPlayer> player(void) {
 
 // The lyrics or the controls on the column, as the portrait player has them open or not: one crossfade, the title and
 // its buttons moving to their row in it.
+- (SGRQueueView *)ensureQueueView {
+    if (!_queueView) {
+        _queueView = [[SGRQueueView alloc] initWithFrame:CGRectZero];
+        _queueView.landscapeMode = YES;
+        [_queueView prepareForOpenTransition];
+        _queueView.currentScrollOffset = SGRPlayerQueueScrollOffset();
+        [self.view addSubview:_queueView];
+        [self.view bringSubviewToFront:_queueCover];
+        [self.view bringSubviewToFront:_queueGrabberPill];
+        [self.view bringSubviewToFront:_lyricsButton];
+        [self.view bringSubviewToFront:_route];
+        [self.view bringSubviewToFront:_routeName];
+        [self.view bringSubviewToFront:_queue];
+    }
+    return _queueView;
+}
+
+- (CGFloat)currentQueueScrollOffset {
+    return _queueView ? _queueView.currentScrollOffset : 0.0;
+}
+
 - (void)showLyrics {
     SGRPlayerLyricsButtonFollow(_lyricsButton);
-    BOOL lines = SGRPlayerLyricsOpen();
-    if (lines == _lines) return;
+    BOOL queue = shouldShowLandscapeQueue();
+    BOOL lines = !queue && SGRPlayerLyricsOpen();
+    if (lines == _lines && queue == _showingQueue) return;
+    BOOL wasQueue = _showingQueue;
+    if (wasQueue && !queue && _queueView) {
+        SGRPlayerSetQueueScrollOffset(_queueView.currentScrollOffset);
+    }
     _lines = lines;
+    _showingQueue = queue;
     _alone = NO;
     _wake.enabled = NO;
     UIView *view = self.view, *stage = _stage;
-    if (lines) {
+    if (queue) {
+        SGRQueueView *qv = [self ensureQueueView];
+        qv.landscapeMode = YES;
+        qv.hidden = NO;
+        _queueCover.hidden = NO;
+        if (!_queueCover.image) _queueCover.image = SGRNowPlayingArtwork(NULL, NULL);
+        _queueGrabberPill.hidden = NO;
+        _queueNeedsInitialOffset = YES;
+    } else if (lines) {
         if (!_lyrics) [self makeLyrics];
         // Out of the window while they are away, so their display link stops with them.
         [view insertSubview:stage aboveSubview:_cover];
         // In its place before it fades in, or it would grow into it.
         [UIView performWithoutAnimation:^{ [self placeStage]; }];
     }
+    _queue.glyph.tintColor = queue ? SGRPrimary() : SGRSecondary();
+    _queue.backgroundColor = queue ? [UIColor colorWithWhite:1.0 alpha:0.18] : UIColor.clearColor;
+    _queue.layer.cornerRadius = 22.0;
+    _queue.clipsToBounds = YES;
     [self runProgress];
     [self showModes];
     void (^change)(void) = ^{
         stage.alpha = lines ? 1 : 0;
-        self->_controls.alpha = lines ? 0 : 1;
-        [self showButtons:YES];
+        self->_controls.alpha = (lines || queue) ? 0 : 1;
+        self->_cover.alpha = queue ? 0 : 1;
+        self->_title.alpha = queue ? 0 : 1;
+        self->_artist.alpha = queue ? 0 : 1;
+        self->_add.alpha = queue ? 0 : 1;
+        self->_more.alpha = queue ? 0 : 1;
+        self->_queueCover.alpha = queue ? 1 : 0;
+        self->_queueGrabberPill.alpha = queue ? 1 : 0;
+        if (self->_queueView) self->_queueView.alpha = queue ? 1 : 0;
+        if (!queue) [self showButtons:YES];
         [view setNeedsLayout];
         [view layoutIfNeeded];
     };
     void (^done)(BOOL) = ^(BOOL finished) {
         if (!self->_lines) [stage removeFromSuperview];
+        if (!self->_showingQueue) {
+            self->_queueCover.hidden = YES;
+            self->_queueGrabberPill.hidden = YES;
+            self->_queueView.hidden = YES;
+        }
     };
     if (view.window) SGRAnimateLayout(view, change, done);
     else {
@@ -568,7 +681,7 @@ static id<SPTPlayer> player(void) {
         done(YES);
     }
     [self restartRest];
-    SGLog(@"redesign player: landscape %@", lines ? @"with the lyrics" : @"with the controls");
+    SGLog(@"redesign player: landscape %@", queue ? @"with the queue" : lines ? @"with the lyrics" : @"with the controls");
 }
 
 - (void)makeLyrics {
@@ -584,6 +697,7 @@ static id<SPTPlayer> player(void) {
 
 - (void)showButtons:(BOOL)shown {
     // Keeping the title (Player.h), the title and the artist stay over the lines.
+    if (_showingQueue) return;
     NSArray<UIView *> *fading = @[_add, _more, _lyricsButton, _route, _routeName, _queue];
     if (SGRLyricsHideMode() != SGRLyricsHideControls) fading = [fading arrayByAddingObjectsFromArray:@[_title, _artist]];
     for (UIView *view in fading) view.alpha = shown ? 1 : 0;
@@ -655,6 +769,7 @@ static id<SPTPlayer> player(void) {
 
 // A touch on Sing's mic is the mic's, and one on a line that seeks is the line's: neither brings the buttons back.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    if (_showingQueue && _queueView && [touch.view isDescendantOfView:_queueView]) return NO;
     // The swipe down: on the lines a finger scrolls.
     if (recognizer != _wake) return ![touch.view isDescendantOfView:_stage];
     for (UIView *view = touch.view; view; view = view.superview) {
@@ -730,6 +845,15 @@ void SGRPlayerLandscapeLyricsChanged(void) {
     followPlayer();
 }
 
+void SGRPlayerLandscapeLinesChanged(void) {
+    SGRPlayerLandscapeLyricsChanged();
+}
+
+void SGRPlayerLandscapeModeChanged(void) {
+    [shownScreen() showLyrics];
+    followPlayer();
+}
+
 void SGRPlayerLandscapeVideoChanged(void) {
     followPlayer();
 }
@@ -767,6 +891,12 @@ void SGRPlayerShowLandscape(BOOL show) {
         SGLog(@"redesign player: turned sideways");
     } else if (!show && sg_window) {
         UIWindow *window = sg_window;
+        SGRLandscapeLyricsController *closing = [window.rootViewController isKindOfClass:SGRLandscapeLyricsController.class]
+            ? (SGRLandscapeLyricsController *)window.rootViewController : nil;
+        if (closing && SGRPlayerQueueOpen()) {
+            SGRPlayerSetQueueScrollOffset([closing currentQueueScrollOffset]);
+        }
+        if (closing) closing.closingToPortrait = YES;
         sg_window = nil;
         SGRSetCoveringWindow(nil);
         window.userInteractionEnabled = NO;
@@ -799,7 +929,7 @@ void SGRPlayerShowLandscape(BOOL show) {
 // What the player shows has a place on the screen: a music video stays in Spotify's player, and an iPad's Spotify turns by
 // itself, so there the screen is only the lyrics'.
 static BOOL belongs(void) {
-    return SGRPlayerLyricsOpen() || (!isPad() && !SGRPlayerVideoShowing());
+    return SGRPlayerLyricsOpen() || shouldShowLandscapeQueue() || (!isPad() && !SGRPlayerVideoShowing());
 }
 
 // A phone lying flat or upside down keeps the app the way it was, and so its player.

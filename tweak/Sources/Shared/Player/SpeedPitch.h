@@ -23,6 +23,8 @@ void SGPlayerMenuMarkPlayers(void);
 // items then stand in for the block, which stays out of it. Defined by the redesign; NO under the native look
 // and once the sheet itself is shown.
 BOOL SGPlayerMenuReplaced(UIViewController *menu);
+extern NSNotificationName const SGPlayerSpeedPitchDidChangeNotification;
+void SGNotifySpeedPitchChanged(void);
 // The speed Spotify's sound plays at, 1 when normal.
 double SGPlayerSpeed(void);
 // Whether speed can apply: Spotify's output was taken over when it wired it.

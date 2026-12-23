@@ -411,13 +411,15 @@ void SGPresentAfterMenu(UIViewController *controller) {
             return;
         }
         present = nil;
+        if (!top || top.isBeingDismissed || top.isBeingPresented) return;
         [top presentViewController:controller animated:YES completion:nil];
     };
     dispatch_async(dispatch_get_main_queue(), present);
 }
 
 void SGPresentPopover(UIViewController *panel, UIView *from) {
-    if (!from.window) return;
+    UIWindow *ownerWindow = from.window;
+    if (!ownerWindow || CGRectIsEmpty(from.bounds)) return;
     static SGPopoverStyle *style;
     if (!style) style = [SGPopoverStyle new];
     panel.modalPresentationStyle = UIModalPresentationPopover;
@@ -430,7 +432,32 @@ void SGPresentPopover(UIViewController *panel, UIView *from) {
                                                 : UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
     popover.delegate = style;
     SGPresentDark(panel);
-    SGPresentAfterMenu(panel);
+    __weak UIView *weakFrom = from;
+    __block int tries = 0;
+    __block void (^present)(void);
+    present = ^{
+        UIView *anchor = weakFrom;
+        UIWindow *anchorWindow = anchor.window;
+        if (!anchor || !anchorWindow) {
+            present = nil;
+            return;
+        }
+        UIViewController *top = SGTopController();
+        if (!top || top.view.window != anchorWindow) {
+            top = anchorWindow.rootViewController;
+            while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) top = top.presentedViewController;
+        }
+        if ((top.isBeingDismissed || top.isBeingPresented || top.transitionCoordinator) && ++tries < 20) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), present);
+            return;
+        }
+        present = nil;
+        if (!top || top.isBeingDismissed || top.isBeingPresented || CGRectIsEmpty(anchor.bounds)) return;
+        popover.sourceView = anchor;
+        popover.sourceRect = anchor.bounds;
+        [top presentViewController:panel animated:YES completion:nil];
+    };
+    dispatch_async(dispatch_get_main_queue(), present);
 }
 
 // The fork's repo. Its links stay hidden while this is nil.
