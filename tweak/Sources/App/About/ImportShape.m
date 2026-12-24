@@ -16,6 +16,7 @@ static NSDictionary<NSString *, id> *shapes(void) {
                               @"customTitle": kText, @"hidden": kNumber};
         NSDictionary *blocked = @{@"uri": kText, @"name": kText, @"artist": kText, @"isrc": kText};
         NSDictionary *menuRow = @{@"title": kText, @"subtitle": kText, @"identifier": kText, @"enabled": kNumber, @"checked": kNumber};
+        NSDictionary *queueButton = @{@"id": kText, @"hidden": kNumber};
         shapes = @{
             @"spotifyglass.navbar.layout": @[tab],
             @"spotifyglass.navbar.split": @[kText],
@@ -56,6 +57,8 @@ static NSDictionary<NSString *, id> *shapes(void) {
             // One key for each kind of menu, and its quick row's beside it.
             @"spotifyglass.redesign.player.menuRows.*": @[@[menuRow]],
             @"spotifyglass.redesign.player.menuRows.*.quick": @[kText],
+            @"spotifyglass.redesign.queue.buttonsLayout": @[queueButton],
+            @"spotifyglass.redesign.queue.podcastButtonsLayout": @[queueButton],
         };
     });
     return shapes;

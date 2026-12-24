@@ -80,7 +80,6 @@
 - (void)fetchState:(void (^)(SPTPlayerState *state))callback reverseCap:(NSUInteger)reverseCap futureCap:(NSUInteger)futureCap on:(dispatch_queue_t)queue;
 - (void)fetchQueue:(void (^)(id queue))callback on:(dispatch_queue_t)queue;
 - (id)setQueue:(id)queue;
-- (id)setSleepTimer:(NSUInteger)type durationSeconds:(NSNumber *)seconds options:(id)options loggingParams:(id)loggingParams;
 @end
 
 @protocol SGPlayerSleepTimerControl

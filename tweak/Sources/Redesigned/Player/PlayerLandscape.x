@@ -481,12 +481,13 @@ static id<SPTPlayer> player(void) {
 
 // Shuffle and repeat are there where Spotify's own are, and under the switches that hide those.
 - (void)showModes {
-    if (_lines) return;
+    if (_lines || _showingQueue) return;
+    BOOL hideOuter = SGRPlayerHideOuterControlsEnabled();
     SPTPlayerOptions *options = SGPlayerState().options;
     [self showMode:_shuffle on:options.shufflingContext symbol:@"shuffle"
-              from:SGHidden(SGRKeyPlayerHideShuffle) ? nil : shuffleControl()];
+              from:(hideOuter || SGHidden(SGRKeyPlayerHideShuffle)) ? nil : shuffleControl()];
     [self showMode:_repeat on:options.repeatingContext || options.repeatingTrack symbol:options.repeatingTrack ? @"repeat.1" : @"repeat"
-              from:SGHidden(SGRKeyPlayerHideRepeat) ? nil : repeatControl()];
+              from:(hideOuter || SGHidden(SGRKeyPlayerHideRepeat)) ? nil : repeatControl()];
 }
 
 - (void)showMode:(SGRGlyphButton *)button on:(BOOL)on symbol:(NSString *)symbol from:(UIControl *)control {

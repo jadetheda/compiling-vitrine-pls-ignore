@@ -268,6 +268,7 @@ static char kQueueWasOpenKey;
 void SGRPlayerQueueChanged(void) {
     SGRPlayerMotionLyricsChanged();
     SGRPlayerVisualiserUpdate();
+    SGRPlayerSkinUpdate();
     SGRGlyphButton *glyph = sg_queueGlyph;
     if (!glyph) return;
     BOOL open = SGRPlayerQueueOpen();
@@ -873,11 +874,12 @@ static void keepQueueBadge(SPTPlayerState *state) {
     SPTPlayerOptions *options = [state respondsToSelector:@selector(options)] ? state.options : nil;
     NSMutableArray<NSString *> *on = [NSMutableArray array];
     NSString *symbol = nil;
-    if (SGHidden(SGRKeyPlayerHideShuffle) && options.shufflingContext) {
+    BOOL hideOuter = SGRPlayerHideOuterControlsEnabled();
+    if (!SGRPlayerQueueInlineEnabled() && (hideOuter || SGHidden(SGRKeyPlayerHideShuffle)) && options.shufflingContext) {
         symbol = @"shuffle";
         [on addObject:SGL(@"Shuffle on")];
     }
-    if (SGHidden(SGRKeyPlayerHideRepeat) && (options.repeatingTrack || options.repeatingContext)) {
+    if (!SGRPlayerQueueInlineEnabled() && (hideOuter || SGHidden(SGRKeyPlayerHideRepeat)) && (options.repeatingTrack || options.repeatingContext)) {
         symbol = symbol ?: options.repeatingTrack ? @"repeat.1" : @"repeat";
         [on addObject:options.repeatingTrack ? SGL(@"Repeat one on") : SGL(@"Repeat on")];
     }
@@ -1093,10 +1095,11 @@ static char kGlyphSeenKey;
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
-    if (SGHidden(SGRKeyPlayerHideShuffle) || SGHidden(SGRKeyPlayerHideRepeat)) {
-        sg_badgeWatcher = [SGRQueueBadgeWatcher new];
-        SGAddPlayerStateObserver(sg_badgeWatcher);
-    }
+    sg_badgeWatcher = [SGRQueueBadgeWatcher new];
+    SGAddPlayerStateObserver(sg_badgeWatcher);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerOuterControlsVisibilityDidChangeNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
+        keepQueueBadge(SGPlayerState());
+    }];
     if (SGRPlayerVolumeOn()) {
         %init(VolumeSlider);
         if (NSClassFromString(@"_TtC20Connect_VolumeUXImpl27RemoteVolumePopupController")) {

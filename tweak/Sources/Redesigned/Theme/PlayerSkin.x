@@ -43,7 +43,7 @@ static BOOL fits(UIView *list) {
 }
 
 static BOOL wanted(UIView *list) {
-    return !SGRPlayerLyricsOpen() && !SGRPlayerVideoShowing() && fits(list);
+    return !SGRPlayerLyricsOpen() && !SGRPlayerQueueOpen() && !SGRPlayerVideoShowing() && fits(list);
 }
 
 // The player's list, over the background plane its field is in.

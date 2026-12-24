@@ -59,4 +59,3 @@ BOOL SGRQueueInterceptSkipToNextForAutoplay(id<SPTPlayer> player);
 BOOL SGRQueueHasPlayableAutoplayNext(void);
 BOOL SGRQueueIsEndOfQueueOnlyReasons(id reasons);
 BOOL SGRQueuePrepareNextAutoplayItemForImmediateSkip(id<SPTPlayer> player);
-
