@@ -901,6 +901,17 @@ static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     return sources.lastObject;
 }
 
+static UIView *findStockSearchSource(UIView *stockBar) {
+    if (!stockBar) return nil;
+    UIView *hiddenMatch = nil;
+    for (UIView *source in SGRowIn(stockBar).arrangedSubviews) {
+        if (SGClassIs(source.class, @"SGRTabItemView") || !SGRIsSearchTab(source)) continue;
+        if (!source.hidden) return source;
+        if (!hiddenMatch) hiddenMatch = source;
+    }
+    return hiddenMatch;
+}
+
 static BOOL (*sg_localSearchActive)(void);
 static void (*sg_localSearchLayout)(void);
 
@@ -1259,6 +1270,36 @@ static void applyMinimized(BOOL minimized, BOOL animated) {
         setMinimized(minimized, animated);
     }
 }
+
+BOOL SGRNavbarSelectSearchTab(void) {
+    if (SGRLegacyTabBarOn()) return SGRLegacySelectSearchTab();
+    UIView *stockBar = sg_stockBar;
+    UIView *searchSource = findStockSearchSource(stockBar);
+    if (!searchSource) return NO;
+    SGRNavbarForgetTab();
+    if (SGRTabBarMinimized()) SGRSetTabBarMinimized(NO, NO);
+    forwardTap(searchSource);
+    SGRSystemTabBar *bar = objc_getAssociatedObject(stockBar, &kBarKey);
+    SGRSystemTabBar *apartBar = objc_getAssociatedObject(stockBar, &kApartBarKey);
+    NSUInteger mainIdx = bar ? [bar.sources indexOfObject:searchSource] : NSNotFound;
+    NSUInteger apartIdx = apartBar ? [apartBar.sources indexOfObject:searchSource] : NSNotFound;
+    if (mainIdx != NSNotFound && mainIdx < bar.items.count) {
+        bar.selectedItem = bar.items[mainIdx];
+        bar.shown = bar.items[mainIdx];
+        apartBar.selectedItem = nil;
+        apartBar.shown = nil;
+    } else if (apartIdx != NSNotFound && apartIdx < apartBar.items.count) {
+        apartBar.selectedItem = apartBar.items[apartIdx];
+        apartBar.shown = apartBar.items[apartIdx];
+        bar.selectedItem = nil;
+        bar.shown = nil;
+    }
+    syncBar(stockBar);
+    [stockBar layoutIfNeeded];
+    [containerOf(stockBar).viewIfLoaded layoutIfNeeded];
+    return YES;
+}
+
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
     NSUInteger request = ++sg_request;
