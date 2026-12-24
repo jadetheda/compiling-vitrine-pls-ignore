@@ -36,7 +36,7 @@
 // or a line's explain bubble.
 - (BOOL)tapSeeksAt:(CGPoint)point;
 
-// Coordinates the subtle upward line reveal during a Queue -> Lyrics cross-switch.
+// Coordinates the subtle line fade reveal during a Queue -> Lyrics cross-switch.
 - (void)prepareForQueueSwitchEntrance;
 - (void)animateQueueSwitchEntranceWithDelay:(NSTimeInterval)delay completion:(void (^)(BOOL finished))completion;
 - (void)resetQueueSwitchEntrance;

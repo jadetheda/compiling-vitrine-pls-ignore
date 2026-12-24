@@ -875,11 +875,11 @@ static void keepQueueBadge(SPTPlayerState *state) {
     NSMutableArray<NSString *> *on = [NSMutableArray array];
     NSString *symbol = nil;
     BOOL hideOuter = SGRPlayerHideOuterControlsEnabled();
-    if (!SGRPlayerQueueInlineEnabled() && (hideOuter || SGHidden(SGRKeyPlayerHideShuffle)) && options.shufflingContext) {
+    if (!SGRPlayerQueueInlineEnabled() && hideOuter && options.shufflingContext) {
         symbol = @"shuffle";
         [on addObject:SGL(@"Shuffle on")];
     }
-    if (!SGRPlayerQueueInlineEnabled() && (hideOuter || SGHidden(SGRKeyPlayerHideRepeat)) && (options.repeatingTrack || options.repeatingContext)) {
+    if (!SGRPlayerQueueInlineEnabled() && hideOuter && (options.repeatingTrack || options.repeatingContext)) {
         symbol = symbol ?: options.repeatingTrack ? @"repeat.1" : @"repeat";
         [on addObject:options.repeatingTrack ? SGL(@"Repeat one on") : SGL(@"Repeat on")];
     }

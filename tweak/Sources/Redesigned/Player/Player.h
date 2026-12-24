@@ -40,6 +40,7 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI); the native look's do not then.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import "Core/SGCore.h"
 
 @class SGRArtworkField, SGRGlyphButton, SGRGlyphView;
 

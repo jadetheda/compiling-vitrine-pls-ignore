@@ -485,9 +485,9 @@ static id<SPTPlayer> player(void) {
     BOOL hideOuter = SGRPlayerHideOuterControlsEnabled();
     SPTPlayerOptions *options = SGPlayerState().options;
     [self showMode:_shuffle on:options.shufflingContext symbol:@"shuffle"
-              from:(hideOuter || SGHidden(SGRKeyPlayerHideShuffle)) ? nil : shuffleControl()];
+              from:hideOuter ? nil : shuffleControl()];
     [self showMode:_repeat on:options.repeatingContext || options.repeatingTrack symbol:options.repeatingTrack ? @"repeat.1" : @"repeat"
-              from:(hideOuter || SGHidden(SGRKeyPlayerHideRepeat)) ? nil : repeatControl()];
+              from:hideOuter ? nil : repeatControl()];
 }
 
 - (void)showMode:(SGRGlyphButton *)button on:(BOOL)on symbol:(NSString *)symbol from:(UIControl *)control {
