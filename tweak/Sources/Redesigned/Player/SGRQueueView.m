@@ -3142,7 +3142,7 @@ static NSArray<SGRContextTrackEntry *> *SGRParseAutoplayResponseJSON(id json) {
         id json = (status == 200 && data.length > 0 && !err)
             ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         if (!json) {
-            SGLog(@"queue autoplay: request failed status=%ld err=%@ url=%@", (long)status, err.localizedDescription ?: @"none", urlString);
+            SGLog(@"queue autoplay: request failed status=%ld err=%@", (long)status, err ? SGErrorCode(err) : @"none");
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) completion(json);
