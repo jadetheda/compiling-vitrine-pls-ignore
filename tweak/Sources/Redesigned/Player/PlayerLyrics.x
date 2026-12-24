@@ -3086,9 +3086,6 @@ static void durationUnitLaidOut(UIViewController *unit) {
 
 static SGRPlayerLyricsWatcher *sg_watcher;
 
-BOOL SGRPlayerLyricsNone(void) {
-    return [sg_watcher none];
-}
 
 #pragma mark - legacy queue interception
 
