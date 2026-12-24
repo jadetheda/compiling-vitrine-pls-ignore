@@ -166,11 +166,11 @@ static SGRCustomizePage *customizePage(BOOL popover) {
     __block __weak SGRCustomizePage *weakPage;
     BOOL sideways = SGRCoveredByWindow(SGRPlayerSpotifyView());
     // What is under a style or a video, or on the screen a phone on its side has, is not there to change.
-    BOOL (^coverUp)(void) = ^BOOL { return !SGRPlayerLyricsOpen() && !SGRPlayerSkinShowing() && !SGRPlayerVideoShowing(); };
+    BOOL (^coverUp)(void) = ^BOOL { return !SGRPlayerLyricsOpen() && !SGRPlayerQueueOpen() && !SGRPlayerSkinShowing() && !SGRPlayerVideoShowing(); };
 
     SGModRow *style = SGRPlayerStyleRow();
     style.subtitle = nil;
-    style.visible = ^BOOL { return !popover && !SGRPlayerLyricsOpen() && SGRPlayerSkinFits(); };
+    style.visible = ^BOOL { return !popover && !SGRPlayerLyricsOpen() && !SGRPlayerQueueOpen() && SGRPlayerSkinFits(); };
     SGModRow *styled = SGStatRow(@"This style has its own background and cover", nil);
     styled.visible = ^BOOL { return !popover && SGRPlayerSkinShowing(); };
 

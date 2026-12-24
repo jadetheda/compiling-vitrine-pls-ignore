@@ -641,7 +641,7 @@ UIMenu *SGRPlayerSleepTimerMenu(NSString *title, void (^onChange)(void)) {
 static NSArray<UIMenuElement *> *playerItems(UIView *more) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObject:soundMenu(more)];
     [items addObject:SGRPlayerSleepTimerMenu(SGL(@"Sleep Timer"), nil)];
-    [items addObject:SGRPlayerCustomizeItem(more)];
+    [items addObject:SGRPlayerCustomizeItem(more ?: sg_moreButton)];
     UIAction *lyrics = lyricsSourceItem(more ?: sg_moreButton);
     if (lyrics) [items addObject:lyrics];
     UIMenu *timing = lyricsTimingItem(more, nil);
