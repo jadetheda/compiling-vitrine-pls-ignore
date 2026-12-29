@@ -1311,15 +1311,21 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
 
 @implementation SGRQueuePreviewViewController {
     UIImageView *_art, *_explicit, *_chevron;
-    CALayer *_rim;
+    CALayer *_rim, *_rimMask;
+    CAGradientLayer *_rimGrad;
     UILabel *_meta, *_titleLabel, *_artistLabel, *_secondary;
 }
 
 - (void)applyArtworkBorder {
-    if (!_rim) return;
+    if (!_rim || !_rimGrad || !_rimMask) return;
     CGFloat scale = MAX(1.0, self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : UIScreen.mainScreen.scale);
-    _rim.borderWidth = _episode ? MAX(1.0 / scale, round(0.5 * scale) / scale) : (1.0 / scale);
-    _rim.borderColor = [UIColor colorWithWhite:1.0 alpha:_episode ? 0.10 : 0.27].CGColor;
+    CGFloat stroke = 1.0 / scale;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _rimGrad.frame = _rim.bounds;
+    _rimMask.frame = _rim.bounds;
+    _rimMask.borderWidth = stroke;
+    [CATransaction commit];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -1353,11 +1359,24 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     }
     [self.view addSubview:_art];
 
-    // Draw the hairline inner border on a separate continuous-curve overlay so UIImageView clipping does not distort the artwork corners.
+    // Subtle diagonal specular rim around the cover (matching 3bc26def), masked with a continuous-curve border so corners match _art exactly.
     _rim = [CALayer layer];
     _rim.frame = _art.frame;
     _rim.cornerRadius = artRadius;
     _rim.cornerCurve = kCACornerCurveContinuous;
+    _rim.masksToBounds = YES;
+    _rimGrad = [CAGradientLayer layer];
+    _rimGrad.startPoint = CGPointZero;
+    _rimGrad.endPoint = CGPointMake(1, 1);
+    _rimGrad.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.08].CGColor, (id)[UIColor colorWithWhite:1 alpha:0.01].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.01].CGColor, (id)[UIColor colorWithWhite:1 alpha:0.05].CGColor];
+    _rimGrad.locations = @[@0.0, @0.35, @0.65, @1.0];
+    _rimMask = [CALayer layer];
+    _rimMask.cornerRadius = artRadius;
+    _rimMask.cornerCurve = kCACornerCurveContinuous;
+    _rimMask.borderColor = UIColor.whiteColor.CGColor;
+    _rimGrad.mask = _rimMask;
+    [_rim addSublayer:_rimGrad];
     [self applyArtworkBorder];
     [self.view.layer addSublayer:_rim];
 
@@ -1461,6 +1480,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
             [CATransaction setDisableActions:YES];
             self->_rim.frame = self->_art.frame;
             [CATransaction commit];
+            [self applyArtworkBorder];
             CGFloat y = round((cardH - totalH) * 0.5);
             if (metaH > 0) {
                 CGFloat maxMetaW = MAX(0, textW - badgeGap - badgeSide);
@@ -1530,6 +1550,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     [CATransaction setDisableActions:YES];
     _rim.frame = _art.frame;
     [CATransaction commit];
+    [self applyArtworkBorder];
     _chevron.frame = mirrorRect(CGRectMake(cardW - 13.0 - chevSize.width, round((cardH - chevSize.height) * 0.5), chevSize.width, chevSize.height), cardW, rtl);
     CGFloat y = round((cardH - totalH) * 0.5);
     _titleLabel.text = title;
