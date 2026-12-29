@@ -129,58 +129,69 @@ static NSDate *dateFromPBFields(NSArray<SGPBField *> *fields) {
     return [utc dateFromComponents:comps];
 }
 
+static NSString *stripHTMLTags(NSString *text) {
+    if (!text.length || [text rangeOfString:@"<"].location == NSNotFound) return text;
+    static NSRegularExpression *blockTags, *anyTag;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        blockTags = [NSRegularExpression regularExpressionWithPattern:@"</?(?:p|div|li|tr|br|h[1-6]|blockquote)\\b[^>]*>"
+                                                              options:NSRegularExpressionCaseInsensitive error:nil];
+        anyTag = [NSRegularExpression regularExpressionWithPattern:@"<[^>]+>" options:0 error:nil];
+    });
+    NSString *out = [blockTags stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@" "];
+    return [anyTag stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
+}
+
+static NSString *decodeHTMLEntities(NSString *text) {
+    if (!text.length || [text rangeOfString:@"&"].location == NSNotFound) return text;
+    static NSRegularExpression *entities;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        entities = [NSRegularExpression regularExpressionWithPattern:@"&(amp|lt|gt|quot|apos|nbsp|#x[0-9a-fA-F]+|#[0-9]+);" options:0 error:nil];
+    });
+    NSMutableString *mut = [text mutableCopy];
+    NSArray<NSTextCheckingResult *> *matches = [entities matchesInString:mut options:0 range:NSMakeRange(0, mut.length)];
+    for (NSTextCheckingResult *match in [matches reverseObjectEnumerator]) {
+        NSString *tok = [mut substringWithRange:[match rangeAtIndex:1]], *rep = nil;
+        if ([tok isEqualToString:@"amp"]) rep = @"&";
+        else if ([tok isEqualToString:@"lt"]) rep = @"<";
+        else if ([tok isEqualToString:@"gt"]) rep = @">";
+        else if ([tok isEqualToString:@"quot"]) rep = @"\"";
+        else if ([tok isEqualToString:@"apos"]) rep = @"'";
+        else if ([tok isEqualToString:@"nbsp"]) rep = @" ";
+        else if ([tok hasPrefix:@"#"]) {
+            BOOL hex = [tok hasPrefix:@"#x"] || [tok hasPrefix:@"#X"];
+            unsigned long cp = strtoul(tok.UTF8String + (hex ? 2 : 1), NULL, hex ? 16 : 10);
+            if (cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                UTF32Char ch = (UTF32Char)cp;
+                rep = [[NSString alloc] initWithBytes:&ch length:sizeof(ch) encoding:NSUTF32LittleEndianStringEncoding];
+            }
+        }
+        if (rep) [mut replaceCharactersInRange:match.range withString:rep];
+    }
+    return mut;
+}
+
+static NSString *normalizeWhitespace(NSString *text) {
+    if (!text.length) return @"";
+    BOOL hasWS = [text rangeOfString:@"\n"].location != NSNotFound || [text rangeOfString:@"\r"].location != NSNotFound
+              || [text rangeOfString:@"\t"].location != NSNotFound || [text rangeOfString:@"  "].location != NSNotFound;
+    if (!hasWS) return text;
+    static NSRegularExpression *ws;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ws = [NSRegularExpression regularExpressionWithPattern:@"\\s+" options:0 error:nil]; });
+    return [ws stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@" "];
+}
+
 static NSString *plainEpisodeDescription(NSString *raw) {
     if (!raw.length) return @"";
-    BOOL hasHTML = [raw rangeOfString:@"<"].location != NSNotFound || [raw rangeOfString:@"&"].location != NSNotFound;
-    BOOL hasWS = [raw rangeOfString:@"\n"].location != NSNotFound || [raw rangeOfString:@"\r"].location != NSNotFound
-              || [raw rangeOfString:@"\t"].location != NSNotFound || [raw rangeOfString:@"  "].location != NSNotFound;
-    if (!hasHTML && !hasWS) return [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString *out = raw;
-    if ([out rangeOfString:@"<"].location != NSNotFound) {
-        static NSRegularExpression *blockTags, *anyTag;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            blockTags = [NSRegularExpression regularExpressionWithPattern:@"</?(?:p|div|li|tr|br|h[1-6]|blockquote)\\b[^>]*>"
-                                                                  options:NSRegularExpressionCaseInsensitive error:nil];
-            anyTag = [NSRegularExpression regularExpressionWithPattern:@"<[^>]+>" options:0 error:nil];
-        });
-        if (blockTags) out = [blockTags stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@" "];
-        if (anyTag) out = [anyTag stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
-    }
-    if ([out rangeOfString:@"&"].location != NSNotFound) {
-        static NSRegularExpression *entities;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            entities = [NSRegularExpression regularExpressionWithPattern:@"&(amp|lt|gt|quot|apos|nbsp|#x[0-9a-fA-F]+|#[0-9]+);" options:0 error:nil];
-        });
-        if (entities) {
-            NSMutableString *mut = [out mutableCopy];
-            for (NSTextCheckingResult *match in [[entities matchesInString:mut options:0 range:NSMakeRange(0, mut.length)] reverseObjectEnumerator]) {
-                NSString *tok = [mut substringWithRange:[match rangeAtIndex:1]], *rep = nil;
-                if ([tok isEqualToString:@"amp"]) rep = @"&";
-                else if ([tok isEqualToString:@"lt"]) rep = @"<";
-                else if ([tok isEqualToString:@"gt"]) rep = @">";
-                else if ([tok isEqualToString:@"quot"]) rep = @"\"";
-                else if ([tok isEqualToString:@"apos"]) rep = @"'";
-                else if ([tok isEqualToString:@"nbsp"]) rep = @" ";
-                else if ([tok hasPrefix:@"#"]) {
-                    BOOL hex = [tok hasPrefix:@"#x"] || [tok hasPrefix:@"#X"];
-                    unsigned long cp = strtoul(tok.UTF8String + (hex ? 2 : 1), NULL, hex ? 16 : 10);
-                    if (cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) {
-                        UTF32Char ch = (UTF32Char)cp;
-                        rep = [[NSString alloc] initWithBytes:&ch length:sizeof(ch) encoding:NSUTF32LittleEndianStringEncoding];
-                    }
-                }
-                if (rep) [mut replaceCharactersInRange:match.range withString:rep];
-            }
-            out = mut;
-        }
-    }
-    static NSRegularExpression *ws;
-    static dispatch_once_t wsOnce;
-    dispatch_once(&wsOnce, ^{ ws = [NSRegularExpression regularExpressionWithPattern:@"\\s+" options:0 error:nil]; });
-    if (ws) out = [ws stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@" "];
-    return [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    static NSCharacterSet *wsSet;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ wsSet = NSCharacterSet.whitespaceAndNewlineCharacterSet; });
+    NSString *out = stripHTMLTags(raw);
+    out = decodeHTMLEntities(out);
+    out = normalizeWhitespace(out);
+    return [out stringByTrimmingCharactersInSet:wsSet];
 }
 
 // spotify.metadata.Track, .Artist and .Album.
@@ -1379,6 +1390,8 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     UILabel *_meta, *_titleLabel, *_artistLabel, *_secondary;
 }
 
+#pragma mark - artwork border & layers
+
 - (void)applyArtworkBorder {
     if (!_rim || !_rimGrad || !_rimMask) return;
     CGFloat scale = MAX(1.0, self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : UIScreen.mainScreen.scale);
@@ -1403,17 +1416,22 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     if (_rim && previous.displayScale != self.traitCollection.displayScale) [self applyArtworkBorder];
 }
 
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.view.backgroundColor = [UIColor colorWithRed:28.0 / 255.0 green:28.0 / 255.0 blue:30.0 / 255.0 alpha:1.0];
-    self.view.layer.cornerRadius = 32;
-    self.view.layer.cornerCurve = kCACornerCurveContinuous;
-    self.view.clipsToBounds = YES;
+- (void)updateArtworkFrame:(CGRect)frame {
+    _art.frame = frame;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _rim.frame = frame;
+    [CATransaction commit];
+    [self applyArtworkBorder];
+}
 
+#pragma mark - view setup
+
+- (void)setupArtworkViews {
     const CGFloat artSide = _episode ? 94.0 : 92.0;
     const CGFloat pad = _episode ? 14.5 : 16.0;
     const CGFloat artRadius = _episode ? 18.0 : 16.0;
+
     _art = [[UIImageView alloc] initWithFrame:CGRectMake(pad, pad, artSide, artSide)];
     _art.contentMode = UIViewContentModeScaleAspectFill;
     _art.clipsToBounds = YES;
@@ -1435,21 +1453,26 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     _rim.cornerRadius = artRadius;
     _rim.cornerCurve = kCACornerCurveContinuous;
     _rim.masksToBounds = YES;
+
     _rimGrad = [CAGradientLayer layer];
     _rimGrad.startPoint = CGPointZero;
     _rimGrad.endPoint = CGPointMake(1, 1);
     _rimGrad.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.08].CGColor, (id)[UIColor colorWithWhite:1 alpha:0.01].CGColor,
                         (id)[UIColor colorWithWhite:1 alpha:0.01].CGColor, (id)[UIColor colorWithWhite:1 alpha:0.05].CGColor];
     _rimGrad.locations = @[@0.0, @0.35, @0.65, @1.0];
+
     _rimMask = [CALayer layer];
     _rimMask.cornerRadius = artRadius;
     _rimMask.cornerCurve = kCACornerCurveContinuous;
     _rimMask.borderColor = UIColor.whiteColor.CGColor;
     _rimGrad.mask = _rimMask;
+
     [_rim addSublayer:_rimGrad];
     [self applyArtworkBorder];
     [self.view.layer addSublayer:_rim];
+}
 
+- (void)setupLabelsAndAccessories {
     _titleLabel = [UILabel new];
     _titleLabel.textColor = UIColor.whiteColor;
     _titleLabel.numberOfLines = 2;
@@ -1493,6 +1516,18 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         _artistLabel.accessibilityElementsHidden = YES;
         [self.view addSubview:_artistLabel];
     }
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.view.backgroundColor = [UIColor colorWithRed:28.0 / 255.0 green:28.0 / 255.0 blue:30.0 / 255.0 alpha:1.0];
+    self.view.layer.cornerRadius = 32;
+    self.view.layer.cornerCurve = kCACornerCurveContinuous;
+    self.view.clipsToBounds = YES;
+
+    [self setupArtworkViews];
+    [self setupLabelsAndAccessories];
     [self refreshAnimated:NO];
 }
 
@@ -1512,88 +1547,98 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     if (self.isViewLoaded) [self refreshAnimated:!SGRReduceMotion()];
 }
 
+#pragma mark - layout & accessibility
+
 - (void)refreshAnimated:(BOOL)animated {
+    if (_episode) [self refreshEpisodeAnimated:animated];
+    else [self refreshSongAnimated:animated];
+}
+
+- (void)refreshEpisodeAnimated:(BOOL)animated {
     CGFloat screenW = self.view.window.bounds.size.width ?: UIScreen.mainScreen.bounds.size.width;
-    const CGFloat maxCardW = MIN(_episode ? 358.0 : 343.0, screenW - 32.0);
-    const CGFloat artSide = _episode ? 94.0 : 92.0;
-    const CGFloat hPad = _episode ? 14.5 : 16.0;
-    const CGFloat vPad = _episode ? 14.5 : 16.0;
-    const CGFloat artGap = _episode ? 12.0 : 16.0;
+    const CGFloat maxCardW = MIN(358.0, screenW - 32.0);
+    const CGFloat artSide = 94.0, hPad = 14.5, vPad = 14.5, artGap = 12.0;
     const CGFloat textX = hPad + artSide + artGap;
     UIColor *muted = [UIColor colorWithWhite:1.0 alpha:0.60];
-    NSString *title = _titleText.length ? _titleText : (_episode ? SGL(@"Episode") : SGL(@"Track"));
+    NSString *title = _titleText.length ? _titleText : SGL(@"Episode");
     BOOL rtl = self.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
 
-    if (_episode) {
-        NSString *rel = relativeEpisodeDate(_publishDate);
-        NSString *desc = _episodeDescription.length ? _episodeDescription : (_artistText.length ? _artistText : (_albumText ?: @""));
-        UIFont *metaFont = previewEpisodeMetaFont();
-        UIFont *titleFont = previewEpisodeTitleFont();
-        UIFont *descFont = previewEpisodeDescFont();
-        NSString *metaText = (rel.length && _explicitFlag) ? [rel stringByAppendingString:@" ·"] : (rel ?: @"");
-        CGFloat badgeSide = _explicitFlag ? 8.0 : 0.0, badgeGap = (rel.length && _explicitFlag) ? 4.0 : 0.0;
-        CGFloat metaW = (metaText.length ? previewTextWidth(metaText, metaFont) : 0) + badgeGap + badgeSide;
-        CGFloat widest = MAX(metaW, MAX(previewTextWidth(title, titleFont),
-                                        desc.length ? previewTextWidth(desc, descFont) : 0));
-        CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(textX + widest + hPad)));
-        CGFloat textW = cardW - hPad - textX;
-        CGFloat metaH = (rel.length || _explicitFlag) ? ceil(metaFont.lineHeight) : 0;
-        CGFloat titleH = measuredTextHeight(title, titleFont, textW, 2);
-        CGFloat descH = measuredTextHeight(desc, descFont, textW, 2);
-        CGFloat gapMeta = metaH > 0 ? 2.0 : 0, gapDesc = descH > 0 ? 3.0 : 0;
-        CGFloat totalH = metaH + gapMeta + titleH + gapDesc + descH;
-        CGFloat cardH = MAX(artSide + vPad * 2.0, totalH + vPad * 2.0);
-        self.preferredContentSize = CGSizeMake(cardW, cardH);
-        void (^update)(void) = ^{
-            self->_art.frame = mirrorRect(CGRectMake(hPad, round((cardH - artSide) * 0.5), artSide, artSide), cardW, rtl);
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            self->_rim.frame = self->_art.frame;
-            [CATransaction commit];
-            [self applyArtworkBorder];
-            CGFloat y = round((cardH - totalH) * 0.5);
-            if (metaH > 0) {
-                CGFloat maxMetaW = MAX(0, textW - badgeGap - badgeSide);
-                CGFloat shownMetaW = metaText.length ? MIN(maxMetaW, previewTextWidth(metaText, metaFont)) : 0;
-                self->_meta.font = metaFont;
-                self->_meta.textColor = muted;
-                self->_meta.text = metaText;
-                self->_meta.hidden = !metaText.length;
-                self->_meta.frame = mirrorRect(CGRectMake(textX, y, shownMetaW, metaH), cardW, rtl);
-                self->_explicit.hidden = !self->_explicitFlag;
-                if (self->_explicitFlag) {
-                    CGFloat badgeX = textX + (metaText.length ? shownMetaW + badgeGap : 0);
-                    CGFloat badgeY = y + round(metaFont.ascender - metaFont.capHeight * 0.5 - badgeSide * 0.5);
-                    self->_explicit.frame = mirrorRect(CGRectMake(badgeX, badgeY, badgeSide, badgeSide), cardW, rtl);
-                }
-                y += metaH + gapMeta;
-            } else {
-                self->_meta.hidden = YES;
-                self->_explicit.hidden = YES;
+    NSString *rel = relativeEpisodeDate(_publishDate);
+    NSString *desc = _episodeDescription.length ? _episodeDescription : (_artistText.length ? _artistText : (_albumText ?: @""));
+    UIFont *metaFont = previewEpisodeMetaFont();
+    UIFont *titleFont = previewEpisodeTitleFont();
+    UIFont *descFont = previewEpisodeDescFont();
+
+    NSString *metaText = (rel.length && _explicitFlag) ? [rel stringByAppendingString:@" ·"] : (rel ?: @"");
+    CGFloat badgeSide = _explicitFlag ? 8.0 : 0.0, badgeGap = (rel.length && _explicitFlag) ? 4.0 : 0.0;
+    CGFloat metaW = (metaText.length ? previewTextWidth(metaText, metaFont) : 0) + badgeGap + badgeSide;
+    CGFloat widest = MAX(metaW, MAX(previewTextWidth(title, titleFont), desc.length ? previewTextWidth(desc, descFont) : 0));
+    CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(textX + widest + hPad)));
+    CGFloat textW = cardW - hPad - textX;
+
+    CGFloat metaH = (rel.length || _explicitFlag) ? ceil(metaFont.lineHeight) : 0;
+    CGFloat titleH = measuredTextHeight(title, titleFont, textW, 2);
+    CGFloat descH = measuredTextHeight(desc, descFont, textW, 2);
+    CGFloat gapMeta = metaH > 0 ? 2.0 : 0, gapDesc = descH > 0 ? 3.0 : 0;
+    CGFloat totalH = metaH + gapMeta + titleH + gapDesc + descH;
+    CGFloat cardH = MAX(artSide + vPad * 2.0, totalH + vPad * 2.0);
+    self.preferredContentSize = CGSizeMake(cardW, cardH);
+
+    void (^update)(void) = ^{
+        [self updateArtworkFrame:mirrorRect(CGRectMake(hPad, round((cardH - artSide) * 0.5), artSide, artSide), cardW, rtl)];
+        CGFloat y = round((cardH - totalH) * 0.5);
+        if (metaH > 0) {
+            CGFloat maxMetaW = MAX(0, textW - badgeGap - badgeSide);
+            CGFloat shownMetaW = metaText.length ? MIN(maxMetaW, previewTextWidth(metaText, metaFont)) : 0;
+            self->_meta.font = metaFont;
+            self->_meta.textColor = muted;
+            self->_meta.text = metaText;
+            self->_meta.hidden = !metaText.length;
+            self->_meta.frame = mirrorRect(CGRectMake(textX, y, shownMetaW, metaH), cardW, rtl);
+            self->_explicit.hidden = !self->_explicitFlag;
+            if (self->_explicitFlag) {
+                CGFloat badgeX = textX + (metaText.length ? shownMetaW + badgeGap : 0);
+                CGFloat badgeY = y + round(metaFont.ascender - metaFont.capHeight * 0.5 - badgeSide * 0.5);
+                self->_explicit.frame = mirrorRect(CGRectMake(badgeX, badgeY, badgeSide, badgeSide), cardW, rtl);
             }
-            self->_titleLabel.text = title;
-            self->_titleLabel.font = titleFont;
-            self->_titleLabel.frame = mirrorRect(CGRectMake(textX, y, textW, titleH), cardW, rtl);
-            y += titleH + gapDesc;
-            self->_secondary.text = desc;
-            self->_secondary.font = descFont;
-            self->_secondary.textColor = muted;
-            self->_secondary.hidden = descH <= 0;
-            self->_secondary.frame = mirrorRect(CGRectMake(textX, y, textW, descH), cardW, rtl);
-        };
-        if (animated) [UIView transitionWithView:self.view duration:0.18 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:update completion:nil];
-        else update();
-        NSMutableArray<NSString *> *spoken = [NSMutableArray array];
-        if (rel.length) [spoken addObject:rel];
-        if (title.length) [spoken addObject:title];
-        if (_explicitFlag) [spoken addObject:SGL(@"Explicit")];
-        if (desc.length) [spoken addObject:desc];
-        self.view.isAccessibilityElement = YES;
-        self.view.accessibilityLabel = [spoken componentsJoinedByString:@", "];
-        self.view.accessibilityHint = SGL(@"Double tap to view episode");
-        self.view.accessibilityTraits = UIAccessibilityTraitButton;
-        return;
-    }
+            y += metaH + gapMeta;
+        } else {
+            self->_meta.hidden = YES;
+            self->_explicit.hidden = YES;
+        }
+        self->_titleLabel.text = title;
+        self->_titleLabel.font = titleFont;
+        self->_titleLabel.frame = mirrorRect(CGRectMake(textX, y, textW, titleH), cardW, rtl);
+        y += titleH + gapDesc;
+        self->_secondary.text = desc;
+        self->_secondary.font = descFont;
+        self->_secondary.textColor = muted;
+        self->_secondary.hidden = descH <= 0;
+        self->_secondary.frame = mirrorRect(CGRectMake(textX, y, textW, descH), cardW, rtl);
+    };
+
+    if (animated) [UIView transitionWithView:self.view duration:0.18 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:update completion:nil];
+    else update();
+
+    NSMutableArray<NSString *> *spoken = [NSMutableArray array];
+    if (rel.length) [spoken addObject:rel];
+    if (title.length) [spoken addObject:title];
+    if (_explicitFlag) [spoken addObject:SGL(@"Explicit")];
+    if (desc.length) [spoken addObject:desc];
+    self.view.isAccessibilityElement = YES;
+    self.view.accessibilityLabel = [spoken componentsJoinedByString:@", "];
+    self.view.accessibilityHint = SGL(@"Double tap to view episode");
+    self.view.accessibilityTraits = UIAccessibilityTraitButton;
+}
+
+- (void)refreshSongAnimated:(BOOL)animated {
+    CGFloat screenW = self.view.window.bounds.size.width ?: UIScreen.mainScreen.bounds.size.width;
+    const CGFloat maxCardW = MIN(343.0, screenW - 32.0);
+    const CGFloat artSide = 92.0, hPad = 16.0, vPad = 16.0, artGap = 16.0;
+    const CGFloat textX = hPad + artSide + artGap;
+    UIColor *muted = [UIColor colorWithWhite:1.0 alpha:0.60];
+    NSString *title = _titleText.length ? _titleText : SGL(@"Track");
+    BOOL rtl = self.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
 
     UIFont *titleFont = previewSongTitleFont();
     UIFont *artistFont = previewSongArtistFont();
@@ -1606,6 +1651,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     CGFloat rightPad = 10.0 + chevSize.width + 13.0;
     CGFloat cardW = MAX(MIN(maxCardW, 340.0), MIN(maxCardW, ceil(textX + widest + rightPad)));
     CGFloat textW = cardW - rightPad - textX;
+
     CGFloat titleH = measuredTextHeight(title, titleFont, textW, 2);
     CGFloat artistH = artist.length ? ceil(artistFont.lineHeight) : 0;
     CGFloat albumH = measuredTextHeight(album, albumFont, textW, 2);
@@ -1615,12 +1661,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     CGFloat cardH = MAX(artSide + vPad * 2.0, totalH + vPad * 2.0);
     self.preferredContentSize = CGSizeMake(cardW, cardH);
 
-    _art.frame = mirrorRect(CGRectMake(hPad, round((cardH - artSide) * 0.5), artSide, artSide), cardW, rtl);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _rim.frame = _art.frame;
-    [CATransaction commit];
-    [self applyArtworkBorder];
+    [self updateArtworkFrame:mirrorRect(CGRectMake(hPad, round((cardH - artSide) * 0.5), artSide, artSide), cardW, rtl)];
     _chevron.frame = mirrorRect(CGRectMake(cardW - 13.0 - chevSize.width, round((cardH - chevSize.height) * 0.5), chevSize.width, chevSize.height), cardW, rtl);
     CGFloat y = round((cardH - totalH) * 0.5);
     _titleLabel.text = title;
