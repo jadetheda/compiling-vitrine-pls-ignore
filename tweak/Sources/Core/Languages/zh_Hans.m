@@ -2937,5 +2937,7 @@ const char *const SGLanguage_zh_Hans[] = {
     "Double tap to view album", "轻点两下查看专辑",
     "Queue preview card", "播放列表预览卡片",
     "Shows song or episode details on long press", "长按时显示歌曲或单集详情",
+    "Queue drag blur", "拖动背景模糊",
+    "Blurs behind a song while reordering", "重新排序时模糊歌曲背景",
     0,
 };

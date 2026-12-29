@@ -2937,5 +2937,7 @@ const char *const SGLanguage_nl[] = {
     "Double tap to view album", "Tik dubbel om het album te bekijken",
     "Queue preview card", "Voorbeeldkaart in wachtrij",
     "Shows song or episode details on long press", "Toont nummer- of afleveringsdetails bij lang indrukken",
+    "Queue drag blur", "Vervaging bij slepen",
+    "Blurs behind a song while reordering", "Vervaagt de achtergrond tijdens het herordenen",
     0,
 };

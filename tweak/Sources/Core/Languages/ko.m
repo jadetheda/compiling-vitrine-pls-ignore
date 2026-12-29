@@ -2937,5 +2937,7 @@ const char *const SGLanguage_ko[] = {
     "Double tap to view album", "앨범을 보려면 두 번 탭하세요",
     "Queue preview card", "대기열 미리보기 카드",
     "Shows song or episode details on long press", "길게 누를 때 곡 또는 에피소드 세부 정보 표시",
+    "Queue drag blur", "드래그 시 흐림 효과",
+    "Blurs behind a song while reordering", "순서를 바꿀 때 곡 뒤 배경을 흐리게 합니다",
     0,
 };

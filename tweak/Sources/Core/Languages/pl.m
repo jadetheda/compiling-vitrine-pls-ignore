@@ -2937,5 +2937,7 @@ const char *const SGLanguage_pl[] = {
     "Double tap to view album", "Stuknij dwukrotnie, aby zobaczyć album",
     "Queue preview card", "Karta podglądu kolejki",
     "Shows song or episode details on long press", "Pokazuje szczegóły utworu lub odcinka po przytrzymaniu",
+    "Queue drag blur", "Rozmycie podczas przeciągania",
+    "Blurs behind a song while reordering", "Rozmywa tło utworu podczas zmiany kolejności",
     0,
 };
