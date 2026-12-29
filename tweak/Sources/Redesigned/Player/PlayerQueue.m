@@ -535,6 +535,7 @@ static UIImage *swipeQueueImage(void) {
     [self setNeedsLayout];
 }
 - (void)setCustomSwipeRow:(BOOL)customSwipeRow {
+    if (!customSwipeRow && !_customSwipeRow && !_shifted) return;
     _customSwipeRow = customSwipeRow;
     if (!customSwipeRow) {
         self.contentView.alpha = 1;
@@ -893,7 +894,7 @@ static UIImage *swipeQueueImage(void) {
     };
     void (^finish)(BOOL) = ^(BOOL finished) {
         SGRQueueCell *cell = weakSelf;
-        if (!cell) return;
+        if (!cell || !cell->_committingQueue) return;
         cell->_queueCapsule.hidden = YES;
         cell->_queueCapsule.alpha = 0;
         cell->_queueIcon.transform = CGAffineTransformIdentity;
@@ -902,7 +903,7 @@ static UIImage *swipeQueueImage(void) {
     };
     if (SGRReduceMotion()) { apply(); finish(YES); }
     else [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.4
-                             options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:apply completion:finish];
+                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:apply completion:finish];
 }
 - (void)commitDeleteWithStretch:(BOOL)needsStretch {
     if (_deleting) return;
@@ -1551,9 +1552,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         shown.backgroundConfiguration = ground;
     };
     NSString *trackAddress = SGURIString(track.URI);
-    cell.played = played;
     cell.canQueue = [trackAddress hasPrefix:@"spotify:track:"] || isEpisode(trackAddress);
-    cell.swipeMargin = _margin;
     cell.willBeginSwipe = ^(SGRQueueCell *active) { [weakSelf closeSwipesExcept:active]; };
     cell.onQueue = ^(SGRQueueCell *active) {
         SGRQueueView *view = weakSelf;
