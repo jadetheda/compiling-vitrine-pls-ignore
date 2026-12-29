@@ -382,7 +382,51 @@ static CGFloat dragBoundedRubberBand(CGFloat over, CGFloat maxOffset) {
 }
 @end
 
-// Live gaussian backdrop blur placed behind a floating dragged row (matching Apple Music's lifted row surface).
+// Exterior-only elevation shadow for a floating dragged row: sits strictly outside bounds so zero dark backing enters the clear blur.
+@interface SGRQueueDragShadowView : UIView
+@end
+@implementation SGRQueueDragShadowView {
+    CAGradientLayer *_top;
+    CAGradientLayer *_bottom;
+    SGQueueNoActionsDelegate *_noActions;
+    CGRect _lastBounds;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
+    self.clipsToBounds = NO;
+    self.userInteractionEnabled = NO;
+    _noActions = [SGQueueNoActionsDelegate new];
+    _top = [CAGradientLayer layer];
+    _top.delegate = _noActions;
+    _top.colors = @[(id)UIColor.clearColor.CGColor, (id)[UIColor colorWithWhite:0 alpha:0.12].CGColor];
+    _bottom = [CAGradientLayer layer];
+    _bottom.delegate = _noActions;
+    _bottom.colors = @[(id)[UIColor colorWithWhite:0 alpha:0.16].CGColor, (id)UIColor.clearColor.CGColor];
+    [self.layer addSublayer:_top];
+    [self.layer addSublayer:_bottom];
+    _lastBounds = CGRectNull;
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.bounds;
+    if (CGRectEqualToRect(b, _lastBounds)) return;
+    _lastBounds = b;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _top.frame = CGRectMake(0, -8.0, b.size.width, 8.0);
+    _bottom.frame = CGRectMake(0, b.size.height, b.size.width, 10.0);
+    [CATransaction commit];
+}
+- (void)dealloc {
+    _top.delegate = nil;
+    _bottom.delegate = nil;
+}
+@end
+
+// Live gaussian backdrop blur placed behind a floating dragged row (pure transparent blur without gray veil).
 @interface SGRQueueDragBlurView : UIView
 @end
 @implementation SGRQueueDragBlurView {
@@ -393,8 +437,10 @@ static CGFloat dragBoundedRubberBand(CGFloat over, CGFloat maxOffset) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
     self.userInteractionEnabled = NO;
     self.clipsToBounds = YES;
+    self.layer.allowsGroupOpacity = NO;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     if (SGRReduceTransparency()) {
         self.backgroundColor = [UIColor colorWithWhite:0.14 alpha:0.94];
@@ -409,8 +455,11 @@ static CGFloat dragBoundedRubberBand(CGFloat over, CGFloat maxOffset) {
             backdrop.delegate = _noActions;
             backdrop.frame = self.bounds;
             backdrop.masksToBounds = YES;
-            [gaussian setValue:@(18.0) forKey:@"inputRadius"];
-            [gaussian setValue:@YES forKey:@"inputNormalizeEdges"];
+            backdrop.rasterizationScale = 1.0;
+            [gaussian setValue:@(16.0) forKey:@"inputRadius"];
+            @try {
+                [gaussian setValue:@YES forKey:@"inputNormalizeEdges"];
+            } @catch (__unused NSException *ignored) {}
             backdrop.filters = @[gaussian];
             SEL setScale = NSSelectorFromString(@"setScale:");
             if ([backdrop respondsToSelector:setScale]) ((void (*)(id, SEL, double))objc_msgSend)(backdrop, setScale, 0.5);
@@ -419,25 +468,22 @@ static CGFloat dragBoundedRubberBand(CGFloat over, CGFloat maxOffset) {
             [self.layer addSublayer:backdrop];
             [CATransaction commit];
             _backdrop = backdrop;
-
-            UIView *tint = [[UIView alloc] initWithFrame:self.bounds];
-            tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.048];
-            tint.userInteractionEnabled = NO;
-            [self addSubview:tint];
-            _content = tint;
         } @catch (__unused NSException *e) {
             [_backdrop removeFromSuperlayer];
             _backdrop = nil;
             _noActions = nil;
-            [_content removeFromSuperview];
-            _content = nil;
         }
     }
     if (!_backdrop) {
-        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+        UIVisualEffect *effect = nil;
+        Class glass = NSClassFromString(@"UIGlassEffect");
+        BOOL clearGlass = [glass respondsToSelector:@selector(effectWithStyle:)];
+        if (clearGlass) effect = [glass effectWithStyle:1];
+        if (!effect) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark];
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:effect];
         blur.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         blur.frame = self.bounds;
-        blur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.048];
+        blur.alpha = clearGlass ? 1.0 : 0.65;
         blur.userInteractionEnabled = NO;
         [self addSubview:blur];
         _content = blur;
@@ -1817,6 +1863,8 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     NSArray<NSString *> *_dragSectionKeys;
     NSInteger _dragTargetItem;
     UIView *_dragHost;
+    __weak UIView *_settlingHost;
+    SGRQueueDragShadowView *_dragShadow;
     SGRQueueDragBlurView *_dragBlur;
     CGFloat _dragTouchOffsetY;
     CGFloat _dragLastPointY;
@@ -1841,12 +1889,14 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     __weak SGRQueueView *weakSelf = self;
     _editor = [[SGQueueEditor alloc] initWithPlayer:self changed:^{ [weakSelf changed]; }];
 
-    self.clipsToBounds = YES;
+    // Let _dragHost span full screen width past _stage insets while _listWrap still clips scrolling rows and the fade mask.
+    self.clipsToBounds = NO;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;   // its menu's too, on a phone in light mode
 
     // Keep the top/bottom fade mask on a stationary wrapper behind _dragHost so CABackdropLayer never sits inside a layer.mask offscreen pass.
     _listWrap = [[UIView alloc] initWithFrame:self.bounds];
     _listWrap.backgroundColor = UIColor.clearColor;
+    _listWrap.clipsToBounds = YES;
     [self addSubview:_listWrap];
 
     UICollectionViewCompositionalLayout *layout = [[UICollectionViewCompositionalLayout alloc]
@@ -1924,7 +1974,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
 
 - (void)fill:(SGRQueueCell *)cell with:(NSString *)identifier {
     cell.identifier = identifier;
-    BOOL dragged = (_dragHost && [_dragKey isEqualToString:identifier]);
+    BOOL dragged = ((_dragHost || _dragSettling) && [_dragKey isEqualToString:identifier]);
     cell.alpha = dragged ? 0 : 1;
     cell.dragging = dragged;
     SPTPlayerTrack *track = _tracks[identifier];
@@ -2584,42 +2634,47 @@ static BOOL lacks(SPTPlayerTrack *track) {
             _dragPrevSampleTime = CACurrentMediaTime();
             _dragVelocityY = 0;
 
-            // Strip any touch highlight before snapshotting so no opaque white box hides the live gaussian blur.
-            BOOL hadHighlight = cell.highlighted;
+            // Strip any touch highlight/selection before snapshotting so no opaque box muddies the clear live blur.
             cell.dragging = YES;
-            if (hadHighlight) {
-                cell.highlighted = NO;
-                [cell setNeedsUpdateConfiguration];
-                [cell layoutIfNeeded];
-            }
+            cell.highlighted = NO;
+            cell.selected = NO;
+            [cell setNeedsUpdateConfiguration];
+            [cell layoutIfNeeded];
 
-            CGRect hostFrame = [cell convertRect:cell.bounds toView:self];
+            CGRect cellInSelf = [cell convertRect:cell.bounds toView:self];
+            CGRect windowInSelf = [self convertRect:self.window.bounds fromView:self.window];
+            if (CGRectGetWidth(windowInSelf) < 1.0) windowInSelf = self.bounds;
+            CGRect hostFrame = CGRectMake(CGRectGetMinX(windowInSelf), CGRectGetMinY(cellInSelf), CGRectGetWidth(windowInSelf), CGRectGetHeight(cellInSelf));
             _dragTouchOffsetY = loc.y - CGRectGetMidY(hostFrame);
             UIView *host = [[UIView alloc] initWithFrame:hostFrame];
             host.backgroundColor = UIColor.clearColor;
+            host.opaque = NO;
             host.clipsToBounds = NO;
             host.userInteractionEnabled = NO;
 
+            SGRQueueDragShadowView *shadow = [[SGRQueueDragShadowView alloc] initWithFrame:host.bounds];
+            shadow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            shadow.alpha = 0;
+            [host addSubview:shadow];
+
             SGRQueueDragBlurView *blur = [[SGRQueueDragBlurView alloc] initWithFrame:host.bounds];
+            blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             blur.alpha = 0;
             [host addSubview:blur];
 
-            UIView *snap = [cell snapshotViewAfterScreenUpdates:hadHighlight];
+            UIView *snap = [cell snapshotViewAfterScreenUpdates:YES];
             if (snap) {
-                snap.frame = host.bounds;
+                snap.frame = CGRectMake(CGRectGetMinX(cellInSelf) - CGRectGetMinX(hostFrame), 0, CGRectGetWidth(cellInSelf), CGRectGetHeight(cellInSelf));
+                snap.backgroundColor = UIColor.clearColor;
+                snap.opaque = NO;
                 snap.userInteractionEnabled = NO;
                 snap.layer.shouldRasterize = NO;
                 [host addSubview:snap];
             }
 
-            host.layer.shadowColor = UIColor.blackColor.CGColor;
-            host.layer.shadowOpacity = 0;
-            host.layer.shadowRadius = 7.0;
-            host.layer.shadowOffset = CGSizeMake(0, 1.5);
-            host.layer.shadowPath = [UIBezierPath bezierPathWithRect:host.bounds].CGPath;
-
             [self addSubview:host];
             _dragHost = host;
+            _dragShadow = shadow;
             _dragBlur = blur;
             cell.alpha = 0;
 
@@ -2633,17 +2688,13 @@ static BOOL lacks(SPTPlayerTrack *track) {
 
             if (SGRReduceMotion()) {
                 blur.alpha = 1;
-                host.layer.shadowOpacity = 0.28f;
+                shadow.alpha = 1;
             } else {
                 [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
-                                 animations:^{ blur.alpha = 1; } completion:nil];
-                CABasicAnimation *sh = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
-                sh.fromValue = @0;
-                sh.toValue = @0.28;
-                sh.duration = 0.18;
-                sh.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-                host.layer.shadowOpacity = 0.28f;
-                [host.layer addAnimation:sh forKey:@"sgr_dragShadow"];
+                                 animations:^{
+                    blur.alpha = 1;
+                    shadow.alpha = 1;
+                } completion:nil];
             }
             break;
         }
@@ -2773,7 +2824,11 @@ static BOOL lacks(SPTPlayerTrack *track) {
     _list.panGestureRecognizer.enabled = YES;
     _dragGesture = nil;
     UIView *host = _dragHost;
+    UIView *settlingHost = _settlingHost;
+    SGRQueueDragShadowView *shadow = _dragShadow;
     _dragHost = nil;
+    _settlingHost = nil;
+    _dragShadow = nil;
     _dragBlur = nil;
     _dragKey = nil;
     _dragFromPath = nil;
@@ -2781,8 +2836,11 @@ static BOOL lacks(SPTPlayerTrack *track) {
     _dragImpact = nil;
     _dragSelection = nil;
     _dragSettling = NO;
+    [shadow.layer removeAllAnimations];
     [host.layer removeAllAnimations];
     [host removeFromSuperview];
+    [settlingHost.layer removeAllAnimations];
+    [settlingHost removeFromSuperview];
     [UIView performWithoutAnimation:^{
         for (UICollectionViewCell *visible in self->_list.visibleCells) {
             visible.transform = CGAffineTransformIdentity;
@@ -2797,6 +2855,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
     _list.panGestureRecognizer.enabled = YES;
     _dragGesture = nil;
     UIView *host = _dragHost;
+    SGRQueueDragShadowView *shadow = _dragShadow;
     SGRQueueDragBlurView *blur = _dragBlur;
     NSString *key = _dragKey;
     NSIndexPath *fromPath = _dragFromPath;
@@ -2807,8 +2866,9 @@ static BOOL lacks(SPTPlayerTrack *track) {
     NSUInteger gen = _dragGeneration;
 
     _dragHost = nil;
+    _settlingHost = host;
+    _dragShadow = nil;
     _dragBlur = nil;
-    _dragKey = nil;
     _dragFromPath = nil;
     _dragSectionKeys = nil;
     _dragImpact = nil;
@@ -2818,13 +2878,18 @@ static BOOL lacks(SPTPlayerTrack *track) {
     CGRect finalFrame = host.frame;
     if (fromPath && target >= 0 && target < (NSInteger)keys.count) {
         UICollectionViewLayoutAttributes *attr = [_list layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:commit ? target : fromPath.item inSection:fromPath.section]];
-        if (attr) finalFrame = [_list convertRect:attr.frame toView:self];
+        if (attr) {
+            CGRect targetInSelf = [_list convertRect:attr.frame toView:self];
+            finalFrame.origin.y = targetInSelf.origin.y;
+            finalFrame.size.height = targetInSelf.size.height;
+        }
     }
     if (commit) [impact impactOccurredWithIntensity:0.55];
 
     void (^settle)(void) = ^{
         host.frame = finalFrame;
         blur.alpha = 0;
+        shadow.alpha = 0;
     };
     void (^finish)(BOOL) = ^(__unused BOOL finished) {
         if (gen != self->_dragGeneration) {
@@ -2832,6 +2897,8 @@ static BOOL lacks(SPTPlayerTrack *track) {
             return;
         }
         self->_dragSettling = NO;
+        self->_settlingHost = nil;
+        self->_dragKey = nil;
         [UIView performWithoutAnimation:^{
             for (UICollectionViewCell *visible in self->_list.visibleCells) {
                 visible.transform = CGAffineTransformIdentity;
@@ -2853,21 +2920,11 @@ static BOOL lacks(SPTPlayerTrack *track) {
     };
     if (SGRReduceMotion()) {
         settle();
-        host.layer.shadowOpacity = 0;
         finish(YES);
     } else {
         CGFloat initVel = 0.2;
         CGFloat dist = finalFrame.origin.y - host.frame.origin.y;
         if (fabs(dist) > 2.0) initVel = MAX(0.0, MIN(2.5, vy / dist));
-        CALayer *presLayer = (CALayer *)host.layer.presentationLayer;
-        float fromOpacity = presLayer ? presLayer.shadowOpacity : host.layer.shadowOpacity;
-        CABasicAnimation *sh = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
-        sh.fromValue = @(fromOpacity);
-        sh.toValue = @0;
-        sh.duration = 0.24;
-        sh.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        host.layer.shadowOpacity = 0;
-        [host.layer addAnimation:sh forKey:@"sgr_dragShadow"];
         [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:initVel
                             options:UIViewAnimationOptionBeginFromCurrentState animations:settle completion:finish];
     }
