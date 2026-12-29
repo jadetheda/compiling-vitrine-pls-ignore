@@ -1341,9 +1341,9 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.clipsToBounds = YES;
 
-    const CGFloat artSide = _episode ? 102.0 : 92.0;
-    const CGFloat pad = _episode ? 14.0 : 16.0;
-    const CGFloat artRadius = _episode ? 20.0 : 16.0;
+    const CGFloat artSide = _episode ? 94.0 : 92.0;
+    const CGFloat pad = _episode ? 14.5 : 16.0;
+    const CGFloat artRadius = _episode ? 18.0 : 16.0;
     _art = [[UIImageView alloc] initWithFrame:CGRectMake(pad, pad, artSide, artSide)];
     _art.contentMode = UIViewContentModeScaleAspectFill;
     _art.clipsToBounds = YES;
@@ -1389,7 +1389,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     [self.view addSubview:_titleLabel];
 
     _secondary = [UILabel new];
-    _secondary.numberOfLines = _episode ? 3 : 2;
+    _secondary.numberOfLines = 2;
     _secondary.lineBreakMode = NSLineBreakByTruncatingTail;
     _secondary.userInteractionEnabled = NO;
     _secondary.accessibilityElementsHidden = YES;
@@ -1444,11 +1444,11 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
 
 - (void)refreshAnimated:(BOOL)animated {
     CGFloat screenW = self.view.window.bounds.size.width ?: UIScreen.mainScreen.bounds.size.width;
-    const CGFloat maxCardW = MIN(_episode ? 350.0 : 343.0, screenW - 32.0);
-    const CGFloat artSide = _episode ? 102.0 : 92.0;
-    const CGFloat hPad = _episode ? 14.0 : 16.0;
-    const CGFloat vPad = _episode ? 14.0 : 16.0;
-    const CGFloat artGap = _episode ? 14.0 : 16.0;
+    const CGFloat maxCardW = MIN(_episode ? 358.0 : 343.0, screenW - 32.0);
+    const CGFloat artSide = _episode ? 94.0 : 92.0;
+    const CGFloat hPad = _episode ? 14.5 : 16.0;
+    const CGFloat vPad = _episode ? 14.5 : 16.0;
+    const CGFloat artGap = _episode ? 12.0 : 16.0;
     const CGFloat textX = hPad + artSide + artGap;
     UIColor *muted = [UIColor colorWithWhite:1.0 alpha:0.60];
     NSString *title = _titleText.length ? _titleText : (_episode ? SGL(@"Episode") : SGL(@"Track"));
@@ -1457,9 +1457,9 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     if (_episode) {
         NSString *rel = relativeEpisodeDate(_publishDate);
         NSString *desc = _episodeDescription.length ? _episodeDescription : (_artistText.length ? _artistText : (_albumText ?: @""));
-        UIFont *metaFont = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-        UIFont *titleFont = [UIFont systemFontOfSize:16.5 weight:UIFontWeightBold];
-        UIFont *descFont = [UIFont systemFontOfSize:15.0 weight:UIFontWeightRegular];
+        UIFont *metaFont = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
+        UIFont *titleFont = [UIFont systemFontOfSize:16.0 weight:UIFontWeightRegular];
+        UIFont *descFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular];
         NSString *metaText = (rel.length && _explicitFlag) ? [rel stringByAppendingString:@" ·"] : (rel ?: @"");
         CGFloat badgeSide = _explicitFlag ? 8.0 : 0.0, badgeGap = (rel.length && _explicitFlag) ? 4.0 : 0.0;
         CGFloat metaW = (metaText.length ? ceil([metaText sizeWithAttributes:@{NSFontAttributeName: metaFont}].width) : 0) + badgeGap + badgeSide;
@@ -1469,7 +1469,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         CGFloat textW = cardW - hPad - textX;
         CGFloat metaH = (rel.length || _explicitFlag) ? ceil(metaFont.lineHeight) : 0;
         CGFloat titleH = measuredTextHeight(title, titleFont, textW, 2);
-        CGFloat descH = measuredTextHeight(desc, descFont, textW, 3);
+        CGFloat descH = measuredTextHeight(desc, descFont, textW, 2);
         CGFloat gapMeta = metaH > 0 ? 2.0 : 0, gapDesc = descH > 0 ? 3.0 : 0;
         CGFloat totalH = metaH + gapMeta + titleH + gapDesc + descH;
         CGFloat cardH = MAX(artSide + vPad * 2.0, totalH + vPad * 2.0);
