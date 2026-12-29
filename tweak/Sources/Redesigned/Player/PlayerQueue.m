@@ -1324,31 +1324,33 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
 
 @implementation SGRQueuePreviewViewController {
     UIImageView *_art, *_explicit, *_chevron;
+    CALayer *_rim;
     UILabel *_meta, *_titleLabel, *_artistLabel, *_secondary;
 }
 
 - (void)applyArtworkBorder {
+    if (!_rim) return;
     CGFloat scale = MAX(1.0, self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : UIScreen.mainScreen.scale);
-    _art.layer.borderWidth = _episode ? MAX(1.0 / scale, round(0.5 * scale) / scale) : (1.0 / scale);
-    _art.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:_episode ? 0.10 : 0.22].CGColor;
+    _rim.borderWidth = _episode ? MAX(1.0 / scale, round(0.5 * scale) / scale) : (1.0 / scale);
+    _rim.borderColor = [UIColor colorWithWhite:1.0 alpha:_episode ? 0.10 : 0.27].CGColor;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
-    if (_art && previous.displayScale != self.traitCollection.displayScale) [self applyArtworkBorder];
+    if (_rim && previous.displayScale != self.traitCollection.displayScale) [self applyArtworkBorder];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.view.backgroundColor = [UIColor colorWithRed:28.0 / 255.0 green:28.0 / 255.0 blue:30.0 / 255.0 alpha:1.0];
-    self.view.layer.cornerRadius = 28;
+    self.view.layer.cornerRadius = 32;
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.clipsToBounds = YES;
 
     const CGFloat artSide = _episode ? 102.0 : 92.0;
     const CGFloat pad = _episode ? 14.0 : 16.0;
-    const CGFloat artRadius = _episode ? 20.0 : 10.0;
+    const CGFloat artRadius = _episode ? 20.0 : 16.0;
     _art = [[UIImageView alloc] initWithFrame:CGRectMake(pad, pad, artSide, artSide)];
     _art.contentMode = UIViewContentModeScaleAspectFill;
     _art.clipsToBounds = YES;
@@ -1363,7 +1365,14 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         SGSongCover(_coverURL, ^(UIImage *loaded) { if (weakArt && loaded) weakArt.image = loaded; });
     }
     [self.view addSubview:_art];
+
+    // Draw the hairline inner border on a separate continuous-curve overlay so UIImageView clipping does not distort the artwork corners.
+    _rim = [CALayer layer];
+    _rim.frame = _art.frame;
+    _rim.cornerRadius = artRadius;
+    _rim.cornerCurve = kCACornerCurveContinuous;
     [self applyArtworkBorder];
+    [self.view.layer addSublayer:_rim];
 
     _titleLabel = [UILabel new];
     _titleLabel.textColor = UIColor.whiteColor;
@@ -1393,7 +1402,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         _explicit.accessibilityElementsHidden = YES;
         [self.view addSubview:_explicit];
     } else {
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
         UIImage *img = [[[UIImage systemImageNamed:@"chevron.forward" withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] imageFlippedForRightToLeftLayoutDirection];
         _chevron = [[UIImageView alloc] initWithImage:img];
         _chevron.tintColor = [UIColor colorWithWhite:1.0 alpha:0.30];
@@ -1461,6 +1470,10 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         self.preferredContentSize = CGSizeMake(cardW, cardH);
         void (^update)(void) = ^{
             self->_art.frame = mirrorRect(CGRectMake(hPad, round((cardH - artSide) * 0.5), artSide, artSide), cardW, rtl);
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            self->_rim.frame = self->_art.frame;
+            [CATransaction commit];
             CGFloat y = round((cardH - totalH) * 0.5);
             if (metaH > 0) {
                 CGFloat maxMetaW = MAX(0, textW - badgeGap - badgeSide);
@@ -1507,7 +1520,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
 
     UIFont *titleFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
     UIFont *artistFont = [UIFont systemFontOfSize:15.0 weight:UIFontWeightRegular];
-    UIFont *albumFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular];
+    UIFont *albumFont = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
     NSString *artist = _artistText ?: @"", *album = _albumText ?: @"";
     CGFloat widest = MAX(ceil([title sizeWithAttributes:@{NSFontAttributeName: titleFont}].width),
                          MAX(artist.length ? ceil([artist sizeWithAttributes:@{NSFontAttributeName: artistFont}].width) : 0,
@@ -1519,13 +1532,17 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     CGFloat titleH = measuredTextHeight(title, titleFont, textW, 2);
     CGFloat artistH = artist.length ? ceil(artistFont.lineHeight) : 0;
     CGFloat albumH = measuredTextHeight(album, albumFont, textW, 2);
-    CGFloat gap1 = artistH > 0 ? 3.0 : 0;
+    CGFloat gap1 = artistH > 0 ? 2.0 : 0;
     CGFloat gap2 = (artistH > 0 && albumH > 0) ? 1.0 : 0;
     CGFloat totalH = titleH + gap1 + artistH + gap2 + albumH;
     CGFloat cardH = MAX(artSide + vPad * 2.0, totalH + vPad * 2.0);
     self.preferredContentSize = CGSizeMake(cardW, cardH);
 
     _art.frame = mirrorRect(CGRectMake(hPad, round((cardH - artSide) * 0.5), artSide, artSide), cardW, rtl);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _rim.frame = _art.frame;
+    [CATransaction commit];
     _chevron.frame = mirrorRect(CGRectMake(cardW - 13.0 - chevSize.width, round((cardH - chevSize.height) * 0.5), chevSize.width, chevSize.height), cardW, rtl);
     CGFloat y = round((cardH - totalH) * 0.5);
     _titleLabel.text = title;
