@@ -2939,5 +2939,7 @@ const char *const SGLanguage_nl[] = {
     "Shows song or episode details on long press", "Toont nummer- of afleveringsdetails bij lang indrukken",
     "Queue drag blur", "Vervaging bij slepen",
     "Blurs behind a song while reordering", "Vervaagt de achtergrond tijdens het herordenen",
+    "Apple Music swipe actions", "Apple Music-veegacties",
+    "Swipe right to queue, left to delete", "Veeg naar rechts voor de wachtrij, naar links om te verwijderen",
     0,
 };

@@ -2939,5 +2939,7 @@ const char *const SGLanguage_vi[] = {
     "Shows song or episode details on long press", "Hiển thị chi tiết bài hát hoặc tập khi nhấn giữ",
     "Queue drag blur", "Làm mờ khi kéo",
     "Blurs behind a song while reordering", "Làm mờ nền phía sau bài hát khi sắp xếp lại",
+    "Apple Music swipe actions", "Thao tác vuốt kiểu Apple Music",
+    "Swipe right to queue, left to delete", "Vuốt phải để thêm vào hàng đợi, vuốt trái để xóa",
     0,
 };

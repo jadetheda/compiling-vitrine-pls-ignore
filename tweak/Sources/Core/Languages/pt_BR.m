@@ -2939,5 +2939,7 @@ const char *const SGLanguage_pt_BR[] = {
     "Shows song or episode details on long press", "Mostra detalhes da música ou do episódio ao manter pressionado",
     "Queue drag blur", "Desfoque ao arrastar na fila",
     "Blurs behind a song while reordering", "Desfoca o fundo ao reordenar uma música",
+    "Apple Music swipe actions", "Gestos de deslizar do Apple Music",
+    "Swipe right to queue, left to delete", "Deslize para a direita para enfileirar e para a esquerda para remover",
     0,
 };

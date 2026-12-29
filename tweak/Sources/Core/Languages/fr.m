@@ -2939,5 +2939,7 @@ const char *const SGLanguage_fr[] = {
     "Shows song or episode details on long press", "Affiche les détails du titre ou de l’épisode lors d’un appui long",
     "Queue drag blur", "Flou lors du glissement",
     "Blurs behind a song while reordering", "Floute l’arrière-plan pendant la réorganisation",
+    "Apple Music swipe actions", "Balayages façon Apple Music",
+    "Swipe right to queue, left to delete", "Balayez à droite pour la file, à gauche pour supprimer",
     0,
 };

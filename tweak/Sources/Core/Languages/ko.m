@@ -2939,5 +2939,7 @@ const char *const SGLanguage_ko[] = {
     "Shows song or episode details on long press", "길게 누를 때 곡 또는 에피소드 세부 정보 표시",
     "Queue drag blur", "드래그 시 흐림 효과",
     "Blurs behind a song while reordering", "순서를 바꿀 때 곡 뒤 배경을 흐리게 합니다",
+    "Apple Music swipe actions", "Apple Music 스타일 스와이프",
+    "Swipe right to queue, left to delete", "오른쪽으로 밀어 대기열 추가, 왼쪽으로 밀어 삭제",
     0,
 };

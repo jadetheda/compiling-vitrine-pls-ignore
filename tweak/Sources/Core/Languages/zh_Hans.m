@@ -2939,5 +2939,7 @@ const char *const SGLanguage_zh_Hans[] = {
     "Shows song or episode details on long press", "长按时显示歌曲或单集详情",
     "Queue drag blur", "拖动背景模糊",
     "Blurs behind a song while reordering", "重新排序时模糊歌曲背景",
+    "Apple Music swipe actions", "Apple Music 滑动操作",
+    "Swipe right to queue, left to delete", "向右滑动加入队列，向左滑动删除",
     0,
 };
