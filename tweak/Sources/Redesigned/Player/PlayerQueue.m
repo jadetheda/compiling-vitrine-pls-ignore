@@ -87,17 +87,28 @@ static SGPBField *pbFirstWire(NSArray<SGPBField *> *fields, uint32_t number, uin
     return nil;
 }
 
-static int32_t decodeSint32(uint64_t raw) {
+static inline int32_t decodeSint32(uint64_t raw) {
     uint32_t n = (uint32_t)raw;
     return (int32_t)((n >> 1) ^ (0u - (n & 1u)));
 }
 
 static NSDate *dateFromPBFields(NSArray<SGPBField *> *fields) {
-    SGPBField *yF = pbFirstWire(fields, 1, 0), *mF = pbFirstWire(fields, 2, 0), *dF = pbFirstWire(fields, 3, 0);
+    if (!fields.count) return nil;
+    SGPBField *yF = nil, *mF = nil, *dF = nil, *hF = nil, *minF = nil;
+    for (SGPBField *field in fields) {
+        if (field.wire != 0) continue;
+        switch (field.number) {
+            case 1: if (!yF) yF = field; break;
+            case 2: if (!mF) mF = field; break;
+            case 3: if (!dF) dF = field; break;
+            case 4: if (!hF) hF = field; break;
+            case 5: if (!minF) minF = field; break;
+            default: break;
+        }
+    }
     if (!yF || !mF || !dF) return nil;
     NSInteger year = decodeSint32(yF.varint), month = decodeSint32(mF.varint), day = decodeSint32(dF.varint);
     if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return nil;
-    SGPBField *hF = pbFirstWire(fields, 4, 0), *minF = pbFirstWire(fields, 5, 0);
     NSDateComponents *comps = [NSDateComponents new];
     comps.year = year;
     comps.month = month;
@@ -198,18 +209,28 @@ enum { kEpisodeName = 2, kEpisodeDescription = 64, kEpisodePublish = 66, kEpisod
 
 static SGRQueueSong *episodeIn(NSArray<SGPBField *> *episode) {
     SGRQueueSong *song = [SGRQueueSong new];
-    NSArray<SGPBField *> *show = SGPBParse(SGPBFirst(episode, kEpisodeShow).payload);
     song.extended = YES;
-    song.title = SGPBText(SGPBFirst(episode, kEpisodeName));
+    SGPBField *nameF = nil, *showF = nil, *descF = nil, *pubF = nil, *expF = nil;
+    for (SGPBField *f in episode) {
+        switch (f.number) {
+            case kEpisodeName: if (!nameF) nameF = f; break;
+            case kEpisodeShow: if (!showF) showF = f; break;
+            case kEpisodeDescription: if (!descF && f.wire == 2) descF = f; break;
+            case kEpisodePublish: if (!pubF && f.wire == 2) pubF = f; break;
+            case kEpisodeExplicit: if (!expF && f.wire == 0) expF = f; break;
+            default: break;
+        }
+    }
+    NSArray<SGPBField *> *show = showF ? SGPBParse(showF.payload) : nil;
+    song.title = SGPBText(nameF);
     song.artist = SGPBText(SGPBFirst(show, kShowName));
     song.album = song.artist;
     song.showURI = SGMetadataURI(@"show", SGPBFirst(show, kID).payload);
-    song.explicitFlag = pbFirstWire(episode, kEpisodeExplicit, 0).varint != 0;
-    NSString *desc = plainEpisodeDescription(SGPBText(pbFirstWire(episode, kEpisodeDescription, 2)));
+    song.explicitFlag = expF ? expF.varint != 0 : NO;
+    NSString *desc = plainEpisodeDescription(SGPBText(descF));
     if (!desc.length) desc = plainEpisodeDescription(SGPBText(pbFirstWire(show, kShowDescription, 2)));
     song.episodeDescription = desc;
-    SGPBField *pub = pbFirstWire(episode, kEpisodePublish, 2);
-    if (pub) song.publishDate = dateFromPBFields(SGPBParse(pub.payload));
+    if (pubF) song.publishDate = dateFromPBFields(SGPBParse(pubF.payload));
     NSString *cover = SGEpisodeCoverIn(episode);
     if (cover) song.cover = SGSongCoverURL(cover);
     return song;
@@ -1289,6 +1310,48 @@ static CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     return rtl ? CGRectMake(width - CGRectGetMaxX(rect), rect.origin.y, rect.size.width, rect.size.height) : rect;
 }
 
+static inline UIFont *previewSongTitleFont(void) {
+    static UIFont *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold]; });
+    return f;
+}
+static inline UIFont *previewSongArtistFont(void) {
+    static UIFont *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:15.0 weight:UIFontWeightRegular]; });
+    return f;
+}
+static inline UIFont *previewSongAlbumFont(void) {
+    static UIFont *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular]; });
+    return f;
+}
+static inline UIFont *previewEpisodeMetaFont(void) {
+    static UIFont *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium]; });
+    return f;
+}
+static inline UIFont *previewEpisodeTitleFont(void) {
+    static UIFont *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:16.0 weight:UIFontWeightRegular]; });
+    return f;
+}
+static inline UIFont *previewEpisodeDescFont(void) {
+    static UIFont *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ f = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular]; });
+    return f;
+}
+
+static inline CGFloat previewTextWidth(NSString *text, UIFont *font) {
+    if (!text.length || !font) return 0.0;
+    return ceil([text sizeWithAttributes:@{NSFontAttributeName: font}].width);
+}
+
 static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, NSUInteger maxLines) {
     if (!text.length || !font || !maxLines) return 0;
     CGFloat single = ceil(font.lineHeight);
@@ -1320,11 +1383,18 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     if (!_rim || !_rimGrad || !_rimMask) return;
     CGFloat scale = MAX(1.0, self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : UIScreen.mainScreen.scale);
     CGFloat stroke = 1.0 / scale;
+    CGRect b = _rim.bounds;
+    CGFloat r = _art.layer.cornerRadius;
+    if (CGRectEqualToRect(_rimGrad.frame, b) && CGRectEqualToRect(_rimMask.frame, b)
+        && fabs(_rimMask.borderWidth - stroke) < 0.001 && fabs(_rimMask.cornerRadius - r) < 0.001) {
+        return;
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _rimGrad.frame = _rim.bounds;
-    _rimMask.frame = _rim.bounds;
+    _rimGrad.frame = b;
+    _rimMask.frame = b;
     _rimMask.borderWidth = stroke;
+    _rimMask.cornerRadius = r;
     [CATransaction commit];
 }
 
@@ -1457,14 +1527,14 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     if (_episode) {
         NSString *rel = relativeEpisodeDate(_publishDate);
         NSString *desc = _episodeDescription.length ? _episodeDescription : (_artistText.length ? _artistText : (_albumText ?: @""));
-        UIFont *metaFont = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
-        UIFont *titleFont = [UIFont systemFontOfSize:16.0 weight:UIFontWeightRegular];
-        UIFont *descFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular];
+        UIFont *metaFont = previewEpisodeMetaFont();
+        UIFont *titleFont = previewEpisodeTitleFont();
+        UIFont *descFont = previewEpisodeDescFont();
         NSString *metaText = (rel.length && _explicitFlag) ? [rel stringByAppendingString:@" ·"] : (rel ?: @"");
         CGFloat badgeSide = _explicitFlag ? 8.0 : 0.0, badgeGap = (rel.length && _explicitFlag) ? 4.0 : 0.0;
-        CGFloat metaW = (metaText.length ? ceil([metaText sizeWithAttributes:@{NSFontAttributeName: metaFont}].width) : 0) + badgeGap + badgeSide;
-        CGFloat widest = MAX(metaW, MAX(ceil([title sizeWithAttributes:@{NSFontAttributeName: titleFont}].width),
-                                        desc.length ? ceil([desc sizeWithAttributes:@{NSFontAttributeName: descFont}].width) : 0));
+        CGFloat metaW = (metaText.length ? previewTextWidth(metaText, metaFont) : 0) + badgeGap + badgeSide;
+        CGFloat widest = MAX(metaW, MAX(previewTextWidth(title, titleFont),
+                                        desc.length ? previewTextWidth(desc, descFont) : 0));
         CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(textX + widest + hPad)));
         CGFloat textW = cardW - hPad - textX;
         CGFloat metaH = (rel.length || _explicitFlag) ? ceil(metaFont.lineHeight) : 0;
@@ -1484,7 +1554,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
             CGFloat y = round((cardH - totalH) * 0.5);
             if (metaH > 0) {
                 CGFloat maxMetaW = MAX(0, textW - badgeGap - badgeSide);
-                CGFloat shownMetaW = metaText.length ? MIN(maxMetaW, ceil([metaText sizeWithAttributes:@{NSFontAttributeName: metaFont}].width)) : 0;
+                CGFloat shownMetaW = metaText.length ? MIN(maxMetaW, previewTextWidth(metaText, metaFont)) : 0;
                 self->_meta.font = metaFont;
                 self->_meta.textColor = muted;
                 self->_meta.text = metaText;
@@ -1525,13 +1595,13 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
         return;
     }
 
-    UIFont *titleFont = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
-    UIFont *artistFont = [UIFont systemFontOfSize:15.0 weight:UIFontWeightRegular];
-    UIFont *albumFont = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
+    UIFont *titleFont = previewSongTitleFont();
+    UIFont *artistFont = previewSongArtistFont();
+    UIFont *albumFont = previewSongAlbumFont();
     NSString *artist = _artistText ?: @"", *album = _albumText ?: @"";
-    CGFloat widest = MAX(ceil([title sizeWithAttributes:@{NSFontAttributeName: titleFont}].width),
-                         MAX(artist.length ? ceil([artist sizeWithAttributes:@{NSFontAttributeName: artistFont}].width) : 0,
-                             album.length ? ceil([album sizeWithAttributes:@{NSFontAttributeName: albumFont}].width) : 0));
+    CGFloat widest = MAX(previewTextWidth(title, titleFont),
+                         MAX(artist.length ? previewTextWidth(artist, artistFont) : 0,
+                             album.length ? previewTextWidth(album, albumFont) : 0));
     CGSize chevSize = _chevron.image ? _chevron.image.size : CGSizeMake(8, 14.5);
     CGFloat rightPad = 10.0 + chevSize.width + 13.0;
     CGFloat cardW = MAX(MIN(maxCardW, 340.0), MIN(maxCardW, ceil(textX + widest + rightPad)));
@@ -2204,8 +2274,12 @@ static BOOL lacks(SPTPlayerTrack *track) {
             if (!view) return;
             if (!songs.count) SGLog(@"redesign queue: %lu songs not named, status %ld", (unsigned long)addresses.count, (long)status);
             [view->_songs addEntriesFromDictionary:songs];
-            SGRQueueSong *updated = view->_previewAddress ? songs[view->_previewAddress] : nil;
-            if (updated && view->_previewCard) [view->_previewCard applyExtendedSong:updated];
+            if (view->_previewCard) {
+                SGRQueueSong *updated = view->_previewAddress ? songs[view->_previewAddress] : nil;
+                if (updated) [view->_previewCard applyExtendedSong:updated];
+            } else {
+                view->_previewAddress = nil;
+            }
             [view again:nil];
         });
     });
@@ -2746,7 +2820,8 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
     card.albumText = [rawAlbum isKindOfClass:NSString.class] && [rawAlbum length] ? rawAlbum : song.album;
     card.episodeDescription = song.episodeDescription;
     card.publishDate = song.publishDate;
-    card.explicitFlag = song.explicitFlag || [[track.metadata[@"is_explicit"] description] isEqualToString:@"true"];
+    id expVal = track.metadata[@"is_explicit"];
+    card.explicitFlag = song.explicitFlag || ([expVal respondsToSelector:@selector(boolValue)] ? [expVal boolValue] : [[expVal description] isEqualToString:@"true"]);
     card.coverURL = [self coverOf:track];
     if (card.coverURL) {
         __block BOOL now = YES;
