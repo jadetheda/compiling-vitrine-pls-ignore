@@ -1,3 +1,4 @@
+#import <objc/message.h>
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -215,20 +216,110 @@ static SGRQueueSong *songIn(NSArray<SGPBField *> *track) {
     return song;
 }
 
-// spotify.metadata.Episode and .Show.
-enum { kEpisodeName = 2, kEpisodeDescription = 64, kEpisodePublish = 66, kEpisodeExplicit = 70, kEpisodeShow = 71, kShowName = 2, kShowDescription = 3 };
+// spotify.metadata.Episode, .Show, and spotify.contentagnostic.v2.ConsumptionExperienceTrait.
+enum {
+    SGMetadataConsumptionExperience = 182,
+    kEpisodeName = 2,
+    kEpisodeDescription = 64,
+    kEpisodePublish = 66,
+    kEpisodeExplicit = 70,
+    kEpisodeShow = 71,
+    kEpisodeContentRating = 95,
+    kEpisodeTaggedRating = 102,
+    kShowName = 2,
+    kShowDescription = 3,
+    kContentRatingTag = 2,
+    kTaggedRatingTag = 1,
+    kContentRatingTagExplicit = 1,
+    kConsumptionRatings = 2,
+    kConsumptionRatingExplicit = 1
+};
+
+static BOOL packedVarintsContain(NSData *data, uint64_t target) {
+    const uint8_t *bytes = data.bytes;
+    NSUInteger len = data.length, i = 0;
+    while (i < len) {
+        uint64_t val = 0;
+        unsigned shift = 0;
+        BOOL ended = NO;
+        while (i < len) {
+            uint8_t b = bytes[i++];
+            if (shift < 64) val |= (uint64_t)(b & 0x7F) << shift;
+            if (!(b & 0x80)) { ended = YES; break; }
+            shift += 7;
+            if (shift > 63) return NO;
+        }
+        if (!ended) return NO;
+        if (val == target) return YES;
+    }
+    return NO;
+}
+
+static BOOL episodeContentRatingIsExplicit(NSData *payload) {
+    for (SGPBField *field in SGPBParse(payload)) {
+        if (field.number != kContentRatingTag || field.wire != 2) continue;
+        NSString *tag = SGPBText(field);
+        if (tag && [tag caseInsensitiveCompare:@"explicit"] == NSOrderedSame) return YES;
+    }
+    return NO;
+}
+
+static BOOL episodeTaggedRatingIsExplicit(NSData *payload) {
+    SGPBField *tag = pbFirstWire(SGPBParse(payload), kTaggedRatingTag, 0);
+    return tag && tag.varint == kContentRatingTagExplicit;
+}
+
+static BOOL consumptionExperienceIsExplicit(NSArray<SGPBField *> *fields) {
+    for (SGPBField *field in fields) {
+        if (field.number != kConsumptionRatings) continue;
+        if (field.wire == 0 && field.varint == kConsumptionRatingExplicit) return YES;
+        if (field.wire == 2 && packedVarintsContain(field.payload, kConsumptionRatingExplicit)) return YES;
+    }
+    return NO;
+}
+
+static BOOL metadataBool(id value) {
+    if (!value || value == NSNull.null) return NO;
+    if ([value isKindOfClass:NSString.class]) {
+        NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+        return [text isEqualToString:@"true"] || [text isEqualToString:@"1"] || [text isEqualToString:@"yes"];
+    }
+    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : NO;
+}
+
+static BOOL trackIsExplicit(SPTPlayerTrack *track) {
+    NSDictionary *meta = track.metadata;
+    if (!meta) return NO;
+    static NSArray<NSString *> *keys;
+    static SEL explicitSel;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[@"is_explicit", @"is_explicit_content", @"explicit", @"has_explicit_content"];
+        explicitSel = NSSelectorFromString(@"spt_metadata_isExplicit");
+    });
+    for (NSString *key in keys) {
+        if (metadataBool(meta[key])) return YES;
+    }
+    if (explicitSel && [meta respondsToSelector:explicitSel]) {
+        if (((BOOL (*)(id, SEL))objc_msgSend)(meta, explicitSel)) return YES;
+    }
+    return NO;
+}
 
 static SGRQueueSong *episodeIn(NSArray<SGPBField *> *episode) {
     SGRQueueSong *song = [SGRQueueSong new];
     song.extended = YES;
-    SGPBField *nameF = nil, *showF = nil, *descF = nil, *pubF = nil, *expF = nil;
+    SGPBField *nameF = nil, *showF = nil, *descF = nil, *pubF = nil;
+    BOOL explicitFlag = NO;
     for (SGPBField *f in episode) {
         switch (f.number) {
             case kEpisodeName: if (!nameF) nameF = f; break;
             case kEpisodeShow: if (!showF) showF = f; break;
             case kEpisodeDescription: if (!descF && f.wire == 2) descF = f; break;
             case kEpisodePublish: if (!pubF && f.wire == 2) pubF = f; break;
-            case kEpisodeExplicit: if (!expF && f.wire == 0) expF = f; break;
+            case kEpisodeExplicit: if (f.wire == 0 && f.varint != 0) explicitFlag = YES; break;
+            case kEpisodeContentRating: if (!explicitFlag && f.wire == 2 && episodeContentRatingIsExplicit(f.payload)) explicitFlag = YES; break;
+            case kEpisodeTaggedRating: if (!explicitFlag && f.wire == 2 && episodeTaggedRatingIsExplicit(f.payload)) explicitFlag = YES; break;
             default: break;
         }
     }
@@ -237,7 +328,7 @@ static SGRQueueSong *episodeIn(NSArray<SGPBField *> *episode) {
     song.artist = SGPBText(SGPBFirst(show, kShowName));
     song.album = song.artist;
     song.showURI = SGMetadataURI(@"show", SGPBFirst(show, kID).payload);
-    song.explicitFlag = expF ? expF.varint != 0 : NO;
+    song.explicitFlag = explicitFlag;
     NSString *desc = plainEpisodeDescription(SGPBText(descF));
     if (!desc.length) desc = plainEpisodeDescription(SGPBText(pbFirstWire(show, kShowDescription, 2)));
     song.episodeDescription = desc;
@@ -1570,7 +1661,7 @@ static CGFloat measuredTextHeight(NSString *text, UIFont *font, CGFloat width, N
     UIFont *descFont = previewEpisodeDescFont();
 
     NSString *metaText = (rel.length && _explicitFlag) ? [rel stringByAppendingString:@" ·"] : (rel ?: @"");
-    CGFloat badgeSide = _explicitFlag ? 8.0 : 0.0, badgeGap = (rel.length && _explicitFlag) ? 4.0 : 0.0;
+    CGFloat badgeSide = _explicitFlag ? 8.0 : 0.0, badgeGap = (rel.length && _explicitFlag) ? 4.5 : 0.0;
     CGFloat metaW = (metaText.length ? previewTextWidth(metaText, metaFont) : 0) + badgeGap + badgeSide;
     CGFloat widest = MAX(metaW, MAX(previewTextWidth(title, titleFont), desc.length ? previewTextWidth(desc, descFont) : 0));
     CGFloat cardW = MAX(240.0, MIN(maxCardW, ceil(textX + widest + hPad)));
@@ -2305,19 +2396,41 @@ static BOOL lacks(SPTPlayerTrack *track) {
 - (void)name:(NSArray<NSString *> *)addresses as:(uint64_t)wanted {
     if (!addresses.count) return;
     __weak SGRQueueView *weakSelf = self;
-    SGSpotifyMetadata(SGMetadataRequest(addresses, @[@(wanted)]), ^(NSData *data, NSInteger status, NSError *error) {
+    NSArray<NSNumber *> *kinds = wanted == SGMetadataEpisode ? @[@(SGMetadataEpisode), @(SGMetadataConsumptionExperience)] : @[@(wanted)];
+    SGSpotifyMetadata(SGMetadataRequest(addresses, kinds), ^(NSData *data, NSInteger status, NSError *error) {
         NSMutableDictionary<NSString *, SGRQueueSong *> *songs = [NSMutableDictionary dictionary];
+        NSMutableSet<NSString *> *explicitEpisodes = wanted == SGMetadataEpisode ? [NSMutableSet set] : nil;
         SGMetadataEach(data, ^(NSString *uri, uint64_t kind, NSArray<SGPBField *> *message) {
             if (kind == wanted) songs[uri] = kind == SGMetadataEpisode ? episodeIn(message) : songIn(message);
+            else if (explicitEpisodes && kind == SGMetadataConsumptionExperience && consumptionExperienceIsExplicit(message)) [explicitEpisodes addObject:uri];
         });
+        for (NSString *uri in explicitEpisodes) {
+            SGRQueueSong *song = songs[uri];
+            if (song) {
+                song.explicitFlag = YES;
+            } else {
+                SGRQueueSong *stub = [SGRQueueSong new];
+                stub.explicitFlag = YES;
+                songs[uri] = stub;
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             SGRQueueView *view = weakSelf;
             if (!view) return;
             if (!songs.count) SGLog(@"redesign queue: %lu songs not named, status %ld", (unsigned long)addresses.count, (long)status);
-            [view->_songs addEntriesFromDictionary:songs];
-            if (view->_previewCard) {
-                SGRQueueSong *updated = view->_previewAddress ? songs[view->_previewAddress] : nil;
-                if (updated) [view->_previewCard applyExtendedSong:updated];
+            [songs enumerateKeysAndObjectsUsingBlock:^(NSString *uri, SGRQueueSong *incoming, BOOL *stop) {
+                SGRQueueSong *existing = view->_songs[uri];
+                if (existing.explicitFlag) incoming.explicitFlag = YES;
+                if (existing.extended && !incoming.extended) {
+                    if (incoming.explicitFlag) existing.explicitFlag = YES;
+                } else {
+                    view->_songs[uri] = incoming;
+                }
+            }];
+            SGRQueuePreviewViewController *card = view->_previewCard;
+            if (card) {
+                SGRQueueSong *updated = view->_previewAddress ? view->_songs[view->_previewAddress] : nil;
+                if (updated) [card applyExtendedSong:updated];
             } else {
                 view->_previewAddress = nil;
             }
@@ -2861,8 +2974,7 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
     card.albumText = [rawAlbum isKindOfClass:NSString.class] && [rawAlbum length] ? rawAlbum : song.album;
     card.episodeDescription = song.episodeDescription;
     card.publishDate = song.publishDate;
-    id expVal = track.metadata[@"is_explicit"];
-    card.explicitFlag = song.explicitFlag || ([expVal respondsToSelector:@selector(boolValue)] ? [expVal boolValue] : [[expVal description] isEqualToString:@"true"]);
+    card.explicitFlag = song.explicitFlag || trackIsExplicit(track);
     card.coverURL = [self coverOf:track];
     if (card.coverURL) {
         __block BOOL now = YES;
