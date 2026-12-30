@@ -151,6 +151,7 @@ BOOL SGRPlayerLyricsOpen(void);
 #define SGRKeyPlayerQueuePreviewCard @"spotifyglass.redesign.queue.previewCard"
 #define SGRKeyPlayerQueueDragBlur @"spotifyglass.redesign.queue.dragBlur"
 #define SGRKeyPlayerQueueSwipeActions @"spotifyglass.redesign.queue.swipeActions"
+#define SGRKeyPlayerQueueDragHideControls @"spotifyglass.redesign.queue.dragHideControls"
 BOOL SGRPlayerQueueOpen(void);
 // Whether the cover is the thumbnail, with the lyrics or the queue under it.
 BOOL SGRPlayerStageOpen(void);

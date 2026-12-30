@@ -2941,5 +2941,7 @@ const char *const SGLanguage_zh_Hant[] = {
     "Blurs behind a song while reordering", "重新排序時模糊歌曲背景",
     "Apple Music swipe actions", "Apple Music 滑動操作",
     "Swipe right to queue, left to delete", "向右滑動加入佇列，向左滑動刪除",
+    "Hide controls while dragging", "拖曳時隱藏控制按鈕",
+    "Tucks playback controls away while reordering", "重新排序時隱藏播放控制按鈕",
     0,
 };

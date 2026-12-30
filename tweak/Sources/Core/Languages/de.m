@@ -2941,5 +2941,7 @@ const char *const SGLanguage_de[] = {
     "Blurs behind a song while reordering", "Zeichnet den Hintergrund beim Umsortieren weich",
     "Apple Music swipe actions", "Apple-Music-Wischgesten",
     "Swipe right to queue, left to delete", "Nach rechts für die Warteschlange, nach links zum Löschen",
+    "Hide controls while dragging", "Steuerung beim Ziehen ausblenden",
+    "Tucks playback controls away while reordering", "Blendet die Wiedergabesteuerung beim Umsortieren aus",
     0,
 };

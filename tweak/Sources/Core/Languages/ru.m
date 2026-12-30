@@ -2942,5 +2942,7 @@ const char *const SGLanguage_ru[] = {
     "Blurs behind a song while reordering", "Размывает фон за треком при изменении порядка",
     "Apple Music swipe actions", "Жесты смахивания Apple Music",
     "Swipe right to queue, left to delete", "Смахните вправо для очереди, влево для удаления",
+    "Hide controls while dragging", "Скрывать управление при перетаскивании",
+    "Tucks playback controls away while reordering", "Прячет кнопки управления при изменении порядка",
     0,
 };

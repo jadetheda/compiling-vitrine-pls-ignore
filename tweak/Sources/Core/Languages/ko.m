@@ -2941,5 +2941,7 @@ const char *const SGLanguage_ko[] = {
     "Blurs behind a song while reordering", "순서를 바꿀 때 곡 뒤 배경을 흐리게 합니다",
     "Apple Music swipe actions", "Apple Music 스타일 스와이프",
     "Swipe right to queue, left to delete", "오른쪽으로 밀어 대기열 추가, 왼쪽으로 밀어 삭제",
+    "Hide controls while dragging", "드래그하는 동안 컨트롤 숨기기",
+    "Tucks playback controls away while reordering", "순서를 바꿀 때 재생 컨트롤을 숨깁니다",
     0,
 };

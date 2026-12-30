@@ -1694,7 +1694,7 @@ static inline void placePreviewLabel(UILabel *label, NSString *text, UIFont *fon
             view->_listWrap.layer.mask = nil;
             view->_listWrap.clipsToBounds = NO;
         }
-        if (view.window) SGRPlayerSetQueueControlsHidden(YES, YES);
+        if (view.window && SGEnabled(SGRKeyPlayerQueueDragHideControls)) SGRPlayerSetQueueControlsHidden(YES, YES);
     };
     _list.interactiveMovementDidEnd = ^{
         SGRQueueView *view = weakSelf;

@@ -2941,5 +2941,7 @@ const char *const SGLanguage_nl[] = {
     "Blurs behind a song while reordering", "Vervaagt de achtergrond tijdens het herordenen",
     "Apple Music swipe actions", "Apple Music-veegacties",
     "Swipe right to queue, left to delete", "Veeg naar rechts voor de wachtrij, naar links om te verwijderen",
+    "Hide controls while dragging", "Regelaars verbergen bij slepen",
+    "Tucks playback controls away while reordering", "Verbergt de afspeelregelaars tijdens het herschikken",
     0,
 };

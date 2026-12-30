@@ -2941,5 +2941,7 @@ const char *const SGLanguage_vi[] = {
     "Blurs behind a song while reordering", "Làm mờ nền phía sau bài hát khi sắp xếp lại",
     "Apple Music swipe actions", "Thao tác vuốt kiểu Apple Music",
     "Swipe right to queue, left to delete", "Vuốt phải để thêm vào hàng đợi, vuốt trái để xóa",
+    "Hide controls while dragging", "Ẩn điều khiển khi kéo",
+    "Tucks playback controls away while reordering", "Ẩn nút điều khiển phát lại khi sắp xếp lại",
     0,
 };

@@ -771,7 +771,7 @@ static void stopQueueControlsAnimators(void) {
 static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
     UIView *host = sg_host;
     if (hidden == sg_queueControlsHidden && (animated || (!sg_queueControlsMoveAnim && !sg_queueControlsFadeAnim))) return;
-    if (hidden && (!host || !SGRPlayerQueueOpen() || sg_moving)) return;
+    if (hidden && (!host || !SGRPlayerQueueOpen() || sg_moving || !SGEnabled(SGRKeyPlayerQueueDragHideControls))) return;
     sg_queueControlsHidden = hidden;
     NSUInteger gen = ++sg_queueControlsGen;
     BOOL reduceMotion = SGRReduceMotion();
