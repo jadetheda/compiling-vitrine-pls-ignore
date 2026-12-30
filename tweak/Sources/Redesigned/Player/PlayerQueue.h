@@ -5,6 +5,8 @@
 @interface SGRQueueView : UIView
 // From the view's sides to the covers and the handles.
 @property (nonatomic) CGFloat margin;
+// Springs the fade mask in lockstep when the queue grows or shrinks as controls hide or return during a drag.
+- (void)animateBottomFadeMaskOnNextLayoutWithMass:(CGFloat)mass stiffness:(CGFloat)stiffness damping:(CGFloat)damping;
 @end
 
 // Whether the queue button opens this list now. Spotify's own page opens with the switch off, with Spotify's DJ or Vitrine

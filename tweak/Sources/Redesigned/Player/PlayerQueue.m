@@ -1103,14 +1103,17 @@ static const NSInteger kPlayed = -1;
 @property (nonatomic, copy) dispatch_block_t interactiveMovementDidBegin;
 @property (nonatomic, copy) dispatch_block_t interactiveMovementDidEnd;
 @end
-@implementation SGRQueueList
+@implementation SGRQueueList {
+    NSUInteger _movementGeneration;
+}
 - (void)updateInteractiveMovementClipping {
     if (!SGEnabled(SGRKeyPlayerQueueDragBlur)) return;
     self.clipsToBounds = !_hasInteractiveMovement;
 }
 - (BOOL)beginInteractiveMovementForItemAtIndexPath:(NSIndexPath *)indexPath {
     BOOL began = [super beginInteractiveMovementForItemAtIndexPath:indexPath];
-    if (began && SGEnabled(SGRKeyPlayerQueueDragBlur)) {
+    if (began) {
+        _movementGeneration++;
         _hasInteractiveMovement = YES;
         [self updateInteractiveMovementClipping];
         if (_interactiveMovementDidBegin) _interactiveMovementDidBegin();
@@ -1119,18 +1122,20 @@ static const NSInteger kPlayed = -1;
 }
 - (void)endInteractiveMovement {
     [super endInteractiveMovement];
-    if (!SGEnabled(SGRKeyPlayerQueueDragBlur) || !_hasInteractiveMovement) return;
+    if (!_hasInteractiveMovement) return;
+    NSUInteger generation = _movementGeneration;
     __weak SGRQueueList *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         SGRQueueList *list = weakSelf;
-        if (!list) return;
+        if (!list || list->_movementGeneration != generation) return;
         list->_hasInteractiveMovement = NO;
         [list updateInteractiveMovementClipping];
         if (list->_interactiveMovementDidEnd) list->_interactiveMovementDidEnd();
     });
 }
 - (void)cancelInteractiveMovement {
-    if (SGEnabled(SGRKeyPlayerQueueDragBlur) && _hasInteractiveMovement) {
+    if (_hasInteractiveMovement) {
+        _movementGeneration++;
         _hasInteractiveMovement = NO;
         [self updateInteractiveMovementClipping];
         [super cancelInteractiveMovement];
@@ -1639,6 +1644,11 @@ static inline void placePreviewLabel(UILabel *label, NSString *text, UIFont *fon
     __weak UISwitch *_switch;
     CGFloat _height;                                          // of all rows, as it was measured last
     CGFloat _next;                                            // where what comes begins, down the list
+    BOOL _hasPendingBottomFadeSpring;
+    CGFloat _pendingBottomFadeMass;
+    CGFloat _pendingBottomFadeStiffness;
+    CGFloat _pendingBottomFadeDamping;
+    CGFloat _lastFadeHeight;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1676,26 +1686,32 @@ static inline void placePreviewLabel(UILabel *label, NSString *text, UIFont *fon
     if (dragBlur) {
         _list.layer.allowsGroupBlending = NO;
         _list.layer.allowsGroupOpacity = NO;
-        _list.interactiveMovementDidBegin = ^{
-            SGRQueueView *view = weakSelf;
-            if (!view) return;
-            [view closeSwipesExcept:nil];
+    }
+    _list.interactiveMovementDidBegin = ^{
+        SGRQueueView *view = weakSelf;
+        if (!view) return;
+        [view closeSwipesExcept:nil];
+        if (dragBlur) {
             SGPlayFeedback(SGFeedbackGrab);
             // Drop the offscreen layer.mask compositing pass while UIKitCore lifts the row across the full width.
             view->_listWrap.layer.mask = nil;
             view->_listWrap.clipsToBounds = NO;
-        };
-        _list.interactiveMovementDidEnd = ^{
-            SGRQueueView *view = weakSelf;
-            if (!view || view->_list.hasInteractiveMovement) return;
+        }
+        if (view.window) SGRPlayerSetQueueControlsHidden(YES, YES);
+    };
+    _list.interactiveMovementDidEnd = ^{
+        SGRQueueView *view = weakSelf;
+        if (!view || view->_list.hasInteractiveMovement) return;
+        if (dragBlur) {
             view->_listWrap.layer.mask = view->_fade;
             view->_listWrap.clipsToBounds = YES;
-            if (view->_needsShowAfterDrag) {
-                view->_needsShowAfterDrag = NO;
-                [view show];
-            }
-        };
-    }
+        }
+        if (view.window) SGRPlayerSetQueueControlsHidden(NO, YES);
+        if (dragBlur && view->_needsShowAfterDrag) {
+            view->_needsShowAfterDrag = NO;
+            [view show];
+        }
+    };
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;   // its menu's too, on a phone in light mode
     SGRHideTopEdge(_list);
     [_list addGestureRecognizer:[SGRQueueHold new]];
@@ -2093,22 +2109,72 @@ static inline void placePreviewLabel(UILabel *label, NSString *text, UIFont *fon
     _placing = NO;
 }
 
+- (void)animateBottomFadeMaskOnNextLayoutWithMass:(CGFloat)mass stiffness:(CGFloat)stiffness damping:(CGFloat)damping {
+    _hasPendingBottomFadeSpring = YES;
+    _pendingBottomFadeMass = mass;
+    _pendingBottomFadeStiffness = stiffness;
+    _pendingBottomFadeDamping = damping;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
+    BOOL animFade = _hasPendingBottomFadeSpring;
+    CGFloat fadeMass = _pendingBottomFadeMass;
+    CGFloat fadeStiffness = _pendingBottomFadeStiffness;
+    CGFloat fadeDamping = _pendingBottomFadeDamping;
+    _hasPendingBottomFadeSpring = NO;
+
     CGRect bounds = self.bounds;
     CGFloat height = bounds.size.height;
     if (height < 1) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _fade.frame = bounds;
-    _fade.locations = @[@0, @(kFade / 2 / height), @(1 - kFade / height), @1];
-    [CATransaction commit];
+    if (!CGRectEqualToRect(_fade.bounds, bounds) || fabs(_lastFadeHeight - height) > 0.25) {
+        CGPoint targetPos = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        NSArray<NSNumber *> *targetLocations = @[@0, @(kFade / 2 / height), @(1 - kFade / height), @1];
+        CGRect fromBounds = CGRectZero;
+        CGPoint fromPos = CGPointZero;
+        NSArray *fromLocations = nil;
+        BOOL shouldSpring = (animFade && !SGRReduceMotion());
+        if (shouldSpring) {
+            CALayer *pres = _fade.presentationLayer ?: _fade;
+            fromBounds = pres.bounds;
+            fromPos = pres.position;
+            fromLocations = ([pres isKindOfClass:CAGradientLayer.class] ? ((CAGradientLayer *)pres).locations : nil) ?: _fade.locations;
+        }
+        _lastFadeHeight = height;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _fade.bounds = bounds;
+        _fade.position = targetPos;
+        _fade.locations = targetLocations;
+        [CATransaction commit];
+        [_fade removeAnimationForKey:@"sgr_maskBounds"];
+        [_fade removeAnimationForKey:@"sgr_maskPos"];
+        [_fade removeAnimationForKey:@"sgr_maskLocs"];
+        if (shouldSpring && fromBounds.size.height > 1.0 && fabs(fromBounds.size.height - height) > 0.5) {
+            void (^addSpring)(NSString *, NSString *, id, id) = ^(NSString *keyPath, NSString *key, id fromVal, id toVal) {
+                if (!fromVal || !toVal) return;
+                CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:keyPath];
+                spring.mass = fadeMass;
+                spring.stiffness = fadeStiffness;
+                spring.damping = fadeDamping;
+                spring.initialVelocity = 0.0;
+                spring.duration = spring.settlingDuration;
+                spring.fromValue = fromVal;
+                spring.toValue = toVal;
+                [_fade addAnimation:spring forKey:key];
+            };
+            addSpring(@"bounds", @"sgr_maskBounds", [NSValue valueWithCGRect:fromBounds], [NSValue valueWithCGRect:bounds]);
+            addSpring(@"position", @"sgr_maskPos", [NSValue valueWithCGPoint:fromPos], [NSValue valueWithCGPoint:targetPos]);
+            addSpring(@"locations", @"sgr_maskLocs", fromLocations, targetLocations);
+        }
+    }
     _placing = YES;
     if (!CGRectEqualToRect(_listWrap.frame, bounds)) _listWrap.frame = bounds;
     if (!CGRectEqualToRect(_list.frame, _listWrap.bounds)) _list.frame = _listWrap.bounds;
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
     _empty.frame = CGRectInset(bounds, _margin, 0);
-    [self settle];
+    if (!_list.hasInteractiveMovement && !animFade) [self settle];
+    else _placing = NO;
 }
 
 - (void)setMargin:(CGFloat)margin {
@@ -2122,6 +2188,7 @@ static inline void placePreviewLabel(UILabel *label, NSString *text, UIFont *fon
     [super didMoveToWindow];
     if (!self.window) {
         if (_list.hasInteractiveMovement) [_list cancelInteractiveMovement];
+        SGRPlayerSetQueueControlsHidden(NO, NO);
         if (_editor.busy) _held = self;
         else [self unobserve];
         return;

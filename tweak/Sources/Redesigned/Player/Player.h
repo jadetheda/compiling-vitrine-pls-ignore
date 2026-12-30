@@ -157,6 +157,9 @@ BOOL SGRPlayerStageOpen(void);
 // Opens the queue in the player, in the lyrics' place when they are up, or puts the cover back. NO when Spotify's own page is
 // to open instead.
 BOOL SGRPlayerToggleQueue(void);
+// Hides the bottom playback controls while dragging a queue row to reorder.
+void SGRPlayerSetQueueControlsHidden(BOOL hidden, BOOL animated);
+BOOL SGRPlayerQueueControlsHidden(void);
 // The listener touched the player: lyrics that the DJ's words put away do not come back with the song.
 void SGRPlayerLyricsStayAway(void);
 // Opens the transcript of the podcast episode playing, which stands in for lyrics. NO for anything else.

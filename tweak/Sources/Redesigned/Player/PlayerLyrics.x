@@ -85,6 +85,8 @@ static __weak UIViewController *sg_header;
 static __weak UIView *sg_titleElement;      // the arranged element view holding the title and the artist
 static __weak UIViewController *sg_player;  // NowPlayingViewController, whose units the controls are
 static BOOL sg_alone;                       // the lines have the player to themselves
+static BOOL sg_queueControlsHidden;         // bottom playback controls tucked away while dragging a queue row
+static UIViewPropertyAnimator *sg_queueControlsMoveAnim;
 static BOOL sg_touching;                    // a finger is on the player, which holds the clock (SGRPlayerTouchWatcher)
 static NSTimer *sg_rest;
 static __weak UIGestureRecognizer *sg_wake; // on the player, on while alone: the tap that brings the controls back
@@ -120,6 +122,7 @@ static void setOpen(BOOL open, BOOL animated);
 @property (nonatomic, readonly) UIView *stage;       // holds the lines' view or the queue's
 @property (nonatomic, readonly) SGRKaraokeView *lyrics;
 @property (nonatomic, readonly) SGRQueueView *queue;
+@property (nonatomic, readonly) SGRQueueView *existingQueue;
 - (void)dropQueue;
 @property (nonatomic) BOOL looking;                  // says that the lines are being looked for, where they will be
 - (void)hideCoverList:(UIView *)list;
@@ -268,6 +271,8 @@ static void setOpen(BOOL open, BOOL animated);
     return _queue;
 }
 
+- (SGRQueueView *)existingQueue { return _queue; }
+
 - (void)dropQueue {
     [_queue removeFromSuperview];
     _queue = nil;
@@ -391,7 +396,8 @@ static SGRLyricsLayout layoutIn(UIView *host) {
     // The queue's heading comes with room of its own, and the row is taller than what is in it.
     if (sg_queue && title) lines = MAX(CGRectGetMaxY(l.thumb), CGRectGetMidY(l.thumb) + title.bounds.size.height / 2) + SGRGrid;
     // The title row's width: all of a phone's, and the column in the middle of an iPad's full screen player.
-    l.stage = CGRectMake(CGRectGetMinX(row), lines, row.size.width, CGRectGetMinY(bar) - kLyricsBottom - lines);
+    CGFloat stageBottom = (sg_queue && sg_queueControlsHidden) ? host.bounds.size.height : (CGRectGetMinY(bar) - kLyricsBottom);
+    l.stage = CGRectMake(CGRectGetMinX(row), lines, row.size.width, MAX(0.0, stageBottom - lines));
     l.anchor = lines + SGKaraokeAnchorIn(l.stage.size.height);
     l.ok = l.stage.size.height > kLivingHeight / 2 && l.lift < 0;
     return l;
@@ -679,6 +685,190 @@ static void fadeControls(BOOL faded) {
     }
 }
 
+#pragma mark - Queue drag-to-reorder hides bottom playback controls
+
+static NSHashTable<UIView *> *sg_queueControlsFaded;
+static NSMapTable<UIView *, NSValue *> *sg_queueControlsTransforms;
+static UIViewPropertyAnimator *sg_queueControlsFadeAnim;
+static NSUInteger sg_queueControlsGen;
+static const CGFloat kQueueControlsSlideY = 80.0;
+
+static NSArray<UIView *> *queueBottomControlViews(void) {
+    UIView *floating = sg_floating.viewIfLoaded, *info = sg_info.viewIfLoaded;
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    UIView *stack = SGRFindByIdentifier(sg_host, @"npv.bottomStackView", &kStackKey);
+    if (stack) {
+        for (UIView *view in stack.subviews) {
+            if ([floating isDescendantOfView:view] || [info isDescendantOfView:view]) continue;
+            if ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01)) [views addObject:view];
+        }
+        return views;
+    }
+    static NSArray<NSString *> *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @[@"DurationElementUnit", @"PlaybackControlsElementsUnit", @"FooterElementsUnit"];
+    });
+    SGForEachView(sg_host, ^(UIView *view) {
+        UIResponder *owner = view.nextResponder;
+        if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
+        if (view == info) return;
+        NSString *name = NSStringFromClass(owner.class);
+        for (NSString *unit in names) {
+            if ([name hasSuffix:unit] && ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01))) [views addObject:view];
+        }
+    });
+    return views;
+}
+
+static void ensureQueueControlsTables(void) {
+    if (!sg_queueControlsFaded) sg_queueControlsFaded = [NSHashTable weakObjectsHashTable];
+    if (!sg_queueControlsTransforms) sg_queueControlsTransforms = [NSMapTable weakToStrongObjectsMapTable];
+}
+
+static NSArray<UIView *> *captureQueueControlsForHide(void) {
+    ensureQueueControlsTables();
+    NSArray<UIView *> *targets = queueBottomControlViews();
+    for (UIView *view in targets) {
+        if (![sg_queueControlsTransforms objectForKey:view]) {
+            [sg_queueControlsTransforms setObject:[NSValue valueWithCGAffineTransform:view.transform] forKey:view];
+        }
+        [sg_queueControlsFaded addObject:view];
+    }
+    return targets;
+}
+
+static void applyQueueControlsAlpha(BOOL hidden, NSArray<UIView *> *targets) {
+    for (UIView *view in (hidden ? targets : sg_queueControlsFaded.allObjects)) {
+        view.alpha = hidden ? 0.0 : 1.0;
+    }
+}
+
+static void applyQueueControlsTransform(BOOL hidden, BOOL reduceMotion, NSArray<UIView *> *targets) {
+    if (hidden && reduceMotion) return;
+    for (UIView *view in (hidden ? targets : sg_queueControlsFaded.allObjects)) {
+        NSValue *saved = [sg_queueControlsTransforms objectForKey:view];
+        CGAffineTransform base = saved ? saved.CGAffineTransformValue : CGAffineTransformIdentity;
+        view.transform = hidden ? CGAffineTransformTranslate(base, 0.0, kQueueControlsSlideY) : base;
+    }
+}
+
+BOOL SGRPlayerQueueControlsHidden(void) {
+    return sg_queueControlsHidden || sg_queueControlsMoveAnim != nil || sg_queueControlsFadeAnim != nil;
+}
+
+static void stopQueueControlsAnimators(void) {
+    if (sg_queueControlsMoveAnim) {
+        [sg_queueControlsMoveAnim stopAnimation:YES];
+        sg_queueControlsMoveAnim = nil;
+    }
+    if (sg_queueControlsFadeAnim) {
+        [sg_queueControlsFadeAnim stopAnimation:YES];
+        sg_queueControlsFadeAnim = nil;
+    }
+}
+
+static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
+    UIView *host = sg_host;
+    if (hidden == sg_queueControlsHidden && (animated || (!sg_queueControlsMoveAnim && !sg_queueControlsFadeAnim))) return;
+    if (hidden && (!host || !SGRPlayerQueueOpen() || sg_moving)) return;
+    sg_queueControlsHidden = hidden;
+    NSUInteger gen = ++sg_queueControlsGen;
+    BOOL reduceMotion = SGRReduceMotion();
+    NSArray<UIView *> *targets = hidden ? captureQueueControlsForHide() : nil;
+
+    stopQueueControlsAnimators();
+
+    SGRPlayerLyricsOverlay *overlay = host ? objc_getAssociatedObject(host, &kOverlayKey) : nil;
+    SGRLyricsLayout l = (host && SGRPlayerQueueOpen()) ? layoutIn(host) : (SGRLyricsLayout){0};
+    if (hidden && overlay.superview && l.ok) {
+        [UIView performWithoutAnimation:^{
+            overlay.frame = CGRectUnion(l.cover, CGRectUnion(l.thumb, l.stage));
+        }];
+    }
+
+    void (^resizeQueue)(BOOL withMaskSpring) = ^(BOOL withMaskSpring) {
+        SGRQueueView *queue = overlay.existingQueue;
+        if (!queue || !overlay.superview || !l.ok) return;
+        CGRect stageRect = [overlay convertRect:l.stage fromView:host];
+        overlay.stage.bounds = (CGRect){CGPointZero, stageRect.size};
+        overlay.stage.center = CGPointMake(CGRectGetMidX(stageRect), CGRectGetMidY(stageRect));
+        if (!CGRectEqualToRect(queue.frame, overlay.stage.bounds)) queue.frame = overlay.stage.bounds;
+        if (withMaskSpring) {
+            [queue animateBottomFadeMaskOnNextLayoutWithMass:1.0 stiffness:300.0 damping:40.0];
+        }
+        [queue layoutIfNeeded];
+    };
+    void (^cleanup)(void) = ^{
+        if (!sg_queueControlsHidden && !sg_queueControlsMoveAnim && !sg_queueControlsFadeAnim && gen == sg_queueControlsGen) {
+            [sg_queueControlsFaded removeAllObjects];
+            [sg_queueControlsTransforms removeAllObjects];
+            if (sg_host && overlay.superview && SGRPlayerQueueOpen() && !sg_moving) {
+                SGRLyricsLayout current = layoutIn(sg_host);
+                if (current.ok) place(overlay, sg_host, current);
+            }
+            [SGRFindByIdentifier(sg_host, @"npv.bottomStackView", &kStackKey) setNeedsLayout];
+            [overlay.existingQueue setNeedsLayout];
+        }
+    };
+
+    if (!animated) {
+        [UIView performWithoutAnimation:^{
+            applyQueueControlsAlpha(hidden, targets);
+            applyQueueControlsTransform(hidden, reduceMotion, targets);
+            resizeQueue(NO);
+        }];
+        cleanup();
+        return;
+    }
+
+    if (reduceMotion) {
+        [UIView performWithoutAnimation:^{ resizeQueue(NO); }];
+        UIViewPropertyAnimator *fadeAnim = [[UIViewPropertyAnimator alloc] initWithDuration:0.18 curve:UIViewAnimationCurveEaseOut animations:^{
+            applyQueueControlsAlpha(hidden, targets);
+        }];
+        [fadeAnim addCompletion:^(__unused UIViewAnimatingPosition pos) {
+            if (gen == sg_queueControlsGen) sg_queueControlsFadeAnim = nil;
+            cleanup();
+        }];
+        sg_queueControlsFadeAnim = fadeAnim;
+        [fadeAnim startAnimation];
+        return;
+    }
+
+    // Exact Apple Music MusicNowPlayingControlsViewController.setControlsHidden:animated: springs.
+    UISpringTimingParameters *moveSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:300.0 damping:40.0 initialVelocity:CGVectorMake(0.0, 0.0)];
+    UISpringTimingParameters *fadeSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:986.0 damping:62.0 initialVelocity:CGVectorMake(0.0, 0.0)];
+
+    UIViewPropertyAnimator *moveAnim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:moveSpring];
+    [moveAnim addAnimations:^{
+        applyQueueControlsTransform(hidden, NO, targets);
+        resizeQueue(YES);
+    }];
+    [moveAnim addCompletion:^(__unused UIViewAnimatingPosition pos) {
+        if (gen == sg_queueControlsGen) sg_queueControlsMoveAnim = nil;
+        cleanup();
+    }];
+
+    UIViewPropertyAnimator *fadeAnim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:fadeSpring];
+    [fadeAnim addAnimations:^{
+        applyQueueControlsAlpha(hidden, targets);
+    }];
+    [fadeAnim addCompletion:^(__unused UIViewAnimatingPosition pos) {
+        if (gen == sg_queueControlsGen) sg_queueControlsFadeAnim = nil;
+        cleanup();
+    }];
+
+    sg_queueControlsMoveAnim = moveAnim;
+    sg_queueControlsFadeAnim = fadeAnim;
+    [moveAnim startAnimation];
+    [fadeAnim startAnimation];
+}
+
+void SGRPlayerSetQueueControlsHidden(BOOL hidden, BOOL animated) {
+    setQueueControlsHidden(hidden, animated);
+}
+
 // Where the lines go on their own: the whole safe area, kLyricsBottom in at both ends, over everything that
 // faded. The safe area keeps them from under the status bar and the Dynamic Island. Keeping the title, they
 // start where they did under it and grow down alone.
@@ -886,6 +1076,7 @@ static void setOpen(BOOL open, BOOL animated) {
         SGLog(@"redesign player: the lyrics were asked for before the player laid out");
         return;
     }
+    if (!open && (sg_queueControlsHidden || sg_queueControlsMoveAnim || sg_queueControlsFadeAnim)) setQueueControlsHidden(NO, NO);
     SGRLyricsLayout l = layoutIn(host);
     if (open && !l.ok) {
         SGLog(@"redesign player: the lyrics have nowhere to go (stage %.0fx%.0f, lift %.0f)", l.stage.size.width, l.stage.size.height, l.lift);
@@ -1019,6 +1210,7 @@ static void swap(void) {
     SGRLyricsLayout l = layoutIn(host);
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
     if (!l.ok || !overlay.superview) return;
+    if (sg_queueControlsHidden || sg_queueControlsMoveAnim || sg_queueControlsFadeAnim) setQueueControlsHidden(NO, NO);
     setAlone(NO, YES);
     sg_queue = !sg_queue;
     l = layoutIn(host);
@@ -1089,7 +1281,14 @@ static void replace(void) {
         overlay.lyrics.seeksAbove = CGRectGetMaxY(stage) - CGRectGetMinY(l.stage);
         fadeControls(YES);
     }
-    place(overlay, host, l);
+    if (sg_queueControlsHidden && sg_queue) {
+        NSArray<UIView *> *targets = captureQueueControlsForHide();
+        applyQueueControlsAlpha(YES, targets);
+        applyQueueControlsTransform(YES, SGRReduceMotion(), targets);
+    }
+    if (!(sg_queue && sg_queueControlsMoveAnim != nil)) {
+        place(overlay, host, l);
+    }
     overlay.thumb.transform = thumbTransform(l);
     overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
     UIImage *picture = thumbPicture(l.small);
@@ -1135,6 +1334,7 @@ static void replace(void) {
 // otherwise close lyrics before minimize so the bar morphs out of a full-size cover.
 - (void)viewWillDisappear:(BOOL)animated {
     sg_returns = NO;
+    if (sg_queueControlsHidden || sg_queueControlsMoveAnim || sg_queueControlsFadeAnim) setQueueControlsHidden(NO, NO);
     if (sg_open && (sg_queue || !keepsLyricsOnMinimize())) {
         setOpen(NO, NO);
         sg_closedLeaving = YES;
