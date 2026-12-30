@@ -1022,10 +1022,6 @@ static const NSInteger kPlayed = -1;
     [super prepareForReuse];
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
-    if (_dragging) {
-        _dragging = NO;
-        [self setNeedsUpdateConfiguration];
-    }
     _deleteAnimToken++;
     _queueAnimToken++;
     _deleteMorphing = NO;
@@ -1055,6 +1051,7 @@ static const NSInteger kPlayed = -1;
         _queueCapsule.transform = CGAffineTransformIdentity;
         _queueIcon.transform = CGAffineTransformIdentity;
     }
+}
 - (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions { return self.actions(); }
 @end
 
