@@ -574,6 +574,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
 - (void)configureRowTitle:(NSString *)title subtitle:(NSString *)subtitle image:(UIImage *)image played:(BOOL)played large:(BOOL)large margin:(CGFloat)margin;
 - (void)closeSwipeAnimated:(BOOL)animated;
 - (void)setDragInteractive:(BOOL)interactive animated:(BOOL)animated;
+- (void)endDragBackdropAnimated:(BOOL)animated;
 - (void)setDragStateActive:(BOOL)active animated:(BOOL)animated;
 @end
 @implementation SGRQueueCell {
@@ -593,7 +594,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     SGRQueueDragShadowView *_dragShadow;
     SGRQueueDragBlurView *_dragBlur;
     NSUInteger _dragBackdropToken;
-    BOOL _dragInteractive, _dragStateActive, _dragBackdropVisible, _dragSavedClips, _dragPrevClips;
+    BOOL _dragInteractive, _dragStateActive, _dragDropSettling, _dragBackdropVisible, _dragSavedClips, _dragPrevClips;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
@@ -609,10 +610,22 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     return SGEnabled(SGRKeyPlayerQueueDragBlur);
 }
 - (void)setDragInteractive:(BOOL)interactive animated:(BOOL)animated {
+    if (interactive) _dragDropSettling = NO;
     _dragInteractive = interactive;
     [self updateDragBackdropAnimated:animated];
 }
+- (void)endDragBackdropAnimated:(BOOL)animated {
+    _dragInteractive = NO;
+    _dragStateActive = NO;
+    _dragDropSettling = YES;
+    [self updateDragBackdropAnimated:animated];
+}
 - (void)setDragStateActive:(BOOL)active animated:(BOOL)animated {
+    if (!active) {
+        _dragDropSettling = NO;
+    } else if (_dragDropSettling) {
+        return;
+    }
     _dragStateActive = active;
     [self updateDragBackdropAnimated:animated];
 }
@@ -633,7 +646,8 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
 }
 - (void)updateDragBackdropAnimated:(BOOL)animated {
     BOOL want = SGEnabled(SGRKeyPlayerQueueDragBlur) && (_dragInteractive || _dragStateActive);
-    if (want == _dragBackdropVisible && (!want || _dragBlur)) return;
+    BOOL settled = want ? (_dragBlur != nil) : (animated || (!_dragSavedClips && (!_dragBlur || _dragBlur.hidden) && (!_dragShadow || _dragShadow.hidden)));
+    if (want == _dragBackdropVisible && settled) return;
     _dragBackdropVisible = want;
     NSUInteger token = ++_dragBackdropToken;
     if (want) {
@@ -662,7 +676,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
             self->_dragBlur.alpha = 1.0;
         };
         if (animated && !SGRReduceMotion()) {
-            [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+            [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
                              animations:show completion:nil];
         } else {
             show();
@@ -694,7 +708,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         }
     };
     if (animated && !SGRReduceMotion()) {
-        [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+        [UIView animateWithDuration:0.13 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
                          animations:hide completion:done];
     } else {
         hide();
@@ -1321,6 +1335,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     [super prepareForReuse];
     _dragInteractive = NO;
     _dragStateActive = NO;
+    _dragDropSettling = NO;
     if (_dragBackdropVisible || _dragBlur || _dragSavedClips) [self updateDragBackdropAnimated:NO];
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
@@ -1408,10 +1423,6 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     NSInteger _draggedSection;
     BOOL _hasDraggedSection;
 }
-- (void)updateInteractiveMovementClipping {
-    if (!SGEnabled(SGRKeyPlayerQueueDragBlur)) return;
-    self.clipsToBounds = !_hasInteractiveMovement;
-}
 - (BOOL)beginInteractiveMovementForItemAtIndexPath:(NSIndexPath *)indexPath {
     if (!indexPath || indexPath.section < 0 || indexPath.section >= [self numberOfSections]) return NO;
     BOOL began = [super beginInteractiveMovementForItemAtIndexPath:indexPath];
@@ -1420,7 +1431,6 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         _hasInteractiveMovement = YES;
         _draggedSection = indexPath.section;
         _hasDraggedSection = YES;
-        [self updateInteractiveMovementClipping];
         UICollectionViewCell *cell = [self cellForItemAtIndexPath:indexPath];
         if ([cell isKindOfClass:SGRQueueCell.class]) {
             _draggedCell = (SGRQueueCell *)cell;
@@ -1465,11 +1475,10 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         if (!list || list->_movementGeneration != generation) return;
         SGRQueueCell *cell = list->_draggedCell;
         list->_draggedCell = nil;
-        [cell setDragInteractive:NO animated:!SGRReduceMotion()];
+        [cell endDragBackdropAnimated:!SGRReduceMotion()];
         list->_hasInteractiveMovement = NO;
         list->_hasDraggedSection = NO;
         list->_draggedSection = NSNotFound;
-        [list updateInteractiveMovementClipping];
         if (list->_interactiveMovementDidEnd) list->_interactiveMovementDidEnd();
     });
 }
@@ -1478,11 +1487,10 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         _movementGeneration++;
         SGRQueueCell *cell = _draggedCell;
         _draggedCell = nil;
-        [cell setDragInteractive:NO animated:self.window != nil && !SGRReduceMotion()];
+        [cell endDragBackdropAnimated:self.window != nil && !SGRReduceMotion()];
         _hasInteractiveMovement = NO;
         _hasDraggedSection = NO;
         _draggedSection = NSNotFound;
-        [self updateInteractiveMovementClipping];
         [super cancelInteractiveMovement];
         if (_interactiveMovementDidEnd) _interactiveMovementDidEnd();
         return;
@@ -2264,10 +2272,9 @@ static UIColor *headerActionColor(BOOL highlighted) {
         [view closeSwipesExcept:nil];
         if (SGEnabled(SGRKeyPlayerQueueDragBlur)) {
             SGPlayFeedback(SGFeedbackGrab);
-            // Drop the offscreen layer.mask compositing pass while UIKitCore lifts the row across the full width.
+            // Drop the offscreen layer.mask compositing pass while keeping rectilinear clipping on _listWrap.
             view->_dragHidMask = YES;
             view->_listWrap.layer.mask = nil;
-            view->_listWrap.clipsToBounds = NO;
         }
         if (view.window && SGEnabled(SGRKeyPlayerQueueDragHideControls)) SGRPlayerSetQueueControlsHidden(YES, YES);
     };
@@ -2278,7 +2285,6 @@ static UIColor *headerActionColor(BOOL highlighted) {
         if (view->_dragHidMask) {
             view->_dragHidMask = NO;
             view->_listWrap.layer.mask = view->_fade;
-            view->_listWrap.clipsToBounds = YES;
         }
         // Clear any reordering placeholder spacing synchronously before starting the return spring.
         [UIView performWithoutAnimation:^{
