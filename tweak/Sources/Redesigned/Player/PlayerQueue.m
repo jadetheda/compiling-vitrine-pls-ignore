@@ -679,6 +679,8 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
             [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
                              animations:show completion:nil];
         } else {
+            [_dragShadow.layer removeAllAnimations];
+            [_dragBlur.layer removeAllAnimations];
             show();
         }
         return;
@@ -711,6 +713,8 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         [UIView animateWithDuration:0.13 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
                          animations:hide completion:done];
     } else {
+        [_dragShadow.layer removeAllAnimations];
+        [_dragBlur.layer removeAllAnimations];
         hide();
         done(YES);
     }
@@ -1336,7 +1340,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     _dragInteractive = NO;
     _dragStateActive = NO;
     _dragDropSettling = NO;
-    if (_dragBackdropVisible || _dragBlur || _dragSavedClips) [self updateDragBackdropAnimated:NO];
+    if (_dragBackdropVisible || _dragBlur || _dragShadow || _dragSavedClips) [self updateDragBackdropAnimated:NO];
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
     _deleteAnimToken++;
