@@ -2944,5 +2944,6 @@ const char *const SGLanguage_nl[] = {
     "Hide controls while dragging", "Regelaars verbergen bij slepen",
     "Tucks playback controls away while reordering", "Verbergt de afspeelregelaars tijdens het herschikken",
     "Similar music will keep playing", "Vergelijkbare muziek blijft doorspelen",
+    "Clear (queue)", "Wissen",
     0,
 };

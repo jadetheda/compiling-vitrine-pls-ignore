@@ -2945,5 +2945,6 @@ const char *const SGLanguage_ru[] = {
     "Hide controls while dragging", "Скрывать управление при перетаскивании",
     "Tucks playback controls away while reordering", "Прячет кнопки управления при изменении порядка",
     "Similar music will keep playing", "Похожая музыка продолжит играть",
+    "Clear (queue)", "Очистить",
     0,
 };

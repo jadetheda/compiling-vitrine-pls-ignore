@@ -2944,5 +2944,6 @@ const char *const SGLanguage_vi[] = {
     "Hide controls while dragging", "Ẩn điều khiển khi kéo",
     "Tucks playback controls away while reordering", "Ẩn nút điều khiển phát lại khi sắp xếp lại",
     "Similar music will keep playing", "Nhạc tương tự sẽ tiếp tục phát",
+    "Clear (queue)", "Xóa",
     0,
 };

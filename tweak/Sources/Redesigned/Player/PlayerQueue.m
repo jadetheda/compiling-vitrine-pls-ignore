@@ -1785,6 +1785,12 @@ static UIImage *headerAutoplayIcon(void) {
     return [UIImage systemImageNamed:@"infinity" withConfiguration:cfg];
 }
 
+// "Clear" in Core/Languages means the transparent glass style, so disambiguate the queue action key.
+static NSString *headerClearTitle(void) {
+    NSString *title = SGL(@"Clear (queue)");
+    return [title isEqualToString:@"Clear (queue)"] ? @"Clear" : title;
+}
+
 // Section header styled after Apple Music's queue headings: 17pt semibold title, 13.5pt secondary subtitle,
 // leading infinity glyph for Autoplay, and a 17pt regular Clear action on the title line.
 @interface SGRQueueHeaderCell : UICollectionViewListCell
@@ -1836,7 +1842,8 @@ static UIImage *headerAutoplayIcon(void) {
     [self.contentView addSubview:_subtitleLabel];
 
     _clearButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_clearButton setTitle:SGL(@"Clear queue") forState:UIControlStateNormal];
+    [_clearButton setTitle:headerClearTitle() forState:UIControlStateNormal];
+    _clearButton.accessibilityLabel = SGL(@"Clear queue");
     _clearButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
     _clearButton.hidden = YES;
     [_clearButton addTarget:self action:@selector(handleClear) forControlEvents:UIControlEventTouchUpInside];

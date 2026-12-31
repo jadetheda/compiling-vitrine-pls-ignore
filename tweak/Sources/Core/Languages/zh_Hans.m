@@ -2944,5 +2944,6 @@ const char *const SGLanguage_zh_Hans[] = {
     "Hide controls while dragging", "拖动时隐藏控制按钮",
     "Tucks playback controls away while reordering", "重新排序时隐藏播放控制按钮",
     "Similar music will keep playing", "将继续播放相似音乐",
+    "Clear (queue)", "清空",
     0,
 };

@@ -2944,5 +2944,6 @@ const char *const SGLanguage_it[] = {
     "Hide controls while dragging", "Nascondi controlli durante il trascinamento",
     "Tucks playback controls away while reordering", "Nasconde i controlli di riproduzione mentre riordini",
     "Similar music will keep playing", "Continuerà a suonare musica simile",
+    "Clear (queue)", "Svuota",
     0,
 };
