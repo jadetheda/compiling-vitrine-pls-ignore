@@ -183,6 +183,8 @@ void SGRPlayerToggleLyrics(void);
 // Called by PlayerLyrics.x whenever either of those two changed, so the footer's lyrics glyph follows
 // (PlayerFooter.x). It returns at once when nothing changed.
 void SGRPlayerLyricsChanged(void);
+// Called by PlayerArtwork.x once a cover lays out in a window, so a pending queue open runs right on frame 0.
+void SGRPlayerLyricsCoverLaidOut(void);
 // The line being sung, over the progress bar (PlayerLyricLine.x): on until switched off, read once a launch. Wanted is
 // whether the song playing has timed lyrics for it and Spotify's own switch for lyrics in the player is on.
 #define SGRKeyPlayerLyricLine @"spotifyglass.redesign.player.lyricLine"

@@ -1656,6 +1656,7 @@ static BOOL spotifyTimerRuns(void) {
     self.presented = nil;
     if (sg_hosted == self) sg_hosted = nil;
     if (sg_requesting == self) sg_requesting = nil;
+    if (sg_firing == self) sg_firing = nil;
     [_poll invalidate];
     _poll = nil;
     [_nativePlayPoll invalidate];

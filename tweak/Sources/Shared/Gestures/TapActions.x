@@ -203,6 +203,18 @@ void SGTapSpeakIn(UIView *view, NSString *place) {
 #pragma mark - the now playing bar
 
 static __weak UIView *sg_nowPlayingBar;
+static BOOL sg_skipWait;
+
+void SGTapWithoutWaiting(void (^work)(void)) {
+    if (!work) return;
+    BOOL was = sg_skipWait;
+    sg_skipWait = YES;
+    @try {
+        work();
+    } @finally {
+        sg_skipWait = was;
+    }
+}
 
 void SGTapActionsChanged(void) {
     [sg_nowPlayingBar setNeedsLayout];
@@ -219,7 +231,7 @@ void SGTapActionsChanged(void) {
 }
 
 - (void)didPerformTap {
-    if (SGTapWaits(SGTapNowPlayingBar, ^{ %orig; }, nil)) return;
+    if (!sg_skipWait && SGTapWaits(SGTapNowPlayingBar, ^{ %orig; }, nil)) return;
     %orig;
 }
 %end

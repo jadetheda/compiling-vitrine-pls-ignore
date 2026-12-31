@@ -39,6 +39,8 @@ NSString *SGTapActionName(NSInteger action);
 BOOL SGTapWaits(NSString *place, void (^single)(void), void (^twice)(void));
 // Drops the tap that waits on `place`.
 void SGTapForget(NSString *place);
+// Runs `work` synchronously without holding a now-playing-bar tap for SGTapDouble.
+void SGTapWithoutWaiting(void (^work)(void));
 // The same on `view`, where Spotify's own recognizers hold the tap back as well (SGTapAttach).
 void SGTapForgetIn(UIView *view);
 // Does what is set for a place.
