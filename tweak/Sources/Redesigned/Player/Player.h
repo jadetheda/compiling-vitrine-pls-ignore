@@ -161,6 +161,8 @@ BOOL SGRPlayerToggleQueue(void);
 // Hides the bottom playback controls while dragging a queue row to reorder.
 void SGRPlayerSetQueueControlsHidden(BOOL hidden, BOOL animated);
 BOOL SGRPlayerQueueControlsHidden(void);
+// Opens the redesigned queue inside the player, expanding the player first if currently minimized.
+void SGRPlayerOpenQueue(void);
 // The listener touched the player: lyrics that the DJ's words put away do not come back with the song.
 void SGRPlayerLyricsStayAway(void);
 // Opens the transcript of the podcast episode playing, which stands in for lyrics. NO for anything else.
