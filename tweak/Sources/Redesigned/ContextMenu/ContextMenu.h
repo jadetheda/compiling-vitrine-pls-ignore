@@ -35,6 +35,8 @@ void SGRSystemMenuRefresh(UIView *button);
 BOOL SGRSystemMenuHolds(UIViewController *sheet);
 // Whether a sheet of Spotify's is up in the menu's own window, over the app's, where SGTopController does not look.
 BOOL SGRSystemMenuShowsSheet(void);
+// Dismisses any active system menu session or hidden sheet so an inline destination (like the queue) can open.
+void SGRSystemMenuDismissForRedirect(dispatch_block_t then);
 
 void SGRWatchLegacyLibraryCreateDropdown(UIView *source);
 // Claim only the next sorting picker presented by a pinned playlist Sort button.

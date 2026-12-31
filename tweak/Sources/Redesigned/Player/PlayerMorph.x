@@ -643,7 +643,7 @@ static CGRect coverTarget(UIView *overlay) {
             if (bar.alpha > 0.001) bar.alpha = 0;
         }
         if (!self->_follows) overlay.frame = (CGRect){origin, self->_spotifyFrame.size};
-        BOOL lyricsOpen = SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen();
+        BOOL lyricsOpen = SGRPlayerQueueOpen() || (SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen());
         CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
         BOOL canAttemptLayout = lyricsOpen ? !self->_attemptedLyricsThumbLayout
                                            : (self->_syncsHost && !self->_attemptedCoverLayout);
@@ -652,7 +652,7 @@ static CGRect coverTarget(UIView *overlay) {
             else self->_attemptedCoverLayout = YES;
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
-            lyricsOpen = SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen();
+            lyricsOpen = SGRPlayerQueueOpen() || (SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen());
             coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
         }
 
