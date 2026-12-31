@@ -815,6 +815,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     NSMutableArray<UIView *> *found = nil;
     for (UIView *sub in self.subviews) {
         if (sub == _rowContent || sub == self.contentView || sub == _deleteCapsule || sub == _queueCapsule ||
+            sub == _dragShadow || sub == _dragBlur ||
             sub == self.backgroundView || sub == self.selectedBackgroundView || SGClassEndsWith(sub.class, @"BackgroundView")) continue;
         if (!found) found = [NSMutableArray arrayWithCapacity:2];
         [found addObject:sub];
