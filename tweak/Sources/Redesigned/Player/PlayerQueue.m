@@ -1996,8 +1996,6 @@ static UIColor *headerActionColor(BOOL highlighted) {
     return [UIColor colorWithWhite:1.0 alpha:SGRIncreaseContrast() ? 0.80 : 0.65];
 }
 
-
-
 // Section header styled after Apple Music's queue headings: 17pt semibold title, 13.5pt secondary subtitle,
 // leading infinity glyph for Autoplay, and a 17pt regular Clear action on the title line.
 @interface SGRQueueHeaderCell : UICollectionViewListCell
