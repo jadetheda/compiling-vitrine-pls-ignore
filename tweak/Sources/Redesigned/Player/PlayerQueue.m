@@ -803,6 +803,43 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     self.accessibilityLabel = subtitle.length ? [NSString stringWithFormat:@"%@, %@", title, subtitle] : title;
     [self setNeedsLayout];
 }
+- (void)resetCapsules {
+    if (!_deleteCapsule) return;
+    [_deleteCapsule.layer removeAllAnimations];
+    [_deleteIcon.layer removeAllAnimations];
+    [_queueCapsule.layer removeAllAnimations];
+    [_queueIcon.layer removeAllAnimations];
+    _deleteCapsule.hidden = YES;
+    _deleteCapsule.alpha = 0;
+    _deleteCapsule.transform = CGAffineTransformIdentity;
+    _deleteIcon.transform = CGAffineTransformIdentity;
+    _queueCapsule.hidden = YES;
+    _queueCapsule.alpha = 0;
+    _queueCapsule.transform = CGAffineTransformIdentity;
+    _queueIcon.transform = CGAffineTransformIdentity;
+}
+- (void)resetSwipeState {
+    _deleteAnimToken++;
+    _queueAnimToken++;
+    _deleteMorphing = NO;
+    _queueIconBouncing = NO;
+    _swipeParked = NO;
+    _fullDelete = NO;
+    _queueArmed = NO;
+    _deleting = NO;
+    _committingQueue = NO;
+    _swipeOffset = 0;
+    _panOriginX = 0;
+    _impact = nil;
+    _accessoryCache = nil;
+    [_rowContent.layer removeAllAnimations];
+    if (_shifted) [self applyRowOffset:0];
+    else {
+        _rowContent.transform = CGAffineTransformIdentity;
+        [self setAccessoryTransform:CGAffineTransformIdentity];
+    }
+    [self resetCapsules];
+}
 - (void)setCustomSwipeRow:(BOOL)customSwipeRow {
     if (!customSwipeRow && !_customSwipeRow && !_shifted) return;
     _customSwipeRow = customSwipeRow;
@@ -810,26 +847,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         self.contentView.alpha = 1;
         self.isAccessibilityElement = NO;
         self.accessibilityLabel = nil;
-        _deleteAnimToken++;
-        _queueAnimToken++;
-        _deleteMorphing = NO;
-        _queueIconBouncing = NO;
-        _swipeParked = NO;
-        _fullDelete = NO;
-        _queueArmed = NO;
-        _swipeOffset = 0;
-        _panOriginX = 0;
-        _shifted = NO;
-        _accessoryCache = nil;
         _rowContent.hidden = YES;
-        _rowContent.transform = CGAffineTransformIdentity;
-        [self setAccessoryTransform:CGAffineTransformIdentity];
-        if (_deleteCapsule) {
-            _deleteCapsule.hidden = YES;
-            _deleteCapsule.alpha = 0;
-            _queueCapsule.hidden = YES;
-            _queueCapsule.alpha = 0;
-        }
+        [self resetSwipeState];
     }
 }
 - (void)ensureCapsules {
@@ -879,14 +898,16 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 - (void)setAccessoryTransform:(CGAffineTransform)shift {
     for (UIView *sub in _accessoryCache) sub.transform = shift;
 }
+- (CGFloat)effectiveMargin {
+    return _swipeMargin > 1 ? _swipeMargin : 16.0;
+}
 - (CGFloat)fullDeleteLeadingInset {
-    CGFloat margin = _swipeMargin > 1 ? _swipeMargin : 16.0;
-    return MAX(kSwipeEdgeRight, margin - 8.0);
+    return MAX(kSwipeEdgeRight, [self effectiveMargin] - 8.0);
 }
 - (CGFloat)deleteMaxHeight {
     return MIN(kSwipePillMaxH, MAX(28.0, self.bounds.size.height - 8.0));
 }
-- (void)deleteFrame:(CGRect *)outFrame iconCenter:(CGPoint *)outIcon alpha:(CGFloat *)outAlpha pillScale:(CGFloat *)outPillScale iconScale:(CGFloat *)outScale forOffset:(CGFloat)dOff full:(BOOL)full {
+- (void)deleteFrame:(CGRect *)outFrame iconCenter:(CGPoint *)outIcon alpha:(CGFloat *)outAlpha pillScale:(CGFloat *)outPillScale forOffset:(CGFloat)dOff full:(BOOL)full {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height, midY = h * 0.5;
     BOOL rtl = [self isRTL];
     CGFloat parkAbs = fabs(kSwipeParkOffset);
@@ -895,7 +916,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 
     CGFloat capRight = w - kSwipeEdgeRight;
     CGFloat parkLeft = capRight - kSwipePillW;
-    CGFloat capLeft, capH = maxH, alpha, pillScale, iconScale = 1.0;
+    CGFloat capLeft, capH = maxH, alpha, pillScale;
     if (full) {
         capLeft = MIN(capRight - maxH, fullLeft);
         alpha = 1.0;
@@ -922,16 +943,26 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     }
     if (outAlpha) *outAlpha = alpha;
     if (outPillScale) *outPillScale = pillScale;
-    if (outScale) *outScale = iconScale;
 }
-- (void)applyDeleteGeometry:(CGRect)frame iconCenter:(CGPoint)iconCenter alpha:(CGFloat)alpha pillScale:(CGFloat)pillScale iconScale:(CGFloat)iconScale applyIconScale:(BOOL)applyIconScale {
+- (void)applyDeleteGeometry:(CGRect)frame iconCenter:(CGPoint)iconCenter alpha:(CGFloat)alpha pillScale:(CGFloat)pillScale resetIcon:(BOOL)resetIcon {
     _deleteCapsule.bounds = CGRectMake(0, 0, frame.size.width, frame.size.height);
     _deleteCapsule.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
     _deleteCapsule.layer.cornerRadius = frame.size.height * 0.5;
     _deleteCapsule.alpha = alpha;
     _deleteCapsule.transform = fabs(pillScale - 1.0) < 0.001 ? CGAffineTransformIdentity : CGAffineTransformMakeScale(pillScale, pillScale);
     _deleteIcon.center = iconCenter;
-    if (applyIconScale) _deleteIcon.transform = fabs(iconScale - 1.0) < 0.001 ? CGAffineTransformIdentity : CGAffineTransformMakeScale(iconScale, iconScale);
+    if (resetIcon) _deleteIcon.transform = CGAffineTransformIdentity;
+}
+- (void)collapseQueueCapsule {
+    if (!_queueCapsule) return;
+    BOOL rtl = [self isRTL];
+    CGFloat midY = self.bounds.size.height * 0.5;
+    _queueCapsule.bounds = CGRectMake(0, 0, 18.0, 18.0);
+    _queueCapsule.center = CGPointMake(rtl ? self.bounds.size.width - 18.0 : 18.0, midY);
+    _queueCapsule.layer.cornerRadius = 9.0;
+    _queueCapsule.alpha = 0;
+    _queueIcon.center = CGPointMake(9.0, 9.0);
+    _queueIcon.transform = CGAffineTransformMakeScale(0.55, 0.55);
 }
 - (void)applyDeleteRubberBandForRaw:(CGFloat)raw threshold:(CGFloat)threshold {
     // Keep the armed full-width pill subtly responsive to over-pull instead of freezing dead.
@@ -945,7 +976,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     CGFloat w = _rowContent.bounds.size.width, h = _rowContent.bounds.size.height;
     BOOL rtl = [self isRTL];
 
-    CGFloat margin = _swipeMargin > 1 ? _swipeMargin : 16;
+    CGFloat margin = [self effectiveMargin];
     CGFloat trailPad = _played ? margin : MAX(52.0, margin + 36.0); // leave space for the trailing reorder handle
     CGFloat textX = margin;
     if (!_largeText) {
@@ -975,7 +1006,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     if (!_deleteCapsule) return;
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height, midY = h * 0.5;
     BOOL rtl = [self isRTL];
-    CGFloat margin = _swipeMargin > 1 ? _swipeMargin : 16;
+    CGFloat margin = [self effectiveMargin];
 
     // Leading Spotify-style queue capsule (positive swipeOffset).
     CGFloat qOff = _swipeOffset;
@@ -1013,10 +1044,10 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         _deleteCapsule.hidden = NO;
         CGRect df;
         CGPoint iconC;
-        CGFloat alpha, pillScale, scale;
-        [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale iconScale:&scale forOffset:dOff full:_fullDelete];
+        CGFloat alpha, pillScale;
+        [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale forOffset:dOff full:_fullDelete];
         _deleteCapsule.backgroundColor = swipeDeleteRed();
-        [self applyDeleteGeometry:df iconCenter:iconC alpha:alpha pillScale:pillScale iconScale:scale applyIconScale:!_fullDelete];
+        [self applyDeleteGeometry:df iconCenter:iconC alpha:alpha pillScale:pillScale resetIcon:!_fullDelete];
     }
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
@@ -1028,7 +1059,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     if (!_played && !_swipeParked) {
         CGFloat locX = [_swipePan locationInView:self].x;
         CGFloat w = self.bounds.size.width;
-        CGFloat handleZone = MAX(52.0, (_swipeMargin > 1 ? _swipeMargin : 16) + 36.0);
+        CGFloat handleZone = MAX(52.0, [self effectiveMargin] + 36.0);
         if ([self isRTL] ? locX <= handleZone : locX >= w - handleZone) return NO;
     }
     CGFloat logicalVel = [self isRTL] ? -vel.x : vel.x;
@@ -1124,14 +1155,14 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
                     _deleteCapsule.backgroundColor = swipeDeleteRed();
                     CGRect df;
                     CGPoint iconC;
-                    CGFloat alpha, pillScale, scale;
-                    [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale iconScale:&scale forOffset:-_swipeOffset full:committed];
+                    CGFloat alpha, pillScale;
+                    [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale forOffset:-_swipeOffset full:committed];
                     if (committed) _deleteIcon.transform = CGAffineTransformMakeScale(1.18, 1.18);
                     void (^snap)(void) = ^{
                         SGRQueueCell *cell = weakSelf;
                         if (!cell || cell->_deleteAnimToken != token) return;
                         [cell applyRowOffset:committed ? (-w - 16.0) : cell->_swipeOffset];
-                        [cell applyDeleteGeometry:df iconCenter:iconC alpha:alpha pillScale:pillScale iconScale:scale applyIconScale:YES];
+                        [cell applyDeleteGeometry:df iconCenter:iconC alpha:alpha pillScale:pillScale resetIcon:YES];
                     };
                     void (^snapDone)(BOOL) = ^(BOOL finished) {
                         SGRQueueCell *cell = weakSelf;
@@ -1210,8 +1241,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 }
 - (void)closeSwipeAnimated:(BOOL)animated velocity:(CGFloat)logicalVel {
     if (_deleting || _committingQueue || (!_shifted && !_swipeParked && fabs(_swipeOffset) < 0.5)) return;
-    _deleteAnimToken++;
-    _queueAnimToken++;
+    NSUInteger deleteToken = ++_deleteAnimToken;
+    NSUInteger queueToken = ++_queueAnimToken;
     _deleteMorphing = NO;
     _queueIconBouncing = NO;
     BOOL wasRight = _swipeOffset > 0;
@@ -1227,37 +1258,20 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         SGRQueueCell *cell = weakSelf;
         if (!cell) return;
         [cell applyRowOffset:0];
-        if (wasRight && cell->_queueCapsule) {
-            BOOL rtl = [cell isRTL];
-            CGFloat midY = cell.bounds.size.height * 0.5;
-            cell->_queueCapsule.bounds = CGRectMake(0, 0, 18.0, 18.0);
-            cell->_queueCapsule.center = CGPointMake(rtl ? cell.bounds.size.width - 18.0 : 18.0, midY);
-            cell->_queueCapsule.layer.cornerRadius = 9.0;
-            cell->_queueCapsule.alpha = 0;
-            cell->_queueIcon.center = CGPointMake(9.0, 9.0);
-            cell->_queueIcon.transform = CGAffineTransformMakeScale(0.55, 0.55);
-        }
+        if (wasRight) [cell collapseQueueCapsule];
         if (wasLeft && cell->_deleteCapsule) {
             CGRect df;
             CGPoint iconC;
-            CGFloat alpha, pillScale, scale;
-            [cell deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale iconScale:&scale forOffset:0.0 full:NO];
-            [cell applyDeleteGeometry:df iconCenter:iconC alpha:0.0 pillScale:kSwipeDeleteMinScale iconScale:1.0 applyIconScale:YES];
+            CGFloat alpha, pillScale;
+            [cell deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale forOffset:0.0 full:NO];
+            [cell applyDeleteGeometry:df iconCenter:iconC alpha:0.0 pillScale:kSwipeDeleteMinScale resetIcon:YES];
         }
     };
     void (^finish)(BOOL) = ^(BOOL finished) {
         SGRQueueCell *cell = weakSelf;
-        if (!cell || cell->_swipeParked || cell->_deleting || cell->_committingQueue) return;
-        if (fabs(cell->_swipeOffset) < 6.0) {
-            cell->_deleteCapsule.hidden = YES;
-            cell->_deleteCapsule.alpha = 0;
-            cell->_deleteCapsule.transform = CGAffineTransformIdentity;
-            cell->_deleteIcon.transform = CGAffineTransformIdentity;
-            cell->_queueCapsule.hidden = YES;
-            cell->_queueCapsule.alpha = 0;
-            cell->_queueCapsule.transform = CGAffineTransformIdentity;
-            cell->_queueIcon.transform = CGAffineTransformIdentity;
-        }
+        if (!cell || cell->_deleteAnimToken != deleteToken || cell->_queueAnimToken != queueToken) return;
+        if (cell->_swipeParked || cell->_deleting || cell->_committingQueue) return;
+        if (fabs(cell->_swipeOffset) < 6.0) [cell resetCapsules];
     };
     if (animated && !SGRReduceMotion()) {
         [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:vel
@@ -1276,7 +1290,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 - (void)commitQueueWithHaptic:(BOOL)needsHaptic velocity:(CGFloat)logicalVel {
     if (_deleting || _committingQueue) return;
     if (needsHaptic) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
-    _queueAnimToken++;
+    NSUInteger token = ++_queueAnimToken;
     _queueIconBouncing = NO;
     _committingQueue = YES;
     _swipeParked = NO;
@@ -1292,20 +1306,11 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         SGRQueueCell *cell = weakSelf;
         if (!cell) return;
         [cell applyRowOffset:0];
-        if (cell->_queueCapsule) {
-            BOOL rtl = [cell isRTL];
-            CGFloat midY = cell.bounds.size.height * 0.5;
-            cell->_queueCapsule.bounds = CGRectMake(0, 0, 18.0, 18.0);
-            cell->_queueCapsule.center = CGPointMake(rtl ? cell.bounds.size.width - 18.0 : 18.0, midY);
-            cell->_queueCapsule.layer.cornerRadius = 9.0;
-            cell->_queueCapsule.alpha = 0;
-            cell->_queueIcon.center = CGPointMake(9.0, 9.0);
-            cell->_queueIcon.transform = CGAffineTransformMakeScale(0.55, 0.55);
-        }
+        [cell collapseQueueCapsule];
     };
     void (^finish)(BOOL) = ^(BOOL finished) {
         SGRQueueCell *cell = weakSelf;
-        if (!cell || !cell->_committingQueue) return;
+        if (!cell || cell->_queueAnimToken != token || !cell->_committingQueue) return;
         cell->_queueCapsule.hidden = YES;
         cell->_queueCapsule.alpha = 0;
         cell->_queueIcon.transform = CGAffineTransformIdentity;
@@ -1318,7 +1323,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 }
 - (void)commitDeleteWithStretch:(BOOL)needsStretch velocity:(CGFloat)logicalVel {
     if (_deleting) return;
-    _deleteAnimToken++;
+    NSUInteger token = ++_deleteAnimToken;
     _deleteMorphing = NO;
     _deleting = YES;
     _swipeParked = NO;
@@ -1331,8 +1336,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         _swipeOffset = -w;
         CGRect df;
         CGPoint iconC;
-        CGFloat alpha, pillScale, scale;
-        [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale iconScale:&scale forOffset:w full:YES];
+        CGFloat alpha, pillScale;
+        [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale forOffset:w full:YES];
         CGFloat vel = swipeSpringVelocity(logicalVel, (-w - 16.0) - prev);
         [self ensureCapsules];
         _deleteCapsule.hidden = NO;
@@ -1340,12 +1345,12 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:vel
                             options:UIViewAnimationOptionBeginFromCurrentState animations:^{
             SGRQueueCell *cell = weakSelf;
-            if (!cell) return;
+            if (!cell || cell->_deleteAnimToken != token) return;
             [cell applyRowOffset:-w - 16.0];
-            [cell applyDeleteGeometry:df iconCenter:iconC alpha:1.0 pillScale:1.0 iconScale:1.0 applyIconScale:YES];
+            [cell applyDeleteGeometry:df iconCenter:iconC alpha:1.0 pillScale:1.0 resetIcon:YES];
         } completion:^(BOOL finished) {
             SGRQueueCell *cell = weakSelf;
-            if (cell && cell->_deleting && cell->_onDelete) cell->_onDelete(cell);
+            if (cell && cell->_deleteAnimToken == token && cell->_deleting && cell->_onDelete) cell->_onDelete(cell);
         }];
     } else if (_onDelete) {
         _onDelete(self);
@@ -1379,35 +1384,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     if (_dragBackdropVisible || _dragBlur || _dragShadow || _dragSavedClips || _dragBackdropDone) [self updateDragBackdropAnimated:NO];
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
-    _deleteAnimToken++;
-    _queueAnimToken++;
-    _deleteMorphing = NO;
-    _queueIconBouncing = NO;
-    _swipeParked = NO;
-    _fullDelete = NO;
-    _queueArmed = NO;
-    _deleting = NO;
-    _committingQueue = NO;
-    _swipeOffset = 0;
-    _panOriginX = 0;
-    _impact = nil;
-    _accessoryCache = nil;
-    [_rowContent.layer removeAllAnimations];
-    if (_shifted) [self applyRowOffset:0];
-    if (_deleteCapsule) {
-        [_deleteCapsule.layer removeAllAnimations];
-        [_deleteIcon.layer removeAllAnimations];
-        [_queueCapsule.layer removeAllAnimations];
-        [_queueIcon.layer removeAllAnimations];
-        _deleteCapsule.hidden = YES;
-        _deleteCapsule.alpha = 0;
-        _deleteCapsule.transform = CGAffineTransformIdentity;
-        _deleteIcon.transform = CGAffineTransformIdentity;
-        _queueCapsule.hidden = YES;
-        _queueCapsule.alpha = 0;
-        _queueCapsule.transform = CGAffineTransformIdentity;
-        _queueIcon.transform = CGAffineTransformIdentity;
-    }
+    [self resetSwipeState];
 }
 - (void)dealloc {
     dispatch_block_t finish = _dragBackdropDone;
