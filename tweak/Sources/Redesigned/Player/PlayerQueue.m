@@ -1797,8 +1797,9 @@ static UIImage *headerAutoplayIcon(void) {
              showClear:(BOOL)showClear
           showAutoplay:(BOOL)showAutoplay
             autoplayOn:(BOOL)autoplayOn
-                margin:(CGFloat)margin
-                 large:(BOOL)large;
+                leadMargin:(CGFloat)leadMargin
+               trailMargin:(CGFloat)trailMargin
+                     large:(BOOL)large;
 @end
 
 @implementation SGRQueueHeaderCell {
@@ -1806,7 +1807,7 @@ static UIImage *headerAutoplayIcon(void) {
     UILabel *_subtitleLabel;
     UIImageView *_iconView;
     UIButton *_clearButton;
-    CGFloat _margin;
+    CGFloat _leadMargin, _trailMargin;
     BOOL _showIcon, _showSubtitle, _showClear, _showAutoplay;
 }
 
@@ -1862,9 +1863,11 @@ static UIImage *headerAutoplayIcon(void) {
              showClear:(BOOL)showClear
           showAutoplay:(BOOL)showAutoplay
             autoplayOn:(BOOL)autoplayOn
-                margin:(CGFloat)margin
-                 large:(BOOL)large {
-    _margin = margin;
+                leadMargin:(CGFloat)leadMargin
+               trailMargin:(CGFloat)trailMargin
+                     large:(BOOL)large {
+    _leadMargin = leadMargin;
+    _trailMargin = trailMargin;
     _showIcon = icon != nil;
     _showSubtitle = subtitle.length > 0;
     _showClear = showClear;
@@ -1900,7 +1903,7 @@ static UIImage *headerAutoplayIcon(void) {
             outTrailW:(CGFloat *)outTrailW
                outIconW:(CGFloat *)outIconW
                outIconH:(CGFloat *)outIconH {
-    CGFloat contentW = MAX(40.0, width - _margin * 2.0);
+    CGFloat contentW = MAX(40.0, width - _leadMargin - _trailMargin);
     CGFloat trailW = 0.0;
     if (_showClear) {
         CGSize cs = [_clearButton sizeThatFits:CGSizeMake(contentW, 44.0)];
@@ -1937,11 +1940,11 @@ static UIImage *headerAutoplayIcon(void) {
     CGFloat titleH = 0, subH = 0, trailW = 0, iconW = 0, iconH = 0;
     [self measureForWidth:w outTitleH:&titleH outSubH:&subH outTrailW:&trailW outIconW:&iconW outIconH:&iconH];
 
-    CGFloat contentW = MAX(40.0, w - _margin * 2.0);
+    CGFloat contentW = MAX(40.0, w - _leadMargin - _trailMargin);
     CGFloat titleLineMidY = kHeaderTop + ceil(_titleLabel.font.lineHeight) * 0.5;
-    CGFloat titleX = _margin;
+    CGFloat titleX = _leadMargin;
     if (_showIcon) {
-        _iconView.frame = mirrorRect(CGRectMake(_margin, titleLineMidY - iconH * 0.5, iconW, iconH), w, rtl);
+        _iconView.frame = mirrorRect(CGRectMake(_leadMargin, titleLineMidY - iconH * 0.5, iconW, iconH), w, rtl);
         titleX += iconW + kHeaderIconGap;
     }
     CGFloat titleW = MAX(40.0, contentW - trailW - (_showIcon ? (iconW + kHeaderIconGap) : 0.0));
@@ -1950,19 +1953,19 @@ static UIImage *headerAutoplayIcon(void) {
     if (_showSubtitle) {
         CGFloat subW = _showAutoplay ? MAX(40.0, contentW - trailW) : contentW;
         CGFloat subY = kHeaderTop + titleH + kHeaderSubGap;
-        _subtitleLabel.frame = mirrorRect(CGRectMake(_margin, subY, subW, subH), w, rtl);
+        _subtitleLabel.frame = mirrorRect(CGRectMake(_leadMargin, subY, subW, subH), w, rtl);
     }
 
     if (_showClear) {
         CGFloat btnW = trailW - 12.0;
         CGFloat btnH = 38.0;
         _clearButton.contentHorizontalAlignment = rtl ? UIControlContentHorizontalAlignmentLeft : UIControlContentHorizontalAlignmentRight;
-        _clearButton.frame = mirrorRect(CGRectMake(w - _margin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
+        _clearButton.frame = mirrorRect(CGRectMake(w - _trailMargin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
     } else if (_showAutoplay) {
         CGFloat swW = trailW - 12.0, swH = kHeaderSwitchHeight;
         CGFloat groupH = titleH + (_showSubtitle ? (kHeaderSubGap + subH) : 0.0);
         CGFloat groupMidY = kHeaderTop + MAX(groupH, swH) * 0.5;
-        _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(w - _margin - swW, groupMidY - swH * 0.5, swW, swH), w, rtl);
+        _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(w - _trailMargin - swW, groupMidY - swH * 0.5, swW, swH), w, rtl);
     }
 }
 
@@ -2025,6 +2028,7 @@ static UIImage *headerAutoplayIcon(void) {
     CGFloat _pendingBottomFadeStiffness;
     CGFloat _pendingBottomFadeDamping;
     CGFloat _lastFadeHeight;
+    CGFloat _leadInset, _trailInset;                          // extra horizontal width absorbed when expanding to the window edge
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -2159,6 +2163,9 @@ static UIImage *headerAutoplayIcon(void) {
 
 #pragma mark rows
 
+- (CGFloat)leadMargin { return _margin + _leadInset; }
+- (CGFloat)trailMargin { return _margin + _trailInset; }
+
 - (NSURL *)coverOf:(SPTPlayerTrack *)track {
     return SGTrackPicture(track.metadata, YES) ?: _songs[SGURIString(track.URI) ?: @""].cover;
 }
@@ -2183,7 +2190,10 @@ static UIImage *headerAutoplayIcon(void) {
     content.imageToTextPadding = 12;
     content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(kCover, kCover);
     content.imageProperties.cornerRadius = SGRRadiusThumb;
-    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, _margin, kRowPadding, 8);
+    BOOL appleStyle = SGEnabled(SGRKeyPlayerQueueSwipeActions);
+    CGFloat leadMargin = appleStyle ? [self leadMargin] : _margin;
+    CGFloat trailMargin = appleStyle ? [self trailMargin] : _margin;
+    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, leadMargin, kRowPadding, appleStyle && played ? trailMargin : 8);
     // Text that large has the row to itself.
     content.image = large ? nil : SGNoSongCover();
     NSURL *address = large ? nil : [self coverOf:track];
@@ -2197,10 +2207,14 @@ static UIImage *headerAutoplayIcon(void) {
     if (SGEnabled(SGRKeyPlayerQueueDragBlur) && cell.backgroundView) {
         cell.backgroundView.backgroundColor = UIColor.clearColor;
     }
+    // Match Music.app: apply container margins directly to the cell so the reorder accessory aligns under header controls.
+    cell.insetsLayoutMarginsFromSafeArea = !appleStyle;
+    cell.preservesSuperviewLayoutMargins = !appleStyle;
+    cell.directionalLayoutMargins = appleStyle ? NSDirectionalEdgeInsetsMake(0, leadMargin, 0, trailMargin) : NSDirectionalEdgeInsetsZero;
     cell.contentConfiguration = content;
-    cell.swipeMargin = _margin;
+    cell.swipeMargin = leadMargin;
     NSString *trackAddress = SGURIString(track.URI);
-    BOOL swipeEnabled = SGEnabled(SGRKeyPlayerQueueSwipeActions) && ([trackAddress hasPrefix:@"spotify:track:"] || isEpisode(trackAddress));
+    BOOL swipeEnabled = appleStyle && ([trackAddress hasPrefix:@"spotify:track:"] || isEpisode(trackAddress));
     cell.queueSwipeEnabled = swipeEnabled;
     if (swipeEnabled) {
         cell.willBeginSwipe = ^(SGRQueueCell *active) { [weakSelf closeSwipesExcept:active]; };
@@ -2298,6 +2312,9 @@ static UIImage *headerAutoplayIcon(void) {
     UIImage *icon = part == SGQueuePartAutoplay ? headerAutoplayIcon() : nil;
     BOOL showAutoplay = (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable);
     BOOL showClear = (part == SGQueuePartQueued);
+    BOOL appleStyle = SGEnabled(SGRKeyPlayerQueueSwipeActions);
+    CGFloat leadMargin = appleStyle ? [self leadMargin] : _margin;
+    CGFloat trailMargin = appleStyle ? [self trailMargin] : _margin;
     __weak SGRQueueView *weakSelf = self;
     header.onClear = showClear ? ^{ [weakSelf clear]; } : nil;
     header.onAutoplay = showAutoplay ? ^(BOOL on) { [weakSelf setAutoplay:on]; } : nil;
@@ -2307,7 +2324,8 @@ static UIImage *headerAutoplayIcon(void) {
                  showClear:showClear
               showAutoplay:showAutoplay
                 autoplayOn:(_autoplay == SGAutoplayOn)
-                    margin:_margin
+                leadMargin:leadMargin
+               trailMargin:trailMargin
                      large:large];
     if (showAutoplay) _switch = header.autoplaySwitchWrap.control;
     else if (header.autoplaySwitchWrap.control == _switch) _switch = nil;
@@ -2509,10 +2527,24 @@ static UIImage *headerAutoplayIcon(void) {
     _pendingBottomFadeDamping = damping;
 }
 
-- (void)targetWrapFrame:(CGRect *)outWrap listFrame:(CGRect *)outList forBounds:(CGRect)bounds {
+- (void)targetWrapFrame:(CGRect *)outWrap listFrame:(CGRect *)outList leadInset:(CGFloat *)outLead trailInset:(CGFloat *)outTrail forBounds:(CGRect)bounds {
     CGRect wrap = fullWidthRectInView(self, bounds);
+    CGFloat extra = wrap.size.width - bounds.size.width;
+    BOOL expandList = SGEnabled(SGRKeyPlayerQueueSwipeActions) && extra > 0.5 && extra <= 48.0;
+    CGFloat listX = expandList ? 0.0 : (bounds.origin.x - wrap.origin.x);
+    CGFloat listW = expandList ? wrap.size.width : bounds.size.width;
     if (outWrap) *outWrap = wrap;
-    if (outList) *outList = CGRectMake(bounds.origin.x - wrap.origin.x, 0.0, bounds.size.width, [self fullListHeightForBounds:bounds]);
+    if (outList) *outList = CGRectMake(listX, 0.0, listW, [self fullListHeightForBounds:bounds]);
+    if (!expandList) {
+        if (outLead) *outLead = 0.0;
+        if (outTrail) *outTrail = 0.0;
+        return;
+    }
+    CGFloat left = MAX(0.0, bounds.origin.x - wrap.origin.x);
+    CGFloat right = MAX(0.0, CGRectGetMaxX(wrap) - CGRectGetMaxX(bounds));
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    if (outLead) *outLead = rtl ? right : left;
+    if (outTrail) *outTrail = rtl ? left : right;
 }
 
 - (void)layoutSubviews {
@@ -2527,7 +2559,10 @@ static UIImage *headerAutoplayIcon(void) {
     CGFloat height = bounds.size.height;
     if (height < 1) return;
     CGRect wrapFrame = bounds, listFrame = bounds;
-    [self targetWrapFrame:&wrapFrame listFrame:&listFrame forBounds:bounds];
+    CGFloat leadInset = 0, trailInset = 0;
+    [self targetWrapFrame:&wrapFrame listFrame:&listFrame leadInset:&leadInset trailInset:&trailInset forBounds:bounds];
+    _list.insetsLayoutMarginsFromSafeArea = !SGEnabled(SGRKeyPlayerQueueSwipeActions);
+    BOOL insetsChanged = fabs(leadInset - _leadInset) > 0.5 || fabs(trailInset - _trailInset) > 0.5;
     _placing = YES;
     if (!CGRectEqualToRect(_listWrap.frame, wrapFrame)) _listWrap.frame = wrapFrame;
     CGRect wrapBounds = _listWrap.bounds;
@@ -2585,6 +2620,15 @@ static UIImage *headerAutoplayIcon(void) {
             _list.frame = listFrame;
         }
     }
+    if (insetsChanged) {
+        if (_list.hasInteractiveMovement) {
+            _needsSettleAfterDrag = YES;
+        } else {
+            _leadInset = leadInset;
+            _trailInset = trailInset;
+            [_list reloadData];
+        }
+    }
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
     _empty.frame = CGRectInset(bounds, _margin, 0);
     if (!_list.hasInteractiveMovement && !animFade && !controlsBusy) {
@@ -2612,7 +2656,8 @@ static UIImage *headerAutoplayIcon(void) {
     if (!previous) return;
     BOOL sizeChanged = ![previous.preferredContentSizeCategory isEqualToString:self.traitCollection.preferredContentSizeCategory];
     BOOL weightChanged = previous.legibilityWeight != self.traitCollection.legibilityWeight;
-    if (!sizeChanged && !weightChanged) return;
+    BOOL dirChanged = previous.layoutDirection != self.traitCollection.layoutDirection;
+    if (!sizeChanged && !weightChanged && !dirChanged) return;
     BOOL prevLarge = UIContentSizeCategoryIsAccessibilityCategory(previous.preferredContentSizeCategory);
     BOOL currLarge = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     [_list.collectionViewLayout invalidateLayout];
@@ -3018,7 +3063,7 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
     UICollectionViewCell *cell = path ? [_list cellForItemAtIndexPath:path] : nil;
     if (!cell.window) return nil;
     BOOL rightToLeft = cell.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    CGFloat lead = MAX(0, _margin - 8), trail = 12;
+    CGFloat lead = MAX(0, [self leadMargin] - 8), trail = 12 + _trailInset;
     CGRect pathRect = cell.bounds.size.width > lead + trail
         ? UIEdgeInsetsInsetRect(cell.bounds, UIEdgeInsetsMake(0, rightToLeft ? trail : lead, 0, rightToLeft ? lead : trail))
         : cell.bounds;
