@@ -649,9 +649,11 @@ static NSArray<UIView *> *fadingViews(void) {
         UIResponder *owner = view.nextResponder;
         if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
         if (view == info) return;
-        NSString *name = NSStringFromClass(owner.class);
         for (NSString *unit in names) {
-            if ([name hasSuffix:unit] && !view.hidden && view.alpha > 0.01) [views addObject:view];
+            if (SGClassEndsWith(owner.class, unit)) {
+                if (!view.hidden && view.alpha > 0.01) [views addObject:view];
+                break;
+            }
         }
     });
     return views;
@@ -728,9 +730,11 @@ static NSArray<UIView *> *queueBottomControlViews(void) {
         if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
         if (view == info || view == floating || view == header) return;
         if ([floating isDescendantOfView:view] || [header isDescendantOfView:view]) return;
-        NSString *name = NSStringFromClass(owner.class);
         for (NSString *unit in names) {
-            if ([name hasSuffix:unit] && ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01))) [views addObject:view];
+            if (SGClassEndsWith(owner.class, unit)) {
+                if ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01)) [views addObject:view];
+                break;
+            }
         }
     });
     return views;
