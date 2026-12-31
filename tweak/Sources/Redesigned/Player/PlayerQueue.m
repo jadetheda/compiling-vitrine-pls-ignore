@@ -21,6 +21,10 @@
 static const CGFloat kCover = SGSongCoverSide, kRowPadding = 4, kFade = 16;
 static const NSUInteger kAskedAtOnce = 50;
 
+@interface CALayer (SGRQueue)
+@property (nonatomic) BOOL allowsGroupBlending;
+@end
+
 @interface SPTPlayerQueueImplementation : NSObject <NSCopying>
 @property (nonatomic, readonly) SPTPlayerTrack *track;
 @property (nonatomic, copy) NSArray<SPTPlayerTrack *> *prevTracks, *nextTracks;
