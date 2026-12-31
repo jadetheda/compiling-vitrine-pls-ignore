@@ -21,10 +21,6 @@
 static const CGFloat kCover = SGSongCoverSide, kRowPadding = 4, kFade = 16;
 static const NSUInteger kAskedAtOnce = 50;
 
-@interface CALayer (SGRQueue)
-@property (nonatomic) BOOL allowsGroupBlending;
-@end
-
 @interface SPTPlayerQueueImplementation : NSObject <NSCopying>
 @property (nonatomic, readonly) SPTPlayerTrack *track;
 @property (nonatomic, copy) NSArray<SPTPlayerTrack *> *prevTracks, *nextTracks;
@@ -555,6 +551,10 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
 - (void)dealloc {
     _backdrop.delegate = nil;
 }
+@end
+
+@interface CALayer (SGRQueue)
+@property (nonatomic) BOOL allowsGroupBlending;
 @end
 
 @interface SGRQueueCell : UICollectionViewListCell <UIGestureRecognizerDelegate>
@@ -1986,8 +1986,8 @@ static UIColor *headerActionColor(BOOL highlighted) {
 
 
 
-// Section header styled after Apple Music's queue headings: 17pt semibold title, 13.5pt plusL subtitle,
-// leading infinity glyph for Autoplay, and a 17pt regular plusL Clear action on the title line.
+// Section header styled after Apple Music's queue headings: 17pt semibold title, 13.5pt secondary subtitle,
+// leading infinity glyph for Autoplay, and a 17pt regular Clear action on the title line.
 @interface SGRQueueHeaderCell : UICollectionViewListCell
 @property (nonatomic, readonly) UILabel *titleLabel;
 @property (nonatomic, readonly) UILabel *subtitleLabel;
@@ -2016,9 +2016,6 @@ static UIColor *headerActionColor(BOOL highlighted) {
     self.backgroundConfiguration = UIBackgroundConfiguration.clearConfiguration;
     self.contentConfiguration = nil;
     self.isAccessibilityElement = NO;
-    // Keep plusL subtitle/action blending straight onto the player background during fades.
-    self.layer.allowsGroupOpacity = NO;
-    self.contentView.layer.allowsGroupBlending = NO;
 
     _iconView = [UIImageView new];
     _iconView.contentMode = UIViewContentModeScaleAspectFit;
@@ -2034,14 +2031,12 @@ static UIColor *headerActionColor(BOOL highlighted) {
 
     _subtitleLabel = [UILabel new];
     _subtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    _subtitleLabel.layer.compositingFilter = @"plusL";
     _subtitleLabel.hidden = YES;
     [self.contentView addSubview:_subtitleLabel];
 
     _clearButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_clearButton setTitle:SGL(@"Clear queue") forState:UIControlStateNormal];
     _clearButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-    _clearButton.layer.compositingFilter = @"plusL";
     _clearButton.hidden = YES;
     [_clearButton addTarget:self action:@selector(handleClear) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:_clearButton];
