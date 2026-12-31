@@ -2266,7 +2266,7 @@ static NSString *headerClearTitle(void) {
             SGRQueueView *view = weakSelf;
             if (!view || !active.identifier) return;
             NSString *addr = SGURIString(view->_tracks[active.identifier].URI);
-            if (addr.length) [view add:addr];
+            if (addr.length) [view add:addr notifySuccess:NO];
         };
     } else {
         cell.willBeginSwipe = nil;
@@ -3148,8 +3148,13 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
 }
 
 - (void)add:(NSString *)address {
+    [self add:address notifySuccess:YES];
+}
+
+- (void)add:(NSString *)address notifySuccess:(BOOL)notifySuccess {
     SPTPlayerTrack *track = [NSClassFromString(@"SPTPlayerTrack") trackWithURI:[NSURL URLWithString:address] andUID:nil];
     [_editor add:track done:^(BOOL added) {
+        if (added && !notifySuccess) return;
         if (added) SGPlayFeedback(SGFeedbackAdd);
         // The queue it went to can be out of sight, under the songs that played.
         [SGAlbumQueueNotice showIn:nil title:added ? SGL(@"Added to Queue") : SGL(@"Could not add to the queue") detail:nil
