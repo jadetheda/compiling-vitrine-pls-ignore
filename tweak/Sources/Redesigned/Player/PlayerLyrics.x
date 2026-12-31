@@ -695,11 +695,21 @@ static const CGFloat kQueueControlsSlideY = 80.0;
 
 static NSArray<UIView *> *queueBottomControlViews(void) {
     UIView *floating = sg_floating.viewIfLoaded, *info = sg_info.viewIfLoaded;
+    UIView *header = sg_header.viewIfLoaded, *titleEl = sg_titleElement;
+    CGRect infoFrame = (sg_host && info && info.window && info.window == sg_host.window) ? untransformed(info, sg_host) : CGRectNull;
+    BOOL hasInfoTop = !CGRectIsNull(infoFrame) && !CGRectIsEmpty(infoFrame);
     NSMutableArray<UIView *> *views = [NSMutableArray array];
     UIView *stack = SGRFindByIdentifier(sg_host, @"npv.bottomStackView", &kStackKey);
     if (stack) {
+        NSArray<UIView *> *arranged = [stack isKindOfClass:UIStackView.class] ? ((UIStackView *)stack).arrangedSubviews : nil;
         for (UIView *view in stack.subviews) {
-            if ([floating isDescendantOfView:view] || [info isDescendantOfView:view]) continue;
+            // SGRVolumeRow is placed as a non-arranged subview of npv.bottomStackView (PlayerVolume.m).
+            if (arranged && ![arranged containsObject:view] && !SGClassNamed(view.class, @"SGRVolumeRow")) continue;
+            if (view == floating || [floating isDescendantOfView:view]) continue;
+            if (view == info || [info isDescendantOfView:view]) continue;
+            if (view == header || [header isDescendantOfView:view]) continue;
+            if (view == titleEl || [titleEl isDescendantOfView:view]) continue;
+            if (hasInfoTop && view.window == sg_host.window && CGRectGetMinY(untransformed(view, sg_host)) < CGRectGetMinY(infoFrame) - 1.0) continue;
             if ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01)) [views addObject:view];
         }
         return views;
@@ -712,7 +722,8 @@ static NSArray<UIView *> *queueBottomControlViews(void) {
     SGForEachView(sg_host, ^(UIView *view) {
         UIResponder *owner = view.nextResponder;
         if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
-        if (view == info) return;
+        if (view == info || view == floating || view == header) return;
+        if ([floating isDescendantOfView:view] || [header isDescendantOfView:view]) return;
         NSString *name = NSStringFromClass(owner.class);
         for (NSString *unit in names) {
             if ([name hasSuffix:unit] && ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01))) [views addObject:view];
@@ -787,6 +798,11 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
         }];
     }
 
+    // Critically damped springs: smooth hide and brisk return on drop without an overdamped ~0.8s tail.
+    const CGFloat springMass = 1.0;
+    const CGFloat springStiffness = hidden ? 450.0 : 520.0;
+    const CGFloat springDamping = hidden ? 42.4 : 45.6;
+
     void (^resizeQueue)(BOOL withMaskSpring) = ^(BOOL withMaskSpring) {
         SGRQueueView *queue = overlay.existingQueue;
         if (!queue || !overlay.superview || !l.ok) return;
@@ -795,7 +811,7 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
         overlay.stage.center = CGPointMake(CGRectGetMidX(stageRect), CGRectGetMidY(stageRect));
         if (!CGRectEqualToRect(queue.frame, overlay.stage.bounds)) queue.frame = overlay.stage.bounds;
         if (withMaskSpring) {
-            [queue animateBottomFadeMaskOnNextLayoutWithMass:1.0 stiffness:300.0 damping:40.0];
+            [queue animateBottomFadeMaskOnNextLayoutWithMass:springMass stiffness:springStiffness damping:springDamping];
         }
         [queue layoutIfNeeded];
     };
@@ -837,8 +853,8 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
     }
 
     // Match fade timing to the slide spring so the bottom row (including Connect) animates smoothly without popping.
-    UISpringTimingParameters *moveSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:300.0 damping:40.0 initialVelocity:CGVectorMake(0.0, 0.0)];
-    UISpringTimingParameters *fadeSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:300.0 damping:40.0 initialVelocity:CGVectorMake(0.0, 0.0)];
+    UISpringTimingParameters *moveSpring = [[UISpringTimingParameters alloc] initWithMass:springMass stiffness:springStiffness damping:springDamping initialVelocity:CGVectorMake(0.0, 0.0)];
+    UISpringTimingParameters *fadeSpring = [[UISpringTimingParameters alloc] initWithMass:springMass stiffness:springStiffness damping:springDamping initialVelocity:CGVectorMake(0.0, 0.0)];
 
     UIViewPropertyAnimator *moveAnim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:moveSpring];
     [moveAnim addAnimations:^{
@@ -1286,7 +1302,7 @@ static void replace(void) {
         applyQueueControlsAlpha(YES, targets);
         applyQueueControlsTransform(YES, SGRReduceMotion(), targets);
     }
-    if (!(sg_queue && sg_queueControlsMoveAnim != nil)) {
+    if (!(sg_queue && (sg_queueControlsMoveAnim != nil || sg_queueControlsFadeAnim != nil))) {
         place(overlay, host, l);
     }
     overlay.thumb.transform = thumbTransform(l);

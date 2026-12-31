@@ -2280,6 +2280,11 @@ static UIColor *headerActionColor(BOOL highlighted) {
             view->_listWrap.layer.mask = view->_fade;
             view->_listWrap.clipsToBounds = YES;
         }
+        // Clear any reordering placeholder spacing synchronously before starting the return spring.
+        [UIView performWithoutAnimation:^{
+            [view->_list.collectionViewLayout invalidateLayout];
+            [view->_list layoutIfNeeded];
+        }];
         if (view.window) SGRPlayerSetQueueControlsHidden(NO, YES);
         if (!SGRPlayerQueueControlsHidden()) [view setNeedsLayout];
         if (view->_needsShowAfterDrag) {
@@ -2746,11 +2751,22 @@ static UIColor *headerActionColor(BOOL highlighted) {
     }
     _placing = YES;
     if (!CGRectEqualToRect(_listWrap.frame, bounds)) _listWrap.frame = bounds;
-    if (!CGRectEqualToRect(_list.frame, _listWrap.bounds)) _list.frame = _listWrap.bounds;
+    BOOL controlsBusy = SGRPlayerQueueControlsHidden();
+    CGRect wrapBounds = _listWrap.bounds;
+    BOOL keepTallList = controlsBusy && wrapBounds.size.height < _list.frame.size.height && fabs(wrapBounds.size.width - _list.frame.size.width) < 0.5;
+    if (!keepTallList && !CGRectEqualToRect(_list.frame, wrapBounds)) {
+        if (controlsBusy && wrapBounds.size.height > _list.frame.size.height) {
+            [UIView performWithoutAnimation:^{
+                _list.frame = wrapBounds;
+            }];
+        } else {
+            _list.frame = wrapBounds;
+        }
+    }
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
     _empty.frame = CGRectInset(bounds, _margin, 0);
-    if (!_list.hasInteractiveMovement && !animFade) {
-        if (_needsLayoutAfterDrag && !SGRPlayerQueueControlsHidden()) {
+    if (!_list.hasInteractiveMovement && !animFade && !controlsBusy) {
+        if (_needsLayoutAfterDrag) {
             _needsLayoutAfterDrag = NO;
             [UIView performWithoutAnimation:^{
                 [_list.collectionViewLayout invalidateLayout];
