@@ -2760,7 +2760,8 @@ static UIColor *headerActionColor(BOOL highlighted) {
     CGRect wrapBounds = _listWrap.bounds;
     BOOL keepTallList = controlsBusy && wrapBounds.size.height < _list.frame.size.height && fabs(wrapBounds.size.width - _list.frame.size.width) < 0.5;
     if (!keepTallList && !CGRectEqualToRect(_list.frame, wrapBounds)) {
-        if (controlsBusy && wrapBounds.size.height > _list.frame.size.height) {
+        if ((controlsBusy && wrapBounds.size.height > _list.frame.size.height)
+            || (_needsLayoutAfterDrag && wrapBounds.size.height < _list.frame.size.height)) {
             [UIView performWithoutAnimation:^{
                 _list.frame = wrapBounds;
             }];
