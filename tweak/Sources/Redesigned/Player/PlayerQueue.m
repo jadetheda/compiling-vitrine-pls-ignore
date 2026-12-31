@@ -386,62 +386,29 @@ static CGFloat swipeSpringVelocity(CGFloat logicalVel, CGFloat delta) {
     return MIN(10.0, MAX(-6.0, v));
 }
 
-@interface UISwipeActionsConfiguration (SGRQueueSwipeStyle)
-- (void)_setSwipeActionsStyle:(NSInteger)style;
-@end
+static const UIImpactFeedbackStyle kSwipeHapticStyle = UIImpactFeedbackStyleRigid;
+static const CGFloat kSwipeConfirmHapticIntensity = 0.65;
+static const CGFloat kSwipeDisarmHapticIntensity = 0.35;
 
-static BOOL SGNativeSwipePillsAvailable(void) {
-    static BOOL available;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        available = [UISwipeActionsConfiguration instancesRespondToSelector:@selector(_setSwipeActionsStyle:)];
-    });
-    return available;
-}
-
-static BOOL SGUseNativeSwipePills(void) {
-    return SGEnabled(SGRKeyPlayerQueueSwipeActions) && SGNativeSwipePillsAvailable();
-}
-
-static BOOL SGUseCustomSwipeCells(void) {
-    return SGEnabled(SGRKeyPlayerQueueSwipeActions) && !SGNativeSwipePillsAvailable();
-}
-
-static UIImageSymbolConfiguration *swipeNativeSymbolConfig(void) {
-    static UIImageSymbolConfiguration *config;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        config = [UIImageSymbolConfiguration configurationWithPointSize:19.0 weight:UIImageSymbolWeightSemibold];
-    });
-    return config;
-}
-
-static UISwipeActionsConfiguration *nativeSwipeConfig(NSString *symbol, UIColor *color, NSString *label, void (^run)(void (^done)(BOOL))) {
-    UIContextualAction *action = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:nil
-                                                                       handler:^(UIContextualAction *item, UIView *view, void (^done)(BOOL)) {
-        run(done);
-    }];
-    action.image = [UIImage systemImageNamed:symbol withConfiguration:swipeNativeSymbolConfig()];
-    action.backgroundColor = color;
-    action.accessibilityLabel = label;
-    UISwipeActionsConfiguration *config = [UISwipeActionsConfiguration configurationWithActions:@[action]];
-    [config _setSwipeActionsStyle:1];
-    return config;
+static void playSwipeConfirmHaptic(UIImpactFeedbackGenerator *generator) {
+    UIImpactFeedbackGenerator *gen = generator ?: [[UIImpactFeedbackGenerator alloc] initWithStyle:kSwipeHapticStyle];
+    [gen impactOccurredWithIntensity:kSwipeConfirmHapticIntensity];
+    if (generator) [generator prepare];
 }
 
 static UIImage *swipeMinusImage(void) {
     static UIImage *image;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        // Solid 18pt white circle with opaque red minus bar for iOS < 26 custom pill fallback.
+        // Solid 19pt white circle with opaque red minus bar matching Apple Music's minus.circle.fill pill icon.
         UIGraphicsImageRendererFormat *fmt = UIGraphicsImageRendererFormat.defaultFormat;
         fmt.opaque = NO;
         fmt.scale = 0.0;
         UIImage *drawn = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(22, 22) format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
             [UIColor.whiteColor setFill];
-            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(2, 2, 18, 18)] fill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(1.5, 1.5, 19.0, 19.0)] fill];
             [swipeDeleteRed() setFill];
-            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(6.7, 10.1, 8.6, 1.8) cornerRadius:0.9] fill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(6.3, 10.0, 9.4, 2.0) cornerRadius:1.0] fill];
         }];
         image = [drawn imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
     });
@@ -1094,7 +1061,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     if (gesture != _swipePan) return YES;
-    if (!SGUseCustomSwipeCells() || !_customSwipeRow || _deleting || _committingQueue) return NO;
+    if (!SGEnabled(SGRKeyPlayerQueueSwipeActions) || !_customSwipeRow || _deleting || _committingQueue) return NO;
     CGPoint vel = [_swipePan velocityInView:self];
     if (fabs(vel.x) <= fabs(vel.y) * 1.05) return NO;
     // Leave the reorder handle zone to the drag handle.
@@ -1111,7 +1078,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 }
 - (void)handleSwipe:(UIPanGestureRecognizer *)pan {
     if (_deleting || _committingQueue) return;
-    CGFloat w = MAX(320.0, self.bounds.size.width);
+    CGFloat w = self.bounds.size.width;
+    if (w < 1.0) return;
     CGFloat deleteThreshold = -(w * kSwipeCommitRatio);
     BOOL rtl = [self isRTL];
     __weak SGRQueueCell *weakSelf = self;
@@ -1129,7 +1097,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
             _panOriginX = [pan translationInView:self].x;
             _fullDelete = NO;
             _queueArmed = NO;
-            _impact = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+            _impact = [[UIImpactFeedbackGenerator alloc] initWithStyle:kSwipeHapticStyle];
             [_impact prepare];
             _deleteCapsule.transform = CGAffineTransformIdentity;
             _deleteIcon.transform = CGAffineTransformIdentity;
@@ -1160,8 +1128,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
                 if (armed != _queueArmed) {
                     _queueArmed = armed;
                     if (armed) {
-                        [_impact impactOccurredWithIntensity:1.0];
-                        [_impact prepare];
+                        playSwipeConfirmHaptic(_impact);
                         NSUInteger token = ++_queueAnimToken;
                         _queueIconBouncing = YES;
                         _queueIcon.transform = CGAffineTransformMakeScale(1.22, 1.22);
@@ -1189,8 +1156,12 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
                 _swipeOffset = MAX(-w, raw);
                 if (committed != _fullDelete) {
                     _fullDelete = committed;
-                    [_impact impactOccurredWithIntensity:committed ? 0.95 : 0.45];
-                    [_impact prepare];
+                    if (committed) {
+                        playSwipeConfirmHaptic(_impact);
+                    } else {
+                        [_impact impactOccurredWithIntensity:kSwipeDisarmHapticIntensity];
+                        [_impact prepare];
+                    }
                     NSUInteger token = ++_deleteAnimToken;
                     _deleteMorphing = YES;
                     _deleteCapsule.hidden = NO;
@@ -1208,7 +1179,14 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
                     };
                     void (^snapDone)(BOOL) = ^(BOOL finished) {
                         SGRQueueCell *cell = weakSelf;
-                        if (cell && cell->_deleteAnimToken == token) cell->_deleteMorphing = NO;
+                        if (!cell || cell->_deleteAnimToken != token) return;
+                        cell->_deleteMorphing = NO;
+                        if (!committed && !cell->_fullDelete && !cell->_deleting && cell->_swipeOffset < 0) {
+                            [CATransaction begin];
+                            [CATransaction setDisableActions:YES];
+                            [cell layoutCapsules];
+                            [CATransaction commit];
+                        }
                     };
                     if (SGRReduceMotion()) { snap(); snapDone(YES); }
                     else [UIView animateWithDuration:committed ? 0.28 : 0.22 delay:0
@@ -1327,7 +1305,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 }
 - (void)commitQueueWithHaptic:(BOOL)needsHaptic velocity:(CGFloat)logicalVel {
     if (_deleting || _committingQueue) return;
-    if (needsHaptic) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    if (needsHaptic) playSwipeConfirmHaptic(nil);
     NSUInteger token = ++_queueAnimToken;
     _queueIconBouncing = NO;
     _committingQueue = YES;
@@ -1366,6 +1344,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     _deleting = YES;
     _swipeParked = NO;
     _impact = nil;
+    if (needsStretch) playSwipeConfirmHaptic(nil);
     CGFloat w = self.bounds.size.width;
     __weak SGRQueueCell *weakSelf = self;
     if (needsStretch && !SGRReduceMotion()) {
@@ -2533,8 +2512,8 @@ static UIImage *headerAutoplayIcon(void) {
 
 - (NSCollectionLayoutSection *)section:(NSInteger)index in:(id<NSCollectionLayoutEnvironment>)environment {
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    if (SGUseCustomSwipeCells() && !large) {
-        // iOS < 26 custom fallback swipes disable trailingSwipeActionsConfigurationProvider, so bypass
+    if (SGEnabled(SGRKeyPlayerQueueSwipeActions) && !large) {
+        // Custom swipe actions disable trailingSwipeActionsConfigurationProvider, so bypass
         // UICollectionLayoutListConfiguration's hardcoded 44pt estimated row height to avoid
         // deferred self-sizing gaps when rows enter bounds during interactive drag.
         CGFloat rowH = [self rowHeightForCurrentTraits];
@@ -2566,11 +2545,8 @@ static UIImage *headerAutoplayIcon(void) {
     list.showsSeparators = NO;
     list.headerMode = UICollectionLayoutListHeaderModeSupplementary;
     list.headerTopPadding = 0;
-    __weak SGRQueueView *weakSelf = self;
-    if (SGNativeSwipePillsAvailable()) {
-        list.leadingSwipeActionsConfigurationProvider = ^UISwipeActionsConfiguration *(NSIndexPath *path) { return [weakSelf leadingSwipeAt:path]; };
-    }
     if ([self partAt:index] != kPlayed) {
+        __weak SGRQueueView *weakSelf = self;
         list.trailingSwipeActionsConfigurationProvider = ^UISwipeActionsConfiguration *(NSIndexPath *path) { return [weakSelf swipeAt:path]; };
     }
     NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithListConfiguration:list layoutEnvironment:environment];
@@ -2626,8 +2602,7 @@ static UIImage *headerAutoplayIcon(void) {
         cell.backgroundView.backgroundColor = UIColor.clearColor;
     }
     cell.contentConfiguration = content;
-    BOOL customSwipe = SGUseCustomSwipeCells();
-    if (customSwipe) {
+    if (SGEnabled(SGRKeyPlayerQueueSwipeActions)) {
         [cell configureRowTitle:content.text subtitle:content.secondaryText image:readyCover played:played large:large margin:_margin];
         NSString *trackAddress = SGURIString(track.URI);
         cell.canQueue = [trackAddress hasPrefix:@"spotify:track:"] || isEpisode(trackAddress);
@@ -2644,14 +2619,16 @@ static UIImage *headerAutoplayIcon(void) {
         };
     } else {
         cell.customSwipeRow = NO;
+        cell.willBeginSwipe = nil;
+        cell.onQueue = nil;
+        cell.onDelete = nil;
     }
     cell.configurationUpdateHandler = ^(UICollectionViewCell *shown, UICellConfigurationState *state) {
         UIBackgroundConfiguration *ground = UIBackgroundConfiguration.clearConfiguration;
         BOOL clearDrag = SGEnabled(SGRKeyPlayerQueueDragBlur);
         BOOL dragging = state.cellDragState != UICellConfigurationDragStateNone;
         if (clearDrag && shown.backgroundView) shown.backgroundView.backgroundColor = UIColor.clearColor;
-        BOOL swipedTint = state.isSwiped && !SGUseNativeSwipePills();
-        BOOL tint = state.isHighlighted || swipedTint || (!clearDrag && dragging);
+        BOOL tint = state.isHighlighted || state.isSwiped || (!clearDrag && dragging);
         if (clearDrag && dragging) tint = NO;
         if (tint) ground.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
         shown.backgroundConfiguration = ground;
@@ -3305,33 +3282,11 @@ static BOOL lacks(SPTPlayerTrack *track) {
     [self closeSwipesExcept:nil];
 }
 
-- (UISwipeActionsConfiguration *)leadingSwipeAt:(NSIndexPath *)path {
-    if (!SGUseNativeSwipePills()) return nil;
-    NSString *identifier = [_source itemIdentifierForIndexPath:path];
-    NSString *address = identifier ? SGURIString(_tracks[identifier].URI) : nil;
-    if (!([address hasPrefix:@"spotify:track:"] || isEpisode(address))) return nil;
-    __weak SGRQueueView *weakSelf = self;
-    return nativeSwipeConfig(@"text.line.last.and.arrowtriangle.forward", swipeQueueGreen(), SGL(@"Add to Queue"), ^(void (^done)(BOOL)) {
-        SGRQueueView *queueView = weakSelf;
-        if (!queueView) { done(NO); return; }
-        [queueView add:address];
-        done(YES);
-    });
-}
-
 - (UISwipeActionsConfiguration *)swipeAt:(NSIndexPath *)path {
-    if (SGUseCustomSwipeCells()) return nil;
+    if (SGEnabled(SGRKeyPlayerQueueSwipeActions)) return nil;
     NSString *key = [_source itemIdentifierForIndexPath:path];
     if (!key || [key hasPrefix:@"<"]) return nil;
     __weak SGRQueueView *weakSelf = self;
-    if (SGUseNativeSwipePills()) {
-        return nativeSwipeConfig(@"minus.circle.fill", UIColor.systemRedColor, SGL(@"Remove"), ^(void (^done)(BOOL)) {
-            SGRQueueView *queueView = weakSelf;
-            if (!queueView) { done(NO); return; }
-            [queueView remove:key];
-            done(YES);
-        });
-    }
     UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:SGL(@"Remove")
                                                                        handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
         SGRQueueView *queueView = weakSelf;
