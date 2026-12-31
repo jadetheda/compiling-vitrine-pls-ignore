@@ -1471,9 +1471,69 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     __weak SGRQueueCell *_draggedCell;
     NSInteger _draggedSection;
     BOOL _hasDraggedSection;
+    BOOL _hasDragBounds;
+    BOOL _dragHasHeader;
+    BOOL _dragHasNextHeader;
+    CGFloat _dragMinY;
+    CGFloat _dragMaxY;
+    CGFloat _dragTopGap;
+    CGFloat _dragBottomGap;
+    CGFloat _dragLastContentHeight;
     BOOL _backdropActive;
     BOOL _savedListClips;
     BOOL _prevListClips;
+}
+- (void)resetDragBounds {
+    _hasDraggedSection = NO;
+    _draggedSection = NSNotFound;
+    _hasDragBounds = NO;
+    _dragHasHeader = NO;
+    _dragHasNextHeader = NO;
+    _dragMinY = 0.0;
+    _dragMaxY = 0.0;
+    _dragTopGap = 0.0;
+    _dragBottomGap = 0.0;
+    _dragLastContentHeight = 0.0;
+}
+- (void)captureDragBoundsForSection:(NSInteger)section {
+    _hasDragBounds = NO;
+    _dragHasHeader = NO;
+    _dragHasNextHeader = NO;
+    _dragTopGap = 0.0;
+    _dragBottomGap = 0.0;
+    _dragLastContentHeight = self.contentSize.height;
+    NSInteger sectionCount = [self numberOfSections];
+    if (section < 0 || section >= sectionCount) return;
+    NSInteger count = [self numberOfItemsInSection:section];
+    if (count <= 0) return;
+    UICollectionViewLayoutAttributes *firstAttrs = [self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:section]];
+    UICollectionViewLayoutAttributes *lastAttrs = count > 1
+        ? [self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:count - 1 inSection:section]]
+        : firstAttrs;
+    if (!firstAttrs && !lastAttrs) return;
+    CGFloat minY = firstAttrs ? CGRectGetMidY(firstAttrs.frame) : CGRectGetMidY(lastAttrs.frame);
+    CGFloat maxY = lastAttrs ? CGRectGetMidY(lastAttrs.frame) : CGRectGetMidY(firstAttrs.frame);
+    if (!isfinite(minY) || !isfinite(maxY)) return;
+    if (minY > maxY) { CGFloat swap = minY; minY = maxY; maxY = swap; }
+    _dragMinY = minY;
+    _dragMaxY = maxY;
+    _hasDragBounds = YES;
+    UICollectionViewLayoutAttributes *headerAttrs = [self layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader
+                                                                                           atIndexPath:[NSIndexPath indexPathForItem:0 inSection:section]];
+    if (headerAttrs && isfinite(CGRectGetMaxY(headerAttrs.frame))) {
+        _dragHasHeader = YES;
+        _dragTopGap = minY - CGRectGetMaxY(headerAttrs.frame);
+    }
+    if (section + 1 < sectionCount) {
+        UICollectionViewLayoutAttributes *nextHeader = [self layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader
+                                                                                               atIndexPath:[NSIndexPath indexPathForItem:0 inSection:section + 1]];
+        if (nextHeader && isfinite(CGRectGetMinY(nextHeader.frame))) {
+            _dragHasNextHeader = YES;
+            _dragBottomGap = CGRectGetMinY(nextHeader.frame) - maxY;
+        }
+    } else if (isfinite(_dragLastContentHeight)) {
+        _dragBottomGap = _dragLastContentHeight - maxY;
+    }
 }
 - (void)setDragBackdropUnclipped:(BOOL)unclipped {
     if (unclipped) {
@@ -1491,6 +1551,8 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
 }
 - (BOOL)beginInteractiveMovementForItemAtIndexPath:(NSIndexPath *)indexPath {
     if (!indexPath || indexPath.section < 0 || indexPath.section >= [self numberOfSections]) return NO;
+    // Capture stationary section bounds BEFORE super begins interactive movement and alters item attributes.
+    [self captureDragBoundsForSection:indexPath.section];
     BOOL began = [super beginInteractiveMovementForItemAtIndexPath:indexPath];
     if (began) {
         _movementGeneration++;
@@ -1509,32 +1571,45 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
             [_draggedCell setDragInteractive:YES animated:!SGRReduceMotion()];
         }
         if (_interactiveMovementDidBegin) _interactiveMovementDidBegin();
+    } else {
+        [self resetDragBounds];
     }
     return began;
 }
 - (void)updateInteractiveMovementTargetPosition:(CGPoint)targetPosition {
+    if (!isfinite(targetPosition.x) || !isfinite(targetPosition.y)) return;
     if (_hasDraggedSection && _draggedSection >= 0 && _draggedSection < [self numberOfSections]) {
-        NSInteger count = [self numberOfItemsInSection:_draggedSection];
-        if (count > 0) {
-            UICollectionViewLayoutAttributes *firstAttrs = [self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:_draggedSection]];
-            UICollectionViewLayoutAttributes *lastAttrs = count > 1
-                ? [self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:count - 1 inSection:_draggedSection]]
-                : firstAttrs;
-            if (firstAttrs && lastAttrs) {
-                CGFloat minY = CGRectGetMidY(firstAttrs.frame);
-                CGFloat maxY = CGRectGetMidY(lastAttrs.frame);
-                if (isfinite(minY) && isfinite(maxY) && isfinite(targetPosition.y)) {
-                    if (minY > maxY) { CGFloat swap = minY; minY = maxY; maxY = swap; }
-                    targetPosition.y = MIN(MAX(targetPosition.y, minY), maxY);
+        // Refresh bounds only from stationary headers/contentSize when layout height changes
+        // (e.g. offscreen self-sized rows measured during auto-scroll), never from moving item attributes.
+        CGFloat contentHeight = self.contentSize.height;
+        if (_hasDragBounds && isfinite(contentHeight) && fabs(contentHeight - _dragLastContentHeight) > 1.0) {
+            _dragLastContentHeight = contentHeight;
+            if (_dragHasHeader) {
+                UICollectionViewLayoutAttributes *headerAttrs = [self layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader
+                                                                                                       atIndexPath:[NSIndexPath indexPathForItem:0 inSection:_draggedSection]];
+                if (headerAttrs && isfinite(CGRectGetMaxY(headerAttrs.frame))) {
+                    _dragMinY = CGRectGetMaxY(headerAttrs.frame) + _dragTopGap;
                 }
-            } else if (firstAttrs && isfinite(CGRectGetMidY(firstAttrs.frame)) && isfinite(targetPosition.y)) {
-                targetPosition.y = MAX(targetPosition.y, CGRectGetMidY(firstAttrs.frame));
-            } else if (lastAttrs && isfinite(CGRectGetMidY(lastAttrs.frame)) && isfinite(targetPosition.y)) {
-                targetPosition.y = MIN(targetPosition.y, CGRectGetMidY(lastAttrs.frame));
             }
-            // Keep lifted rows locked horizontally so full-width drag blur never drifts sideways.
-            targetPosition.x = CGRectGetMidX(self.bounds);
+            if (_dragHasNextHeader && _draggedSection + 1 < [self numberOfSections]) {
+                UICollectionViewLayoutAttributes *nextHeader = [self layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader
+                                                                                                       atIndexPath:[NSIndexPath indexPathForItem:0 inSection:_draggedSection + 1]];
+                if (nextHeader && isfinite(CGRectGetMinY(nextHeader.frame))) {
+                    _dragMaxY = CGRectGetMinY(nextHeader.frame) - _dragBottomGap;
+                }
+            } else if (!_dragHasNextHeader) {
+                _dragMaxY = contentHeight - _dragBottomGap;
+            }
+            if (_dragMinY > _dragMaxY) {
+                CGFloat mid = (_dragMinY + _dragMaxY) * 0.5;
+                _dragMinY = _dragMaxY = mid;
+            }
         }
+        if (_hasDragBounds && isfinite(_dragMinY) && isfinite(_dragMaxY)) {
+            targetPosition.y = MIN(MAX(targetPosition.y, _dragMinY), _dragMaxY);
+        }
+        // Keep lifted rows locked horizontally so full-width drag blur never drifts sideways.
+        targetPosition.x = CGRectGetMidX(self.bounds);
     }
     [super updateInteractiveMovementTargetPosition:targetPosition];
 }
@@ -1560,8 +1635,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         SGRQueueCell *cell = list->_draggedCell;
         list->_draggedCell = nil;
         list->_hasInteractiveMovement = NO;
-        list->_hasDraggedSection = NO;
-        list->_draggedSection = NSNotFound;
+        [list resetDragBounds];
         dispatch_block_t finishBackdrop = list->_backdropActive ? [list makeBackdropFinishForGeneration:list->_backdropGeneration] : nil;
         if (cell) [cell endDragBackdropAnimated:!SGRReduceMotion() completion:finishBackdrop];
         else if (finishBackdrop) finishBackdrop();
@@ -1574,8 +1648,7 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         SGRQueueCell *cell = _draggedCell;
         _draggedCell = nil;
         _hasInteractiveMovement = NO;
-        _hasDraggedSection = NO;
-        _draggedSection = NSNotFound;
+        [self resetDragBounds];
         BOOL animate = self.window != nil && !SGRReduceMotion();
         dispatch_block_t finishBackdrop = _backdropActive ? [self makeBackdropFinishForGeneration:_backdropGeneration] : nil;
         if (cell) [cell endDragBackdropAnimated:animate completion:finishBackdrop];
