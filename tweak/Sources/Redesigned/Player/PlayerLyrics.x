@@ -1839,18 +1839,39 @@ static UIViewController *legacyQueueModalRoot(UIViewController *vc) {
 static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
     if (!vc || objc_getAssociatedObject(vc, &kLegacyQueueRedirectKey)) return;
     UIViewController *root = legacyQueueModalRoot(vc);
-    if (root.isBeingPresented) return;
+    if (root.isBeingPresented && !root.transitionCoordinator) return;
     objc_setAssociatedObject(vc, &kLegacyQueueRedirectKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (root.presentingViewController) {
+    __weak UIViewController *weakVC = vc;
+    __weak UIViewController *weakRoot = root;
+    void (^dismissOrPop)(void) = ^{
+        UIViewController *strongVC = weakVC;
+        UIViewController *strongRoot = weakRoot;
+        if (!strongVC || !strongRoot) return;
+        if (strongRoot.presentingViewController) {
+            strongRoot.viewIfLoaded.alpha = 0.0;
+            strongRoot.viewIfLoaded.userInteractionEnabled = NO;
+            [strongRoot dismissViewControllerAnimated:NO completion:^{ redirectLegacyQueue(); }];
+            return;
+        }
+        if (strongVC.navigationController && strongVC.navigationController.viewControllers.count > 1) {
+            [strongVC.navigationController popViewControllerAnimated:NO];
+        }
+        redirectLegacyQueue();
+    };
+    if (root.isBeingPresented) {
         root.viewIfLoaded.alpha = 0.0;
         root.viewIfLoaded.userInteractionEnabled = NO;
-        [root dismissViewControllerAnimated:NO completion:^{ redirectLegacyQueue(); }];
+        [root.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            UIViewController *strongVC = weakVC;
+            if (ctx.isCancelled) {
+                if (strongVC) objc_setAssociatedObject(strongVC, &kLegacyQueueRedirectKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                return;
+            }
+            dismissOrPop();
+        }];
         return;
     }
-    if (vc.navigationController && vc.navigationController.viewControllers.count > 1) {
-        [vc.navigationController popViewControllerAnimated:NO];
-    }
-    redirectLegacyQueue();
+    dismissOrPop();
 }
 
 %hook SPTLinkDispatcherImplementation
