@@ -964,13 +964,6 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     _queueIcon.center = CGPointMake(9.0, 9.0);
     _queueIcon.transform = CGAffineTransformMakeScale(0.55, 0.55);
 }
-- (void)applyDeleteRubberBandForRaw:(CGFloat)raw threshold:(CGFloat)threshold {
-    // Keep the armed full-width pill subtly responsive to over-pull instead of freezing dead.
-    CGFloat over = MAX(0.0, (-raw) - (-threshold));
-    CGFloat pull = (over * 120.0 * 0.12) / (120.0 + 0.12 * over);
-    CGFloat dx = [self isRTL] ? pull : -pull;
-    _deleteCapsule.transform = fabs(dx) < 0.05 ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(dx, 0);
-}
 - (void)layoutRowContentSubviews {
     if (!_rowContent || !_customSwipeRow) return;
     CGFloat w = _rowContent.bounds.size.width, h = _rowContent.bounds.size.height;
@@ -1169,24 +1162,20 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
                         if (cell && cell->_deleteAnimToken == token) cell->_deleteMorphing = NO;
                     };
                     if (SGRReduceMotion()) { snap(); snapDone(YES); }
-                    else [UIView animateWithDuration:committed ? 0.30 : 0.22 delay:0
-                              usingSpringWithDamping:committed ? 0.78 : 0.85 initialSpringVelocity:0.0
+                    else [UIView animateWithDuration:committed ? 0.28 : 0.22 delay:0
+                              usingSpringWithDamping:committed ? 0.96 : 0.88 initialSpringVelocity:0.0
                                              options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                                           animations:snap completion:snapDone];
-                } else {
+                } else if (!_fullDelete) {
                     // If user pulls swiftly back past park offset while disarming, hand control straight back to the finger.
-                    if (_deleteMorphing && !_fullDelete && (-_swipeOffset) <= fabs(kSwipeParkOffset)) {
+                    if (_deleteMorphing && (-_swipeOffset) <= fabs(kSwipeParkOffset)) {
                         _deleteAnimToken++;
                         _deleteMorphing = NO;
                     }
                     [CATransaction begin];
                     [CATransaction setDisableActions:YES];
-                    if (_fullDelete) {
-                        [self applyDeleteRubberBandForRaw:raw threshold:deleteThreshold];
-                    } else {
-                        [self applyRowOffset:_swipeOffset];
-                        if (!_deleteMorphing) [self layoutCapsules];
-                    }
+                    [self applyRowOffset:_swipeOffset];
+                    if (!_deleteMorphing) [self layoutCapsules];
                     [CATransaction commit];
                 }
             }
@@ -1338,11 +1327,11 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         CGPoint iconC;
         CGFloat alpha, pillScale;
         [self deleteFrame:&df iconCenter:&iconC alpha:&alpha pillScale:&pillScale forOffset:w full:YES];
-        CGFloat vel = swipeSpringVelocity(logicalVel, (-w - 16.0) - prev);
+        CGFloat vel = MIN(4.0, MAX(0.0, swipeSpringVelocity(logicalVel, (-w - 16.0) - prev)));
         [self ensureCapsules];
         _deleteCapsule.hidden = NO;
         _deleteCapsule.backgroundColor = swipeDeleteRed();
-        [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:vel
+        [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.96 initialSpringVelocity:vel
                             options:UIViewAnimationOptionBeginFromCurrentState animations:^{
             SGRQueueCell *cell = weakSelf;
             if (!cell || cell->_deleteAnimToken != token) return;
