@@ -2057,13 +2057,10 @@ void SGRNowPlayingBarRestoreLegacyCard(void) {
 
 static BOOL isIgnoredBarControl(UIView *view) {
     if (!view) return NO;
-    Class nextClass = NSClassFromString(@"SGRBarNextButton");
-    if (nextClass && [view isKindOfClass:nextClass]) return YES;
+    if ([view isKindOfClass:UIControl.class] || SGClassNamed(view.class, @"PlayButton")
+        || SGClassNamed(view.class, @"Connect") || SGClassNamed(view.class, @"AddTo")) return YES;
     NSString *ident = view.accessibilityIdentifier.lowercaseString;
-    if (ident.length && ([ident containsString:@"play"] || [ident containsString:@"connect"] || [ident containsString:@"next"])) {
-        return YES;
-    }
-    return [view isKindOfClass:UIControl.class] || SGClassNamed(view.class, @"PlayButton") || SGClassNamed(view.class, @"Connect") || SGClassNamed(view.class, @"AddTo");
+    return ident.length && ([ident containsString:@"play"] || [ident containsString:@"connect"] || [ident containsString:@"next"]);
 }
 
 static BOOL hasIgnoredBarControlAncestor(UIView *view, UIView *stop) {
@@ -2081,7 +2078,7 @@ BOOL SGRNowPlayingBarOpenPlayer(void) {
         UIView *stop = (container.viewIfLoaded && [rootView isDescendantOfView:container.viewIfLoaded]) ? container.viewIfLoaded : rootView;
         UIView *card = sg_card;
         UIView *artwork = sg_cardArtwork;
-        CGPoint sample = CGPointZero;
+        CGPoint sample;
         if (artwork && [artwork isDescendantOfView:rootView] && artwork.bounds.size.width > 1 && artwork.bounds.size.height > 1) {
             sample = [artwork convertPoint:CGPointMake(CGRectGetMidX(artwork.bounds), CGRectGetMidY(artwork.bounds)) toView:rootView];
         } else if (card && [card isDescendantOfView:rootView] && card.bounds.size.width > 1 && card.bounds.size.height > 1) {
@@ -2103,10 +2100,7 @@ BOOL SGRNowPlayingBarOpenPlayer(void) {
         if (opened) return YES;
     }
     NSURL *npURI = [NSURL URLWithString:@"spotify:now-playing"];
-    if (npURI && SGSpotifyURIRoute(npURI, NULL) == SGLinkRouteOpens) {
-        return SGOpenSpotifyURI(npURI);
-    }
-    return NO;
+    return npURI && SGSpotifyURIRoute(npURI, NULL) == SGLinkRouteOpens && SGOpenSpotifyURI(npURI);
 }
 
 %hook _TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController

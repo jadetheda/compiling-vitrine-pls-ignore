@@ -1685,17 +1685,18 @@ static BOOL canRedirectLegacyQueue(void) {
 }
 
 static BOOL isLegacyQueueURI(NSURL *uri) {
-    if (!uri || !canRedirectLegacyQueue()) return NO;
-    NSString *raw = uri.absoluteString.lowercaseString;
-    if (!raw.length) return NO;
-    if ([raw hasPrefix:@"spotify://"]) {
-        raw = [@"spotify:" stringByAppendingString:[raw substringFromIndex:@"spotify://".length]];
+    NSString *raw = uri.absoluteString;
+    if (!raw.length || !SGEnabled(SGRKeyPlayerQueue)) return NO;
+    if ([raw rangeOfString:@"queue" options:NSCaseInsensitiveSearch].location == NSNotFound) return NO;
+    NSString *lower = raw.lowercaseString;
+    if ([lower hasPrefix:@"spotify://"]) {
+        lower = [@"spotify:" stringByAppendingString:[lower substringFromIndex:@"spotify://".length]];
     }
     for (NSString *prefix in @[@"spotify:now-playing:queue", @"spotify:queue"]) {
-        if ([raw isEqualToString:prefix]) return YES;
-        if ([raw hasPrefix:prefix] && raw.length > prefix.length) {
-            unichar ch = [raw characterAtIndex:prefix.length];
-            if (ch == '?' || ch == ':' || ch == '/') return YES;
+        if ([lower isEqualToString:prefix]) return canRedirectLegacyQueue();
+        if ([lower hasPrefix:prefix] && lower.length > prefix.length) {
+            unichar ch = [lower characterAtIndex:prefix.length];
+            if (ch == '?' || ch == ':' || ch == '/') return canRedirectLegacyQueue();
         }
     }
     return NO;
@@ -1709,7 +1710,6 @@ static BOOL isLegacyQueueClass(Class cls) {
 
 static BOOL containsLegacyQueueController(UIViewController *vc, int depth) {
     if (!vc || depth > 6) return NO;
-    if (depth == 0 && !canRedirectLegacyQueue()) return NO;
     if (isLegacyQueueClass(vc.class)) return YES;
     if ([vc isKindOfClass:UINavigationController.class]) {
         for (UIViewController *child in ((UINavigationController *)vc).viewControllers) {
@@ -1731,8 +1731,9 @@ static UIViewController *legacyQueueModalRoot(UIViewController *vc) {
 
 static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
     if (!vc || objc_getAssociatedObject(vc, &kLegacyQueueRedirectKey)) return;
-    objc_setAssociatedObject(vc, &kLegacyQueueRedirectKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIViewController *root = legacyQueueModalRoot(vc);
+    if (root.isBeingPresented) return;
+    objc_setAssociatedObject(vc, &kLegacyQueueRedirectKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (root.presentingViewController) {
         root.viewIfLoaded.alpha = 0.0;
         root.viewIfLoaded.userInteractionEnabled = NO;
@@ -1784,7 +1785,9 @@ static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
 
 %hook UIViewController
 - (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)animated completion:(void (^)(void))completion {
-    if (containsLegacyQueueController(viewControllerToPresent, 0)) {
+    if (SGEnabled(SGRKeyPlayerQueue)
+        && containsLegacyQueueController(viewControllerToPresent, 0)
+        && canRedirectLegacyQueue()) {
         if (completion) completion();
         SGRPlayerOpenQueue();
         return;
