@@ -1807,7 +1807,7 @@ static inline void placePreviewLabel(UILabel *label, NSString *text, UIFont *fon
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
-    if (_rim && previous.displayScale != self.traitCollection.displayScale) [self applyArtworkBorder];
+    if (_rim && previous && previous.displayScale != self.traitCollection.displayScale) [self applyArtworkBorder];
 }
 
 - (void)updateArtworkFrame:(CGRect)frame {
