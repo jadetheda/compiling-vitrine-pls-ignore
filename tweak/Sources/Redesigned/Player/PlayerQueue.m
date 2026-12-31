@@ -2510,7 +2510,43 @@ static UIColor *headerActionColor(BOOL highlighted) {
     return [_source sectionIdentifierForIndex:section].integerValue;
 }
 
+- (CGFloat)rowHeightForCurrentTraits {
+    UIFont *titleFont = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
+    UIFont *subFont = SGRFont(UIFontTextStyleSubheadline, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
+    CGFloat textH = ceil(titleFont.lineHeight) + 1.0 + ceil(subFont.lineHeight);
+    return ceil(MAX(kCover, textH) + 2.0 * kRowPadding);
+}
+
 - (NSCollectionLayoutSection *)section:(NSInteger)index in:(id<NSCollectionLayoutEnvironment>)environment {
+    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    if (SGEnabled(SGRKeyPlayerQueueSwipeActions) && !large) {
+        // Custom swipe actions disable trailingSwipeActionsConfigurationProvider, so bypass
+        // UICollectionLayoutListConfiguration's hardcoded 44pt estimated row height to avoid
+        // deferred self-sizing gaps when rows enter bounds during interactive drag.
+        CGFloat rowH = [self rowHeightForCurrentTraits];
+        NSCollectionLayoutSize *itemSize = [NSCollectionLayoutSize
+            sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+            heightDimension:[NSCollectionLayoutDimension fractionalHeightDimension:1.0]];
+        NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:itemSize];
+        NSCollectionLayoutSize *groupSize = [NSCollectionLayoutSize
+            sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+            heightDimension:[NSCollectionLayoutDimension absoluteDimension:rowH]];
+        NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:groupSize subitems:@[item]];
+        NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
+        section.interGroupSpacing = 0.0;
+        NSCollectionLayoutSize *headerSize = [NSCollectionLayoutSize
+            sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1.0]
+            heightDimension:[NSCollectionLayoutDimension estimatedDimension:56.0]];
+        NSCollectionLayoutBoundarySupplementaryItem *header = [NSCollectionLayoutBoundarySupplementaryItem
+            boundarySupplementaryItemWithLayoutSize:headerSize
+            elementKind:UICollectionElementKindSectionHeader
+            alignment:NSRectAlignmentTop];
+        // They have no ground of their own, so rows would show through one that stayed.
+        header.pinToVisibleBounds = NO;
+        section.boundarySupplementaryItems = @[header];
+        section.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 18, 0);
+        return section;
+    }
     UICollectionLayoutListConfiguration *list = [[UICollectionLayoutListConfiguration alloc] initWithAppearance:UICollectionLayoutListAppearancePlain];
     list.backgroundColor = UIColor.clearColor;
     list.showsSeparators = NO;
@@ -2996,6 +3032,19 @@ static UIColor *headerActionColor(BOOL highlighted) {
     if (_margin == margin) return;
     _margin = margin;
     [_list reloadData];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (!previous) return;
+    BOOL sizeChanged = ![previous.preferredContentSizeCategory isEqualToString:self.traitCollection.preferredContentSizeCategory];
+    BOOL weightChanged = previous.legibilityWeight != self.traitCollection.legibilityWeight;
+    if (!sizeChanged && !weightChanged) return;
+    BOOL prevLarge = UIContentSizeCategoryIsAccessibilityCategory(previous.preferredContentSizeCategory);
+    BOOL currLarge = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    [_list.collectionViewLayout invalidateLayout];
+    if (prevLarge != currLarge) [_list reloadData];
+    [self setNeedsLayout];
 }
 
 // Listens to Spotify only while on screen, or until the edits made there are in its queue.
