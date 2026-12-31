@@ -890,6 +890,7 @@ static void followStack(UIView *stack, UIView *row) {
 }
 
 void SGRPlayerLowerRow(UIView *row) {
+    if (SGRPlayerQueueControlsHidden()) return;
     UIView *stack = row.superview, *player = stack.superview;
     UIWindow *window = row.window;
     if (![stack isKindOfClass:UIStackView.class] || !player || !window) return;

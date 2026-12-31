@@ -836,9 +836,9 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
         return;
     }
 
-    // Exact Apple Music MusicNowPlayingControlsViewController.setControlsHidden:animated: springs.
+    // Match fade timing to the slide spring so the bottom row (including Connect) animates smoothly without popping.
     UISpringTimingParameters *moveSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:300.0 damping:40.0 initialVelocity:CGVectorMake(0.0, 0.0)];
-    UISpringTimingParameters *fadeSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:986.0 damping:62.0 initialVelocity:CGVectorMake(0.0, 0.0)];
+    UISpringTimingParameters *fadeSpring = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:300.0 damping:40.0 initialVelocity:CGVectorMake(0.0, 0.0)];
 
     UIViewPropertyAnimator *moveAnim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:moveSpring];
     [moveAnim addAnimations:^{

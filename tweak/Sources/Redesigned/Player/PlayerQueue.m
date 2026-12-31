@@ -2186,6 +2186,7 @@ static UIColor *headerActionColor(BOOL highlighted) {
     BOOL _placing;                                            // the list moves by this view's hand
     BOOL _needsShowAfterDrag;                                 // defers snapshot updates until interactive movement ends
     BOOL _dragHidMask;                                        // dropped _listWrap mask while dragBlur lifted a row
+    BOOL _needsLayoutAfterDrag;                               // invalidates compositional layout once drag return settles
     SGAutoplay _autoplay;                                     // Spotify's setting as it is shown, unavailable for an episode
     BOOL _autoplayWasOff;                                     // since the list opened: its heading stays under the finger
     __weak UISwitch *_switch;
@@ -2243,12 +2244,14 @@ static UIColor *headerActionColor(BOOL highlighted) {
     _list.interactiveMovementDidEnd = ^{
         SGRQueueView *view = weakSelf;
         if (!view || view->_list.hasInteractiveMovement) return;
+        view->_needsLayoutAfterDrag = YES;
         if (view->_dragHidMask) {
             view->_dragHidMask = NO;
             view->_listWrap.layer.mask = view->_fade;
             view->_listWrap.clipsToBounds = YES;
         }
         if (view.window) SGRPlayerSetQueueControlsHidden(NO, YES);
+        if (!SGRPlayerQueueControlsHidden()) [view setNeedsLayout];
         if (view->_needsShowAfterDrag) {
             view->_needsShowAfterDrag = NO;
             if (view.window) [view show];
@@ -2716,8 +2719,17 @@ static UIColor *headerActionColor(BOOL highlighted) {
     if (!CGRectEqualToRect(_list.frame, _listWrap.bounds)) _list.frame = _listWrap.bounds;
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
     _empty.frame = CGRectInset(bounds, _margin, 0);
-    if (!_list.hasInteractiveMovement && !animFade) [self settle];
-    else _placing = NO;
+    if (!_list.hasInteractiveMovement && !animFade) {
+        if (_needsLayoutAfterDrag && !SGRPlayerQueueControlsHidden()) {
+            _needsLayoutAfterDrag = NO;
+            [UIView performWithoutAnimation:^{
+                [_list.collectionViewLayout invalidateLayout];
+            }];
+        }
+        [self settle];
+    } else {
+        _placing = NO;
+    }
 }
 
 - (void)setMargin:(CGFloat)margin {
@@ -2897,7 +2909,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
 // By a finger, VoiceOver, or a row held at the edge. UIKit moves the list as well, when a row or a heading turns out
 // taller than it had guessed.
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
-    if (_placing) return;
+    if (_placing || SGRPlayerQueueControlsHidden()) return;
     if (scroll.isTracking || scroll.isDecelerating || fabs(scroll.contentSize.height - _height) < 0.5) { _scrolled = YES; return; }
     _height = scroll.contentSize.height;
     [self setNeedsLayout];
@@ -2926,7 +2938,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
 - (NSIndexPath *)collectionView:(UICollectionView *)list targetIndexPathForMoveOfItemFromOriginalIndexPath:(NSIndexPath *)from
              atCurrentIndexPath:(NSIndexPath *)current toProposedIndexPath:(NSIndexPath *)proposed {
     if (proposed.section == from.section) return proposed;
-    return [NSIndexPath indexPathForItem:proposed.section < from.section ? 0 : [list numberOfItemsInSection:from.section] - 1 inSection:from.section];
+    return [NSIndexPath indexPathForItem:proposed.section < from.section ? 0 : MAX(0, [list numberOfItemsInSection:from.section] - 1) inSection:from.section];
 }
 
 - (void)dropped:(NSDiffableDataSourceTransaction *)transaction {
