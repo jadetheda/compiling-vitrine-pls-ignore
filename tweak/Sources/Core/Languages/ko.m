@@ -2943,5 +2943,6 @@ const char *const SGLanguage_ko[] = {
     "Swipe right to queue, left to delete", "오른쪽으로 밀어 대기열 추가, 왼쪽으로 밀어 삭제",
     "Hide controls while dragging", "드래그하는 동안 컨트롤 숨기기",
     "Tucks playback controls away while reordering", "순서를 바꿀 때 재생 컨트롤을 숨깁니다",
+    "Similar music will keep playing", "비슷한 음악이 계속 재생됩니다",
     0,
 };

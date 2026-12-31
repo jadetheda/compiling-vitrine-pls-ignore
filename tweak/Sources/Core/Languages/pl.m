@@ -2943,5 +2943,6 @@ const char *const SGLanguage_pl[] = {
     "Swipe right to queue, left to delete", "Przesuń w prawo, aby dodać, w lewo, aby usunąć",
     "Hide controls while dragging", "Ukryj sterowanie podczas przeciągania",
     "Tucks playback controls away while reordering", "Chowa przyciski odtwarzania podczas zmiany kolejności",
+    "Similar music will keep playing", "Podobna muzyka będzie grać dalej",
     0,
 };

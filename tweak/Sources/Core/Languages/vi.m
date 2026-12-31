@@ -2943,5 +2943,6 @@ const char *const SGLanguage_vi[] = {
     "Swipe right to queue, left to delete", "Vuốt phải để thêm vào hàng đợi, vuốt trái để xóa",
     "Hide controls while dragging", "Ẩn điều khiển khi kéo",
     "Tucks playback controls away while reordering", "Ẩn nút điều khiển phát lại khi sắp xếp lại",
+    "Similar music will keep playing", "Nhạc tương tự sẽ tiếp tục phát",
     0,
 };

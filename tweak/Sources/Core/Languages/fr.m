@@ -2943,5 +2943,6 @@ const char *const SGLanguage_fr[] = {
     "Swipe right to queue, left to delete", "Balayez à droite pour la file, à gauche pour supprimer",
     "Hide controls while dragging", "Masquer les commandes au glissement",
     "Tucks playback controls away while reordering", "Masque les commandes de lecture pendant la réorganisation",
+    "Similar music will keep playing", "De la musique similaire continuera",
     0,
 };

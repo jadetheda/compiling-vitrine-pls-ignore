@@ -2943,5 +2943,6 @@ const char *const SGLanguage_ja[] = {
     "Swipe right to queue, left to delete", "右スワイプでキューに追加、左スワイプで削除",
     "Hide controls while dragging", "ドラッグ中にコントロールを非表示",
     "Tucks playback controls away while reordering", "並べ替え中に再生コントロールを隠します",
+    "Similar music will keep playing", "似たような音楽が再生され続けます",
     0,
 };

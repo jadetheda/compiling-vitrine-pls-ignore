@@ -2943,5 +2943,6 @@ const char *const SGLanguage_nl[] = {
     "Swipe right to queue, left to delete", "Veeg naar rechts voor de wachtrij, naar links om te verwijderen",
     "Hide controls while dragging", "Regelaars verbergen bij slepen",
     "Tucks playback controls away while reordering", "Verbergt de afspeelregelaars tijdens het herschikken",
+    "Similar music will keep playing", "Vergelijkbare muziek blijft doorspelen",
     0,
 };

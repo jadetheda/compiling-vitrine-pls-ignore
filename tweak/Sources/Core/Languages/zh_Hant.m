@@ -2943,5 +2943,6 @@ const char *const SGLanguage_zh_Hant[] = {
     "Swipe right to queue, left to delete", "向右滑動加入佇列，向左滑動刪除",
     "Hide controls while dragging", "拖曳時隱藏控制按鈕",
     "Tucks playback controls away while reordering", "重新排序時隱藏播放控制按鈕",
+    "Similar music will keep playing", "將繼續播放相似音樂",
     0,
 };
