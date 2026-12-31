@@ -427,7 +427,7 @@ void SGRHarnessRunQueue(UIWindow *window) {
         check(rowNamed(window, @"Glass Orchard") && !rowNamed(window, @"Tin Roof"), @"what comes is at the top, what played out of sight");
         UICollectionViewCell *row = rowNamed(window, @"Glass Orchard");
         UIView *shown = find(window, SGRQueueView.class);
-        UIView *heading = SGFirstView(shown, ^BOOL(UIView *view) { return [view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:@"Queued"]; });
+        UIView *heading = SGFirstView(shown, ^BOOL(UIView *view) { return [view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:@"Queue"]; });
         CGFloat under = [heading convertRect:heading.bounds toView:shown].origin.y;
         check(heading && under > 4 && under < 20, [NSString stringWithFormat:@"its heading %.0f under the edge", under]);
         check(((UIListContentConfiguration *)row.contentConfiguration).image.size.width > 0, @"with a cover");
