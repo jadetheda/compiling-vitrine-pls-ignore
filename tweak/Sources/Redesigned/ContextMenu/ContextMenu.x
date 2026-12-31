@@ -487,6 +487,10 @@ BOOL SGRSystemMenuShowsSheet(void) {
     return sg_host.windowLevel > UIWindowLevelNormal && sg_host.rootViewController.presentedViewController;
 }
 
+static void lowerHostWindow(void) {
+    if (sg_host && sg_host.windowLevel >= UIWindowLevelNormal) sg_host.windowLevel = UIWindowLevelNormal - 1;
+}
+
 void SGRSystemMenuDismissForRedirect(dispatch_block_t then) {
     if (!SGBelowiOS26()) {
         SGRSystemMenuDismissForRedirectIOS26(then);
@@ -498,16 +502,10 @@ void SGRSystemMenuDismissForRedirect(dispatch_block_t then) {
         return;
     }
     UIViewController *sheet = sg_host.rootViewController.presentedViewController;
+    lowerHostWindow();
     if (sheet && !sheet.isBeingDismissed) {
-        [sg_host.rootViewController dismissViewControllerAnimated:NO completion:^{
-            if (!sg_host.rootViewController.presentedViewController && sg_host.windowLevel >= UIWindowLevelNormal) {
-                sg_host.windowLevel = UIWindowLevelNormal - 1;
-            }
-            if (then) then();
-        }];
-        return;
+        [sg_host.rootViewController dismissViewControllerAnimated:NO completion:nil];
     }
-    if (!sheet && sg_host.windowLevel >= UIWindowLevelNormal) sg_host.windowLevel = UIWindowLevelNormal - 1;
     if (then) then();
 }
 
@@ -1666,20 +1664,23 @@ static BOOL spotifyTimerRuns(void) {
     _waiting = NO;
     _whenRead = nil;
     [self clearPage];
+    BOOL pageInMain = page && page.presentingViewController && page.presentingViewController != sg_host.rootViewController
+                      && page.viewIfLoaded.window && page.viewIfLoaded.window != sg_host;
+    BOOL sheetInMain = sheet && sheet.presentingViewController && sheet.presentingViewController != sg_host.rootViewController
+                       && sheet.viewIfLoaded.window && sheet.viewIfLoaded.window != sg_host;
+    BOOL waitForMain = pageInMain || sheetInMain;
     void (^finish)(void) = ^{
-        if (!sg_host.rootViewController.presentedViewController && sg_host.windowLevel >= UIWindowLevelNormal) {
-            sg_host.windowLevel = UIWindowLevelNormal - 1;
-        }
+        lowerHostWindow();
         if (then) then();
     };
     void (^waitSheet)(void) = ^{
-        if (sheet.isBeingDismissed && sheet.transitionCoordinator) {
+        if (waitForMain && sheet.isBeingDismissed && sheet.transitionCoordinator) {
             [sheet.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
                 finish();
             }];
             return;
         }
-        finish();
+        if (waitForMain) finish();
     };
     void (^dropSheet)(void) = ^{
         if (sheet.presentingViewController && !sheet.isBeingDismissed) {
@@ -1692,11 +1693,13 @@ static BOOL spotifyTimerRuns(void) {
             waitSheet();
         }
     };
+    if (!waitForMain) lowerHostWindow();
     if (page.presentingViewController && !page.isBeingDismissed) {
         [page.presentingViewController dismissViewControllerAnimated:NO completion:dropSheet];
     } else {
         dropSheet();
     }
+    if (!waitForMain && then) then();
 }
 
 - (void)dismissAll {

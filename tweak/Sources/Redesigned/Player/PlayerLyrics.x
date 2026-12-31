@@ -1270,6 +1270,10 @@ static BOOL pendingQueueWanted(void) {
     return YES;
 }
 
+BOOL SGRPlayerQueueOpening(void) {
+    return SGRPlayerQueueOpen() || pendingQueueWanted();
+}
+
 static void openQueueNow(BOOL animated) {
     if (SGRPlayerQueueOpen()) return;
     if (sg_open) {
@@ -1742,6 +1746,7 @@ static BOOL isLegacyQueueURI(NSURL *uri) {
         lower = [@"spotify:" stringByAppendingString:[lower substringFromIndex:NSMaxRange(slash)]];
     }
     for (NSString *prefix in @[@"spotify:now-playing:queue", @"spotify:now-playing/queue", @"spotify:nowplaying:queue",
+                               @"spotify:internal:now-playing:queue", @"spotify:playback-queue",
                                @"spotify:queue", @"spotify:app:queue", @"spotify:internal:queue"]) {
         if ([lower isEqualToString:prefix]) return canRedirectLegacyQueue();
         if ([lower hasPrefix:prefix] && lower.length > prefix.length) {
@@ -1948,6 +1953,10 @@ static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
     if (root.presentingViewController) {
         root.viewIfLoaded.alpha = 0.0;
         root.viewIfLoaded.userInteractionEnabled = NO;
+    }
+    if (!root.isBeingPresented || root.transitionCoordinator) {
+        redirectPresentedLegacyQueueVC(vc);
+        return;
     }
     __weak UIViewController *weakVC = vc;
     dispatch_async(dispatch_get_main_queue(), ^{
