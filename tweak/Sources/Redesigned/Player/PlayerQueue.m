@@ -2154,15 +2154,16 @@ static UIColor *headerActionColor(BOOL highlighted) {
     return [UIColor colorWithWhite:1.0 alpha:SGRIncreaseContrast() ? 0.80 : 0.65];
 }
 
+static UIImage *headerAutoplayIcon(void) {
+    CGFloat pt = round(headerTitleFont().pointSize * (15.5 / 17.0) * 2.0) / 2.0;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pt weight:UIImageSymbolWeightSemibold];
+    return [UIImage systemImageNamed:@"infinity" withConfiguration:cfg];
+}
+
 // Section header styled after Apple Music's queue headings: 17pt semibold title, 13.5pt secondary subtitle,
 // leading infinity glyph for Autoplay, and a 17pt regular Clear action on the title line.
 @interface SGRQueueHeaderCell : UICollectionViewListCell
-@property (nonatomic, readonly) UILabel *titleLabel;
-@property (nonatomic, readonly) UILabel *subtitleLabel;
-@property (nonatomic, readonly) UIImageView *iconView;
-@property (nonatomic, readonly) UIButton *clearButton;
 @property (nonatomic, readonly) SGRQueueSwitch *autoplaySwitchWrap;
-@property (nonatomic) CGFloat margin;
 @property (nonatomic, copy) dispatch_block_t onClear;
 @property (nonatomic, copy) void (^onAutoplay)(BOOL on);
 - (void)configureTitle:(NSString *)title
@@ -2176,6 +2177,11 @@ static UIColor *headerActionColor(BOOL highlighted) {
 @end
 
 @implementation SGRQueueHeaderCell {
+    UILabel *_titleLabel;
+    UILabel *_subtitleLabel;
+    UIImageView *_iconView;
+    UIButton *_clearButton;
+    CGFloat _margin;
     BOOL _showIcon, _showSubtitle, _showClear, _showAutoplay;
 }
 
@@ -2187,6 +2193,7 @@ static UIColor *headerActionColor(BOOL highlighted) {
 
     _iconView = [UIImageView new];
     _iconView.contentMode = UIViewContentModeScaleAspectFit;
+    _iconView.tintColor = SGRPrimary();
     _iconView.hidden = YES;
     _iconView.accessibilityElementsHidden = YES;
     [self.contentView addSubview:_iconView];
@@ -2242,7 +2249,6 @@ static UIColor *headerActionColor(BOOL highlighted) {
     _iconView.hidden = !_showIcon;
 
     _titleLabel.font = headerTitleFont();
-    _titleLabel.textColor = SGRPrimary();
     _titleLabel.text = title;
     _titleLabel.numberOfLines = large ? 2 : 1;
 
@@ -2273,7 +2279,7 @@ static UIColor *headerActionColor(BOOL highlighted) {
     CGFloat trailW = 0.0;
     if (_showClear) {
         CGSize cs = [_clearButton sizeThatFits:CGSizeMake(contentW, 44.0)];
-        trailW = ceil(cs.width) + 12.0;
+        trailW = MAX(44.0, ceil(cs.width)) + 12.0;
     } else if (_showAutoplay) {
         CGSize ss = [_autoplaySwitchWrap sizeThatFits:CGSizeMake(contentW, 44.0)];
         trailW = ceil(ss.width) + 12.0;
@@ -2323,13 +2329,12 @@ static UIColor *headerActionColor(BOOL highlighted) {
     }
 
     if (_showClear) {
-        CGFloat btnW = MAX(44.0, trailW - 12.0);
+        CGFloat btnW = trailW - 12.0;
         CGFloat btnH = 38.0;
         _clearButton.contentHorizontalAlignment = rtl ? UIControlContentHorizontalAlignmentLeft : UIControlContentHorizontalAlignmentRight;
         _clearButton.frame = mirrorRect(CGRectMake(w - _margin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
     } else if (_showAutoplay) {
-        CGSize ss = [_autoplaySwitchWrap sizeThatFits:CGSizeMake(contentW, 44.0)];
-        CGFloat swW = ceil(ss.width), swH = kHeaderSwitchHeight;
+        CGFloat swW = trailW - 12.0, swH = kHeaderSwitchHeight;
         CGFloat groupH = titleH + (_showSubtitle ? (kHeaderSubGap + subH) : 0.0);
         CGFloat groupMidY = kHeaderTop + MAX(groupH, swH) * 0.5;
         _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(w - _margin - swW, groupMidY - swH * 0.5, swW, swH), w, rtl);
@@ -2707,11 +2712,7 @@ static UIColor *headerActionColor(BOOL highlighted) {
     } else if (part == SGQueuePartAutoplay) {
         subtitle = SGL(@"Similar music will keep playing");
     }
-    UIImage *icon = nil;
-    if (part == SGQueuePartAutoplay) {
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:15.5 weight:UIImageSymbolWeightSemibold];
-        icon = [[UIImage systemImageNamed:@"infinity" withConfiguration:cfg] imageWithTintColor:SGRPrimary() renderingMode:UIImageRenderingModeAlwaysOriginal];
-    }
+    UIImage *icon = part == SGQueuePartAutoplay ? headerAutoplayIcon() : nil;
     BOOL showAutoplay = (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable);
     BOOL showClear = (part == SGQueuePartQueued);
     __weak SGRQueueView *weakSelf = self;
