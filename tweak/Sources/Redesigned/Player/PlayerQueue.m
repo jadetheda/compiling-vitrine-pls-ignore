@@ -1404,16 +1404,21 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
 @implementation SGRQueueList {
     NSUInteger _movementGeneration;
     __weak SGRQueueCell *_draggedCell;
+    NSInteger _draggedSection;
+    BOOL _hasDraggedSection;
 }
 - (void)updateInteractiveMovementClipping {
     if (!SGEnabled(SGRKeyPlayerQueueDragBlur)) return;
     self.clipsToBounds = !_hasInteractiveMovement;
 }
 - (BOOL)beginInteractiveMovementForItemAtIndexPath:(NSIndexPath *)indexPath {
+    if (!indexPath || indexPath.section < 0 || indexPath.section >= [self numberOfSections]) return NO;
     BOOL began = [super beginInteractiveMovementForItemAtIndexPath:indexPath];
     if (began) {
         _movementGeneration++;
         _hasInteractiveMovement = YES;
+        _draggedSection = indexPath.section;
+        _hasDraggedSection = YES;
         [self updateInteractiveMovementClipping];
         UICollectionViewCell *cell = [self cellForItemAtIndexPath:indexPath];
         if ([cell isKindOfClass:SGRQueueCell.class]) {
@@ -1424,6 +1429,31 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
     }
     return began;
 }
+- (void)updateInteractiveMovementTargetPosition:(CGPoint)targetPosition {
+    if (_hasDraggedSection && _draggedSection >= 0 && _draggedSection < [self numberOfSections]) {
+        NSInteger count = [self numberOfItemsInSection:_draggedSection];
+        if (count > 0) {
+            UICollectionViewLayoutAttributes *firstAttrs = [self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:_draggedSection]];
+            UICollectionViewLayoutAttributes *lastAttrs = count > 1
+                ? [self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:count - 1 inSection:_draggedSection]]
+                : firstAttrs;
+            if (firstAttrs && lastAttrs) {
+                CGFloat minY = CGRectGetMidY(firstAttrs.frame);
+                CGFloat maxY = CGRectGetMidY(lastAttrs.frame);
+                if (minY > maxY) { CGFloat swap = minY; minY = maxY; maxY = swap; }
+                targetPosition.y = MIN(MAX(targetPosition.y, minY), maxY);
+            } else if (firstAttrs) {
+                targetPosition.y = MAX(targetPosition.y, CGRectGetMidY(firstAttrs.frame));
+            } else if (lastAttrs) {
+                targetPosition.y = MIN(targetPosition.y, CGRectGetMidY(lastAttrs.frame));
+            }
+            // Keep lifted rows locked horizontally so full-width drag blur never drifts sideways.
+            targetPosition.x = CGRectGetMidX(self.bounds);
+        }
+    }
+    [super updateInteractiveMovementTargetPosition:targetPosition];
+}
+
 - (void)endInteractiveMovement {
     [super endInteractiveMovement];
     if (!_hasInteractiveMovement) return;
@@ -1436,6 +1466,8 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         list->_draggedCell = nil;
         [cell setDragInteractive:NO animated:!SGRReduceMotion()];
         list->_hasInteractiveMovement = NO;
+        list->_hasDraggedSection = NO;
+        list->_draggedSection = NSNotFound;
         [list updateInteractiveMovementClipping];
         if (list->_interactiveMovementDidEnd) list->_interactiveMovementDidEnd();
     });
@@ -1447,6 +1479,8 @@ static inline CGRect mirrorRect(CGRect rect, CGFloat width, BOOL rtl) {
         _draggedCell = nil;
         [cell setDragInteractive:NO animated:self.window != nil && !SGRReduceMotion()];
         _hasInteractiveMovement = NO;
+        _hasDraggedSection = NO;
+        _draggedSection = NSNotFound;
         [self updateInteractiveMovementClipping];
         [super cancelInteractiveMovement];
         if (_interactiveMovementDidEnd) _interactiveMovementDidEnd();
