@@ -2007,4 +2007,23 @@ static BOOL sweeps(SGKaraokeLine *run, BOOL sweepsEstimates) {
     return found;
 }
 
+- (void)prepareForQueueSwitchEntrance {
+    [_scroll.layer removeAnimationForKey:@"come"];
+    _scroll.alpha = 0.0;
+    _scroll.transform = CGAffineTransformIdentity;
+}
+
+- (void)animateQueueSwitchEntranceWithDelay:(NSTimeInterval)delay completion:(void (^)(BOOL finished))completion {
+    [UIView animateWithDuration:0.20 delay:delay
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self->_scroll.alpha = 1.0;
+    } completion:completion];
+}
+
+- (void)resetQueueSwitchEntrance {
+    _scroll.alpha = 1.0;
+    _scroll.transform = CGAffineTransformIdentity;
+}
+
 @end

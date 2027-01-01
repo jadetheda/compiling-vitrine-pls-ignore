@@ -35,4 +35,8 @@
 // Whether a tap at point, in the view, seeks: on a timed line, inside the seeking band, and not on the credit
 // or a line's explain bubble.
 - (BOOL)tapSeeksAt:(CGPoint)point;
+// Staggered entrance animations when switching from Queue to Lyrics (Apple Music style).
+- (void)prepareForQueueSwitchEntrance;
+- (void)animateQueueSwitchEntranceWithDelay:(NSTimeInterval)delay completion:(void (^)(BOOL finished))completion;
+- (void)resetQueueSwitchEntrance;
 @end
