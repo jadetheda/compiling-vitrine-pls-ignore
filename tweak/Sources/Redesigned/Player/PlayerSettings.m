@@ -370,8 +370,6 @@ UIViewController *SGRPlayerSettingsPage(NSArray *beforeControls, id onPlayer, NS
     SGModRow *choruses = SGSwitchRow(@"Show choruses", nil, SGRKeyPlayerChoruses);
     SGModRow *queuePreview = SGSwitchRow(@"Queue preview card", @"Shows song or episode details on long press", SGRKeyPlayerQueuePreviewCard);
     queuePreview.visible = ^BOOL { return SGEnabled(SGRKeyPlayerQueue); };
-    SGModRow *queueDragBlur = SGSwitchRow(@"Queue drag blur", @"Blurs behind a song while reordering", SGRKeyPlayerQueueDragBlur);
-    queueDragBlur.visible = ^BOOL { return SGEnabled(SGRKeyPlayerQueue); };
     SGModRow *queueDragHideControls = SGSwitchRow(@"Hide controls while dragging", @"Tucks playback controls away while reordering", SGRKeyPlayerQueueDragHideControls);
     queueDragHideControls.visible = ^BOOL { return SGEnabled(SGRKeyPlayerQueue); };
     choruses.info = @"Marks each chorus on the progress bar and adds a button that goes to the next one, only for songs whose lyrics name the chorus.";
@@ -412,7 +410,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *beforeControls, id onPlayer, NS
                                       SGNeedsRestart(SGOptionRow(@"Spotify's icons", @"Lyrics, device, queue and the AI DJ's button", SGRKeyPlayerSpotifyIcons))],
                        @"Streaming quality shows nothing while Lossless files is on."),
         SGSection(@"Queue", @[SGSwitchRow(@"Queue in the player", @"The queue button shows it in place of the cover", SGRKeyPlayerQueue),
-                              queuePreview, queueDragBlur, queueDragHideControls]),
+                              queuePreview, queueDragHideControls]),
         onPlayer,
     ]];
     [sections addObjectsFromArray:more];

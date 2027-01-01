@@ -2937,8 +2937,6 @@ const char *const SGLanguage_vi[] = {
     "Double tap to view album", "Chạm đúp để xem album",
     "Queue preview card", "Thẻ xem trước hàng đợi",
     "Shows song or episode details on long press", "Hiển thị chi tiết bài hát hoặc tập khi nhấn giữ",
-    "Queue drag blur", "Làm mờ khi kéo",
-    "Blurs behind a song while reordering", "Làm mờ nền phía sau bài hát khi sắp xếp lại",
     "Hide controls while dragging", "Ẩn điều khiển khi kéo",
     "Tucks playback controls away while reordering", "Ẩn nút điều khiển phát lại khi sắp xếp lại",
     "Similar music will keep playing", "Nhạc tương tự sẽ tiếp tục phát",

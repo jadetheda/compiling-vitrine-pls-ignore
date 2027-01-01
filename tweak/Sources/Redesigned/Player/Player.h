@@ -149,7 +149,6 @@ BOOL SGRPlayerLyricsOpen(void);
 // The queue in the lyrics' place (PlayerQueue.h): on until switched off.
 #define SGRKeyPlayerQueue @"spotifyglass.redesign.player.queue"
 #define SGRKeyPlayerQueuePreviewCard @"spotifyglass.redesign.queue.previewCard"
-#define SGRKeyPlayerQueueDragBlur @"spotifyglass.redesign.queue.dragBlur"
 #define SGRKeyPlayerQueueDragHideControls @"spotifyglass.redesign.queue.dragHideControls"
 BOOL SGRPlayerQueueOpen(void);
 // Queue is open or a redirected queue open is pending (used by PlayerMorph to avoid holding the transition at frame 0).

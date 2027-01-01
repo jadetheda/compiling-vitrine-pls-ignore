@@ -2937,8 +2937,6 @@ const char *const SGLanguage_es[] = {
     "Double tap to view album", "Toca dos veces para ver el álbum",
     "Queue preview card", "Tarjeta de vista previa de la cola",
     "Shows song or episode details on long press", "Muestra detalles de la canción o del episodio al mantener pulsado",
-    "Queue drag blur", "Desenfoque al arrastrar en la cola",
-    "Blurs behind a song while reordering", "Desenfoca el fondo al reordenar una canción",
     "Hide controls while dragging", "Ocultar controles al arrastrar",
     "Tucks playback controls away while reordering", "Oculta los controles de reproducción al reordenar",
     "Similar music will keep playing", "Seguirá sonando música similar",

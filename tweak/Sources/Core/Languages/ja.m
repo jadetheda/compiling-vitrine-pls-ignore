@@ -2937,8 +2937,6 @@ const char *const SGLanguage_ja[] = {
     "Double tap to view album", "ダブルタップしてアルバムを表示",
     "Queue preview card", "キューのプレビューカード",
     "Shows song or episode details on long press", "長押し時に曲やエピソードの詳細を表示",
-    "Queue drag blur", "ドラッグ時のぼかし",
-    "Blurs behind a song while reordering", "並べ替え中に曲の背景をぼかします",
     "Hide controls while dragging", "ドラッグ中にコントロールを非表示",
     "Tucks playback controls away while reordering", "並べ替え中に再生コントロールを隠します",
     "Similar music will keep playing", "似たような音楽が再生され続けます",
