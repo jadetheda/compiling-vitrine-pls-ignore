@@ -1,5 +1,6 @@
 #import <objc/message.h>
 #import <UIKit/UIGestureRecognizerSubclass.h>
+#import <objc/message.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Settings/SGPageStyle.h"
@@ -2764,13 +2765,38 @@ static NSString *headerClearTitle(void) {
     }];
 }
 
+// Match Spotify Queue_ViewImpl so core and Connect accept queue mutations on restricted contexts.
+static id SGRSendQueueUpdate(id<SGRQueuePlayer> player, SPTPlayerQueueImplementation *edited) {
+    Class optionsClass = NSClassFromString(@"SPTCommandOptions");
+    id options = optionsClass ? [optionsClass new] : nil;
+    SEL setOverride = NSSelectorFromString(@"setOverrideRestrictions:");
+    if (options && [options respondsToSelector:setOverride])
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(options, setOverride, YES);
+    SEL setQueueOptLog = NSSelectorFromString(@"setQueue:options:loggingParams:");
+    if ([player respondsToSelector:setQueueOptLog])
+        return ((id (*)(id, SEL, id, id, id))objc_msgSend)(player, setQueueOptLog, edited, options, nil);
+    SEL setQueueOpt = NSSelectorFromString(@"setQueue:options:");
+    if ([player respondsToSelector:setQueueOpt])
+        return ((id (*)(id, SEL, id, id))objc_msgSend)(player, setQueueOpt, edited, options);
+    return [player setQueue:edited];
+}
+
 - (void)write:(NSArray<SPTPlayerTrack *> *)next in:(SPTPlayerQueueImplementation *)queue done:(void (^)(BOOL))done {
     SPTPlayerQueueImplementation *edited = [queue copy];
     edited.nextTracks = next;
     SGLog(@"redesign queue: from %lu to %lu songs", (unsigned long)queue.nextTracks.count, (unsigned long)next.count);
-    SPTask *task = [(id<SGRQueuePlayer>)SGPlayer() setQueue:edited];
-    [task addCallback:^(id value) { dispatch_async(dispatch_get_main_queue(), ^{ done(YES); }); }];
-    [task addErrorCallback:^(NSError *error) {
+    id task = SGRSendQueueUpdate(SGPlayer(), edited);
+    if (!task) {
+        SGLog(@"redesign queue: Spotify returned no task for setQueue");
+        done(NO);
+        return;
+    }
+    if (![task respondsToSelector:@selector(addCallback:)] || ![task respondsToSelector:@selector(addErrorCallback:)]) {
+        done(YES);
+        return;
+    }
+    [(SPTask *)task addCallback:^(id value) { dispatch_async(dispatch_get_main_queue(), ^{ done(YES); }); }];
+    [(SPTask *)task addErrorCallback:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             SGLog(@"redesign queue: Spotify refused the change: %@", SGErrorCode(error));
             done(NO);
