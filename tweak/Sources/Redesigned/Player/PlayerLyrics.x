@@ -855,7 +855,7 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
     SGRLyricsLayout l = (host && SGRPlayerQueueOpen()) ? layoutIn(host) : (SGRLyricsLayout){0};
     if (hidden && overlay.superview && l.ok) {
         [UIView performWithoutAnimation:^{
-            overlay.frame = CGRectUnion(l.cover, CGRectUnion(l.thumb, l.stage));
+            overlay.frame = CGRectUnion(overlay.frame, l.stage);
         }];
     }
 

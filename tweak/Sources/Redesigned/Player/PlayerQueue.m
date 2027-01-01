@@ -2110,21 +2110,24 @@ static NSString *headerClearTitle(void) {
         SGRQueueView *view = weakSelf;
         if (!view || view->_list.hasInteractiveMovement) return;
         view->_needsLayoutAfterDrag = YES;
-        // Clear any reordering placeholder spacing synchronously before starting the return spring.
-        [UIView performWithoutAnimation:^{
-            [view->_list.collectionViewLayout invalidateLayout];
-            [view->_list layoutIfNeeded];
-        }];
-        if (view.window) SGRPlayerSetQueueControlsHidden(NO, YES);
-        if (!SGRPlayerQueueControlsHidden()) [view setNeedsLayout];
+        if (view.window) {
+            // Clear any reordering placeholder spacing synchronously before starting the return spring.
+            [UIView performWithoutAnimation:^{
+                [view->_list.collectionViewLayout invalidateLayout];
+                [view->_list layoutIfNeeded];
+            }];
+            SGRPlayerSetQueueControlsHidden(NO, YES);
+        }
+        BOOL needsLayout = !SGRPlayerQueueControlsHidden();
         if (view->_needsShowAfterDrag) {
             view->_needsShowAfterDrag = NO;
             if (view.window) [view show];
         }
         if (view->_needsSettleAfterDrag) {
             view->_needsSettleAfterDrag = NO;
-            [view setNeedsLayout];
+            needsLayout = YES;
         }
+        if (needsLayout) [view setNeedsLayout];
     };
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;   // its menu's too, on a phone in light mode
     SGRHideTopEdge(_list);
@@ -2541,6 +2544,7 @@ static NSString *headerClearTitle(void) {
     CGFloat h = bounds.size.height;
     if (!SGEnabled(SGRKeyPlayerQueueDragHideControls) || !self.window || h < 1.0) return h;
     if (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()) return h;
+    if (!CGAffineTransformIsIdentity(self.transform) && _list.frame.size.height >= h) return _list.frame.size.height;
     UIView *playerHost = SGRPlayerSpotifyView() ?: self.window;
     if (!playerHost || playerHost.window != self.window) playerHost = self.window;
     CGRect hostInSelf = [self convertRect:playerHost.bounds fromView:playerHost];
