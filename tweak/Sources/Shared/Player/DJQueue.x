@@ -64,6 +64,8 @@
 #import "Shared/AlbumQueue/AlbumQueue.h"
 #import "DJQueueHeader.h"
 
+NSNotificationName const SGDJQueueDidChangeNotification = @"SGDJQueueDidChangeNotification";
+
 // Persistent models, queue order, identities and session restoration.
 #include "DJQueueState.inc"
 // Core queue commands, logical order and transitions.
@@ -152,7 +154,7 @@ void SGDJQueueNextSetTapped(void) {
     }
     SGDJPickRequest(queuePlayer(), ^(NSError *error) {
         if (error && error.code != NSUserCancelledError) {
-            [SGAlbumQueueNotice showIn:sQueuePageView.window title:SGL(@"Couldn't change DJ set")
+            [SGAlbumQueueNotice showIn:djNoticeWindow() title:SGL(@"Couldn't change DJ set")
                                detail:error.localizedDescription symbol:@"exclamationmark.circle"];
         }
     });
@@ -223,6 +225,7 @@ void SGDJQueueBeginPick(void) {
     sAheadQueued = nil;
     if (prepared) dropQueued(prepared, @"waiting for a new DJ set");
     drawNewSegmentButton(sQueuePageView);
+    notifyDJQueueChanged();
 }
 void SGDJQueueFinishPick(BOOL changed) {
 
@@ -238,6 +241,7 @@ void SGDJQueueFinishPick(BOOL changed) {
         if (!changed) queueAhead(); // restore the old order's preparation after a cancelled/failed Pick
     }
     drawNewSegmentButton(sQueuePageView);
+    notifyDJQueueChanged();
 }
 
 static void placeReorderHandle(UITableViewCell *cell) {
@@ -833,6 +837,181 @@ static void swipeDJRow(SPTPlayerTrack *row, CGFloat x) {
     [sHeaderTimer invalidate];
     sHeaderTimer = nil;
 }
+%end
+
+static BOOL tapDJQueueRowAtIndex(NSInteger place) {
+    if (place < 0 || place >= (NSInteger)sQueue.count) return NO;
+    SPTPlayerTrack *track = sQueue[place];
+    if (!track || indexIn(sInjected, track) == NSNotFound) return NO;
+    // The "Up next" card is the voice item (spotify:media:), which the core is never skipped to: the row after it
+    // is the track it introduces, and that one is. The core is given the player's own track, not the row's copy.
+    SPTPlayerTrack *row = track;
+    if ([SGURIString(track.URI) hasPrefix:@"spotify:media:"]) {
+        SPTPlayerTrack *introduced = place + 1 < (NSInteger)sQueue.count ? sQueue[place + 1] : nil;
+        row = introduced && [originalOf(introduced).UID isEqualToString:originalOf(track).UID] ? introduced : nil;
+    }
+    SPTPlayerTrack *target = row ? originalOf(row) : nil;
+    if (target) {
+        // A tap passes the rows before it: they are not played any more, whichever order the core has them in. With
+        // them hidden, the core goes on to the tapped track in one skip when it has nothing else before it (the
+        // rows of the page are then the core's own after it, and its next segment comes when it is the last); only
+        // tracks the user put after it that the core has before it keep it on its place, and it is played through the
+        // queue. Left shown, a tap with no order of the user's queued the track and the page's rows stayed as they were.
+        NSString *tapped = baseUID(target.UID);
+        for (NSInteger i = 0; i < place; i++) {
+            SPTPlayerTrack *before = sQueue[i];
+            if (indexIn(sInjected, before) == NSNotFound) continue;
+            NSString *uid = baseUID(before.UID);
+            if ([uid isEqualToString:tapped]) continue;
+            BOOL fresh = ![sHidden containsObject:uid];
+            if (fresh) hideTrack(before, @"passed by a tap");
+            // Passed, not removed: they stay in the history, so a step back goes over them (5-4-3-2-1). A card and
+            // its track have one uid: the card's row makes it passed, the track's row puts it in the history.
+            if (fresh || [sPassed containsObject:uid]) {
+                if (!sPassed) sPassed = [NSMutableSet set];
+                [sPassed addObject:uid];
+                SPTPlayerTrack *own = originalOf(before);
+                if (!isCardRow(before) && isDJTrack(own) && playedIndex(uid) == NSNotFound && ![sPlayedBefore containsObject:uid]) [sPlayed addObject:own];
+            }
+        }
+    }
+    if (!target) {
+        SGLog(@"queue page: the card %@ has no track after it to skip to", track.UID);
+        return YES;
+    }
+    // A tap on the card plays its voice, then its track; a tap on the track goes to the track, its voice skipped.
+    BOOL onCard = [SGURIString(track.URI) hasPrefix:@"spotify:media:"];
+    if (onCard || ![sCarded containsObject:target.UID]) {
+        sSkipVoiceUID = nil;
+    } else {
+        sSkipVoiceUID = target.UID;
+        sSkipVoiceAsked = [NSDate date];
+    }
+    // The skip changes the queue, and the page reloads its table for it: it is made once this tap has returned,
+    // not inside the table's own selection, after the now playing screens are told the rows the tap passed.
+    sTapPending = YES;
+    refreshReaders();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sTapPending = NO;
+        advanceTo(target, onCard);
+    });
+    return YES;
+}
+
+BOOL SGDJQueueEnabledForState(SPTPlayerState *state) {
+    return SGEnabled(SGKeyDJQueue) && isDJSession(state ?: SGPlayerState());
+}
+
+void SGDJQueueSyncFromState(void) {
+    if (!SGEnabled(SGKeyDJQueue)) return;
+    SPTPlayerState *state = SGPlayerState();
+    if (!isDJSession(state)) {
+        leaveDJ();
+        return;
+    }
+    sDJActive = YES;
+    restoreSession(state);
+    id unused = nil;
+    lineUpTheFutureFor(nil, queuePlayer(), sLastQueue, &unused);
+}
+
+NSArray<SPTPlayerTrack *> *SGDJQueueUpcomingTracks(void) {
+    if (!sDJActive) return nil;
+    return [sQueue copy] ?: @[];
+}
+
+NSArray<SPTPlayerTrack *> *SGDJQueuePlayedHistory(void) {
+    if (!sDJActive) return nil;
+    return [sPlayed copy] ?: @[];
+}
+
+BOOL SGDJQueueIsManagedTrack(SPTPlayerTrack *track) {
+    return sDJActive && track && !isCoreQueued(track) && indexIn(sQueue, track) != NSNotFound;
+}
+
+BOOL SGDJQueueIsUserQueuedTrack(SPTPlayerTrack *track) {
+    return track && isCoreQueued(track);
+}
+
+BOOL SGDJQueueIsCardRow(SPTPlayerTrack *track) {
+    return track && isCardRow(track);
+}
+
+UIImage *SGDJQueueCardAvatar(void) {
+    return sCardAvatar;
+}
+
+NSInteger SGDJQueueTopPairEndIndex(void) {
+    if (!sDJActive || !sInjected.count) return -1;
+    return topPairEnd(sQueue);
+}
+
+BOOL SGDJQueueNextSetVisible(void) {
+    return SGEnabled(SGKeyDJQueuePickButton) && sDJActive && isDJSession(SGPlayerState());
+}
+
+BOOL SGDJQueueNextSetBusy(void) {
+    return sPickingSegment || sHandingOver || sNextSegmentTimer != nil;
+}
+
+static BOOL djQueueNextSetIsRequestMode(void) {
+    return SGInt(SGKeyDJQueueSetMode, SGDJQueueSetModeSkip) == SGDJQueueSetModeRequest;
+}
+
+BOOL SGDJQueueNextSetEnabled(void) {
+    if (!SGDJQueueNextSetVisible() || SGDJQueueNextSetBusy()) return NO;
+    if (djQueueNextSetIsRequestMode()) {
+        return [queuePlayer() respondsToSelector:NSSelectorFromString(@"signal:parameters:options:loggingParams:")];
+    }
+    return YES;
+}
+
+BOOL SGDJQueueHideTrack(SPTPlayerTrack *track, NSString *reason) {
+    if (!sDJActive || !track || isCoreQueued(track) || indexIn(sQueue, track) == NSNotFound) return NO;
+    if (isCardRow(track)) return YES;
+    hideTrack(track, reason ?: @"removed from inline queue");
+    sSignature = nil;
+    refreshReaders();
+    return YES;
+}
+
+BOOL SGDJQueueMoveTrack(NSInteger fromIndex, NSInteger toIndex) {
+    if (!sDJActive || !sInjected.count) return NO;
+    NSArray<SPTPlayerTrack *> *list = [sQueue copy];
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= (NSInteger)list.count || toIndex >= (NSInteger)list.count) return NO;
+    NSInteger pairEnd = topPairEnd(list);
+    if (pairEnd >= 0 && fromIndex > pairEnd && toIndex <= pairEnd) toIndex = pairEnd + 1;
+    if (fromIndex == toIndex) return NO;
+    BOOL arranged = arrangeByDrag(list, fromIndex, toIndex);
+    if (arranged) {
+        sSignature = nil;
+        refreshReaders();
+    }
+    return arranged;
+}
+
+BOOL SGDJQueueTapTrack(SPTPlayerTrack *track) {
+    if (!sDJActive || !track) return NO;
+    NSUInteger idx = indexIn(sQueue, track);
+    if (idx == NSNotFound) return NO;
+    return tapDJQueueRowAtIndex((NSInteger)idx);
+}
+
+BOOL SGDJQueueQueueTrack(SPTPlayerTrack *track, BOOL playNext) {
+    if (!sDJActive || !track || isCoreQueued(track) || indexIn(sQueue, track) == NSNotFound) return NO;
+    if (isCardRow(track)) return YES;
+    SPTPlayerTrack *own = originalOf(track);
+    if (!own) return NO;
+    id wrapper = queueWrapper();
+    SEL sel = playNext ? @selector(queueTrackPlayNext:) : @selector(queueTrack:);
+    if (!wrapper || ![wrapper respondsToSelector:sel]) return NO;
+    sOwnQueueCommand = YES;
+    ((id (*)(id, SEL, id))objc_msgSend)(wrapper, sel, own);
+    sOwnQueueCommand = NO;
+    return YES;
+}
+
+%hook _TtC14Queue_ViewImpl19QueueViewController
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     NSInteger place = indexPath.row;
     for (NSInteger section = 0; section < indexPath.section; section++) place += [tableView numberOfRowsInSection:section];
@@ -852,58 +1031,7 @@ static void swipeDJRow(SPTPlayerTrack *row, CGFloat x) {
     [sPicked removeAllObjects];
     if (track && indexIn(sInjected, track) != NSNotFound) {
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
-        // The "Up next" card is the voice item (spotify:media:), which the core is never skipped to: the row after it
-        // is the track it introduces, and that one is. The core is given the player's own track, not the row's copy.
-        SPTPlayerTrack *row = track;
-        if ([SGURIString(track.URI) hasPrefix:@"spotify:media:"]) {
-            SPTPlayerTrack *introduced = place + 1 < (NSInteger)sQueue.count ? sQueue[place + 1] : nil;
-            row = introduced && [originalOf(introduced).UID isEqualToString:originalOf(track).UID] ? introduced : nil;
-        }
-        SPTPlayerTrack *target = row ? originalOf(row) : nil;
-        if (target) {
-            // A tap passes the rows before it: they are not played any more, whichever order the core has them in. With
-            // them hidden, the core goes on to the tapped track in one skip when it has nothing else before it (the
-            // rows of the page are then the core's own after it, and its next segment comes when it is the last); only
-            // tracks the user put after it that the core has before it keep it on its place, and it is played through the
-            // queue. Left shown, a tap with no order of the user's queued the track and the page's rows stayed as they were.
-            NSString *tapped = baseUID(target.UID);
-            for (NSInteger i = 0; i < place; i++) {
-                SPTPlayerTrack *before = sQueue[i];
-                if (indexIn(sInjected, before) == NSNotFound) continue;
-                NSString *uid = baseUID(before.UID);
-                if ([uid isEqualToString:tapped]) continue;
-                BOOL fresh = ![sHidden containsObject:uid];
-                if (fresh) hideTrack(before, @"passed by a tap");
-                // Passed, not removed: they stay in the history, so a step back goes over them (5-4-3-2-1). A card and
-                // its track have one uid: the card's row makes it passed, the track's row puts it in the history.
-                if (fresh || [sPassed containsObject:uid]) {
-                    if (!sPassed) sPassed = [NSMutableSet set];
-                    [sPassed addObject:uid];
-                    SPTPlayerTrack *own = originalOf(before);
-                    if (!isCardRow(before) && isDJTrack(own) && playedIndex(uid) == NSNotFound && ![sPlayedBefore containsObject:uid]) [sPlayed addObject:own];
-                }
-            }
-        }
-        if (!target) {
-            SGLog(@"queue page: the card %@ has no track after it to skip to", track.UID);
-            return;
-        }
-        // A tap on the card plays its voice, then its track; a tap on the track goes to the track, its voice skipped.
-        BOOL onCard = [SGURIString(track.URI) hasPrefix:@"spotify:media:"];
-        if (onCard || ![sCarded containsObject:target.UID]) {
-            sSkipVoiceUID = nil;
-        } else {
-            sSkipVoiceUID = target.UID;
-            sSkipVoiceAsked = [NSDate date];
-        }
-        // The skip changes the queue, and the page reloads its table for it: it is made once this tap has returned,
-        // not inside the table's own selection, after the now playing screens are told the rows the tap passed.
-        sTapPending = YES;
-        refreshReaders();
-        dispatch_async(dispatch_get_main_queue(), ^{
-            sTapPending = NO;
-            advanceTo(target, onCard);
-        });
+        tapDJQueueRowAtIndex(place);
         return;
     }
     %orig;

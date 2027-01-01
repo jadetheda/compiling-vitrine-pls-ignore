@@ -136,7 +136,7 @@ static void endNextSegmentSkip(BOOL changed, NSString *problem, BOOL contextChan
         } else [player resume:nil];
     }
     if (problem.length && !contextChanged) {
-        [SGAlbumQueueNotice showIn:sQueuePageView.window title:@"Couldn't change DJ set"
+        [SGAlbumQueueNotice showIn:djNoticeWindow() title:@"Couldn't change DJ set"
                            detail:problem symbol:@"exclamationmark.circle"];
     }
 }
@@ -230,7 +230,7 @@ static void skipToNextDJSegment(void) {
     BOOL remote = SGPlayerMusicOutput() == NULL;
     if (!remote && !canMuteDJLocally()) {
 
-        [SGAlbumQueueNotice showIn:sQueuePageView.window title:@"Next DJ Set unavailable"
+        [SGAlbumQueueNotice showIn:djNoticeWindow() title:@"Next DJ Set unavailable"
                             detail:@"Local playback isn't ready for the transition yet."
                             symbol:@"exclamationmark.circle"];
         return;
@@ -255,7 +255,7 @@ static void skipToNextDJSegment(void) {
         if (isDJTrack(track)) anchor = track; // last *song*, not its closing narration
     }
     if (!anchor && ![SGURIString(state.track.URI) hasPrefix:@"spotify:media:"]) {
-        [SGAlbumQueueNotice showIn:sQueuePageView.window title:@"Couldn't change DJ set"
+        [SGAlbumQueueNotice showIn:djNoticeWindow() title:@"Couldn't change DJ set"
                            detail:@"DJ's current segment isn't available yet." symbol:@"exclamationmark.circle"];
         return;
     }
@@ -277,6 +277,7 @@ static void skipToNextDJSegment(void) {
     sHandOverDisplayTrack = asDJTrack(state.track) ?: state.track;
     sHandOverAnchorUID = anchor ? historyUID(anchor) : historyUID(state.track);
     sHandingOver = YES; // disable the automatic end-of-segment bridge
+    notifyDJQueueChanged();
 
     if (!remote) SGPlayerSetDJTransitionMuted(YES);
     SGLog(@"queue: Next DJ Set in %@ skip mode: moving across the segment without sending a request",
