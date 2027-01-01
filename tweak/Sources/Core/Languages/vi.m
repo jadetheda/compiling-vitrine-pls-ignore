@@ -2941,5 +2941,7 @@ const char *const SGLanguage_vi[] = {
     "Tucks playback controls away while reordering", "Ẩn nút điều khiển phát lại khi sắp xếp lại",
     "Similar music will keep playing", "Nhạc tương tự sẽ tiếp tục phát",
     "Clear (queue)", "Xóa",
+    "Keep queue open", "Giữ danh sách chờ mở",
+    "Leave the queue open when the player minimizes", "Giữ danh sách chờ mở khi thu nhỏ trình phát",
     0,
 };

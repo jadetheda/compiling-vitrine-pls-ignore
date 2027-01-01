@@ -2941,5 +2941,7 @@ const char *const SGLanguage_ko[] = {
     "Tucks playback controls away while reordering", "순서를 바꿀 때 재생 컨트롤을 숨깁니다",
     "Similar music will keep playing", "비슷한 음악이 계속 재생됩니다",
     "Clear (queue)", "비우기",
+    "Keep queue open", "재생목록 계속 열어 두기",
+    "Leave the queue open when the player minimizes", "플레이어를 최소화해도 재생목록을 열어 둡니다",
     0,
 };

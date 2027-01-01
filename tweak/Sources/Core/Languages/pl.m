@@ -2941,5 +2941,7 @@ const char *const SGLanguage_pl[] = {
     "Tucks playback controls away while reordering", "Chowa przyciski odtwarzania podczas zmiany kolejności",
     "Similar music will keep playing", "Podobna muzyka będzie grać dalej",
     "Clear (queue)", "Wyczyść",
+    "Keep queue open", "Zostaw kolejkę otwartą",
+    "Leave the queue open when the player minimizes", "Zostawia kolejkę otwartą po zminimalizowaniu odtwarzacza",
     0,
 };

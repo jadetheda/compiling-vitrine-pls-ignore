@@ -2941,5 +2941,7 @@ const char *const SGLanguage_nl[] = {
     "Tucks playback controls away while reordering", "Verbergt de afspeelregelaars tijdens het herschikken",
     "Similar music will keep playing", "Vergelijkbare muziek blijft doorspelen",
     "Clear (queue)", "Wissen",
+    "Keep queue open", "Wachtrij openhouden",
+    "Leave the queue open when the player minimizes", "Laat de wachtrij openstaan wanneer de speler wordt geminimaliseerd",
     0,
 };

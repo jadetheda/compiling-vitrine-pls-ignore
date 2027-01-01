@@ -2941,5 +2941,7 @@ const char *const SGLanguage_zh_Hant[] = {
     "Tucks playback controls away while reordering", "重新排序時隱藏播放控制按鈕",
     "Similar music will keep playing", "將繼續播放相似音樂",
     "Clear (queue)", "清除",
+    "Keep queue open", "保持待播清單開啟",
+    "Leave the queue open when the player minimizes", "最小化播放器時保持待播清單開啟",
     0,
 };

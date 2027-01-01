@@ -294,6 +294,11 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
 @end
 
 // Where the cover lands in Spotify's player. A player style (Theme/PlayerSkin.h) prints, sinks or turns it, so none flies there.
+static BOOL stageThumbMorphActive(void) {
+    // Queue stays mounted through minimize so the morph shrinks its 72pt thumbnail even when Keep queue open is off.
+    return (SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen()) || SGRPlayerQueueOpen();
+}
+
 static CGRect coverTarget(UIView *overlay) {
     return SGRPlayerSkinShowing() ? CGRectNull : SGRPlayerCoverFrameIn(overlay);
 }
@@ -643,7 +648,7 @@ static CGRect coverTarget(UIView *overlay) {
             if (bar.alpha > 0.001) bar.alpha = 0;
         }
         if (!self->_follows) overlay.frame = (CGRect){origin, self->_spotifyFrame.size};
-        BOOL lyricsOpen = SGRPlayerQueueOpen() || (SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen());
+        BOOL lyricsOpen = stageThumbMorphActive();
         CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
         BOOL canAttemptLayout = lyricsOpen ? !self->_attemptedLyricsThumbLayout
                                            : (self->_syncsHost && !self->_attemptedCoverLayout);
@@ -652,7 +657,7 @@ static CGRect coverTarget(UIView *overlay) {
             else self->_attemptedCoverLayout = YES;
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
-            lyricsOpen = SGRPlayerQueueOpen() || (SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen());
+            lyricsOpen = stageThumbMorphActive();
             coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
         }
 

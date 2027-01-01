@@ -2941,5 +2941,7 @@ const char *const SGLanguage_it[] = {
     "Tucks playback controls away while reordering", "Nasconde i controlli di riproduzione mentre riordini",
     "Similar music will keep playing", "Continuerà a suonare musica simile",
     "Clear (queue)", "Svuota",
+    "Keep queue open", "Mantieni aperta la coda",
+    "Leave the queue open when the player minimizes", "Lascia la coda aperta quando il lettore viene ridotto",
     0,
 };

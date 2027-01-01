@@ -129,6 +129,14 @@ static BOOL keepsLyricsOnMinimize(void) {
     return SGHidden(SGRKeyLyricsKeepOnMinimize);
 }
 
+static BOOL keepsQueueOnMinimize(void) {
+    return SGHidden(SGRKeyQueueKeepOnMinimize);
+}
+
+static BOOL keepsStageOnMinimize(void) {
+    return sg_queue ? keepsQueueOnMinimize() : keepsLyricsOnMinimize();
+}
+
 #pragma mark - the overlay
 
 // The thumbnail and the lines, side by side under one view so the lines' own view has no sibling of
@@ -295,9 +303,9 @@ static void consumePendingOpenQueue(void);
     return _queue;
 }
 
-- (SGRQueueView *)existingQueue { return _queue; }
 
 - (void)dropQueue {
+    [_queue.layer removeAllAnimations];
     [_queue removeFromSuperview];
     _queue = nil;
 }
@@ -1163,6 +1171,7 @@ static void setOpen(BOOL open, BOOL animated) {
             [overlay dropQueue];
             [overlay.thumb.layer removeAllAnimations];
             [overlay.stage.layer removeAllAnimations];
+            overlay.stage.transform = CGAffineTransformIdentity;
             overlay.stage.alpha = 0;   // where the next opening's fade starts from, which reads the layer as it was last drawn
             placeTitleRow((SGRLyricsLayout){0});
             sg_floating.viewIfLoaded.alpha = 1;
@@ -1322,6 +1331,7 @@ static void swap(BOOL animated) {
         // --- LYRICS -> QUEUE ---
         // Outgoing: overlay.stage (lyrics) exits over 0.16s down to 0.92x.
         // Incoming: overlay.queue emerges at +0.015s, scaling 0.92x -> 1.0x (0.15s fade, 0.28s spring).
+        BOOL freshQueue = !overlay.existingQueue || overlay.existingQueue.hidden;
         SGRQueueView *q = overlay.queue;
         applyQueueStage(q, overlay, host, queueL);
         q.margin = round(MIN(CGRectGetMinX(queueL.thumb) - CGRectGetMinX(queueL.stage), CGRectGetMaxX(queueL.stage) - CGRectGetMaxX(queueL.thumb)));
@@ -1331,8 +1341,10 @@ static void swap(BOOL animated) {
 
         [UIView performWithoutAnimation:^{
             overlay.stage.hidden = NO;
-            q.alpha = 0.0;
-            q.transform = (!SGRReduceMotion()) ? lyricsToQueueScale : CGAffineTransformIdentity;
+            if (freshQueue) {
+                q.alpha = 0.0;
+                q.transform = (!SGRReduceMotion()) ? lyricsToQueueScale : CGAffineTransformIdentity;
+            }
             [q layoutIfNeeded];
         }];
 
@@ -1396,17 +1408,21 @@ static void swap(BOOL animated) {
         SGRQueueView *q = overlay.existingQueue;
         CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
 
+        BOOL freshLyrics = overlay.stage.hidden;
         overlay.stage.hidden = NO;
-        overlay.stage.alpha = 0.0;
-        overlay.stage.transform = CGAffineTransformIdentity;
+        if (freshLyrics) {
+            overlay.stage.alpha = 0.0;
+            overlay.stage.transform = CGAffineTransformIdentity;
+        }
         overlay.lyrics.hidden = NO;
         overlay.lyrics.alpha = 1.0;
         overlay.lyrics.frame = overlay.stage.bounds;
         [UIView performWithoutAnimation:^{
             [overlay.lyrics layoutIfNeeded];
-            if (animated && !SGRReduceMotion()) {
-                [overlay.lyrics prepareForQueueSwitchEntrance];
-            } else {
+            if (animated && freshLyrics) {
+                if (!SGRReduceMotion()) [overlay.lyrics prepareForQueueSwitchEntrance];
+                else [overlay.lyrics resetQueueSwitchEntrance];
+            } else if (!animated) {
                 [overlay.lyrics resetQueueSwitchEntrance];
             }
         }];
@@ -1604,7 +1620,7 @@ static void replace(void) {
         if (!existingOverlay.superview) [existingOverlay restoreCovers];
         return;
     }
-    BOOL keepsOpen = keepsLyricsOnMinimize() && !sg_queue;
+    BOOL keepsOpen = keepsStageOnMinimize();
     SGRPlayerLyricsOverlay *overlay = keepsOpen ? overlayIn(host) : objc_getAssociatedObject(host, &kOverlayKey);
     if (!overlay.superview) return;
     if (overlay.superview == host && host.subviews.lastObject != overlay) [host bringSubviewToFront:overlay];
@@ -1628,32 +1644,38 @@ static void replace(void) {
     UIImage *picture = thumbPicture(l.small);
     if (picture && overlay.cover.image != picture) overlay.cover.image = picture;
     if (keepsOpen) {
-        overlay.stage.hidden = NO;
-        overlay.stage.alpha = 1.0;
-        overlay.stage.transform = CGAffineTransformIdentity;
         overlay.thumb.hidden = NO;
         if (![overlay.thumb.layer animationForKey:@"opacity"]) {
             overlay.thumb.alpha = (sg_thumbKeptHidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
         }
-        overlay.lyrics.hidden = NO;
-        overlay.lyrics.alpha = 1.0;
     }
-    if (sg_queue) {
-        overlay.stage.hidden = YES;
-        overlay.stage.alpha = 0.0;
-        if (overlay.existingQueue) {
-            overlay.existingQueue.hidden = NO;
-            overlay.existingQueue.alpha = 1.0;
+    // Never snap stage/queue visibility mid-switch or layout passes abort the cross-switch animation.
+    if (!sg_moving) {
+        if (sg_queue) {
+            overlay.stage.hidden = YES;
+            overlay.stage.alpha = 0.0;
+            SGRQueueView *q = keepsOpen ? overlay.queue : overlay.existingQueue;
+            if (q) {
+                q.hidden = NO;
+                q.alpha = 1.0;
+                if (keepsOpen) q.transform = CGAffineTransformIdentity;
+            }
+        } else {
+            if (overlay.existingQueue) {
+                overlay.existingQueue.hidden = YES;
+                overlay.existingQueue.alpha = 0.0;
+            }
+            overlay.stage.hidden = NO;
+            if (keepsOpen) {
+                overlay.stage.alpha = 1.0;
+                overlay.stage.transform = CGAffineTransformIdentity;
+                overlay.lyrics.alpha = 1.0;
+            } else if (![overlay.stage.layer animationForKey:@"opacity"]) {
+                overlay.stage.alpha = 1.0;
+            }
+            overlay.lyrics.frame = overlay.stage.bounds;
+            overlay.lyrics.hidden = NO;
         }
-    } else {
-        if (overlay.existingQueue) {
-            overlay.existingQueue.hidden = YES;
-            overlay.existingQueue.alpha = 0.0;
-        }
-        overlay.stage.hidden = NO;
-        if (![overlay.stage.layer animationForKey:@"opacity"]) overlay.stage.alpha = 1.0;
-        overlay.lyrics.frame = overlay.stage.bounds;
-        overlay.lyrics.hidden = NO;
     }
     [overlay hideCoverList:coverList(host, l)];
     [overlay hideSmallCover:l.small];
@@ -1681,12 +1703,13 @@ static void replace(void) {
     if (sg_returns) dispatch_async(dispatch_get_main_queue(), ^{ bringBack(); });
 }
 
-// When Keep lyrics open is on, preserve the open lyrics stage across minimize/reopen;
-// otherwise close lyrics before minimize so the bar morphs out of a full-size cover.
+// Preserve lyrics when Keep lyrics open is on. Always keep the queue mounted during
+// viewWillDisappear so PlayerMorph animates its 72pt thumbnail to the mini player even
+// when Keep queue open is off; viewDidDisappear tears it down once off-screen.
 - (void)viewWillDisappear:(BOOL)animated {
     sg_returns = NO;
     if (SGRPlayerQueueControlsHidden()) setQueueControlsHidden(NO, NO);
-    if (sg_open && (sg_queue || !keepsLyricsOnMinimize())) {
+    if (sg_open && !sg_queue && !keepsLyricsOnMinimize()) {
         setOpen(NO, NO);
         sg_closedLeaving = YES;
     }
@@ -1706,10 +1729,15 @@ static void replace(void) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     sg_closedLeaving = NO;
-    if (keepsLyricsOnMinimize() && sg_open && sg_alone && !((UIViewController *)self).viewIfLoaded.window) {
-        setAlone(NO, NO);
+    if (((UIViewController *)self).viewIfLoaded.window) return;
+    if (sg_open) {
+        if (sg_queue && !keepsQueueOnMinimize()) {
+            setOpen(NO, NO);
+        } else if (keepsStageOnMinimize() && sg_alone) {
+            setAlone(NO, NO);
+        }
     }
-    if (sg_reopenQueueAfterDismiss && !((UIViewController *)self).viewIfLoaded.window) {
+    if (sg_reopenQueueAfterDismiss) {
         sg_reopenQueueAfterDismiss = NO;
         dispatch_async(dispatch_get_main_queue(), ^{ SGRPlayerOpenQueue(); });
     }
@@ -1726,8 +1754,9 @@ static void replace(void) {
         replace();
         return;
     }
-    if (!keepsLyricsOnMinimize()) {
-        if (sg_open) setOpen(NO, NO);
+    if (!keepsStageOnMinimize()) {
+        // Keep queue alive if this viewWillAppear is a cancelled pull-down gesture; viewDidDisappear closes it on real minimize.
+        if (sg_open && !sg_queue) setOpen(NO, NO);
         return;
     }
     // Do NOT set sg_host here: viewDidLayoutSubviews attaches touch watcher and wake tap when sg_host != host.
@@ -1750,9 +1779,9 @@ static void replace(void) {
     sg_closedLeaving = NO;
     if (returns && !sg_open && (sg_queue ? SGRPlayerQueueFits() : SGRPlayerLyricsAvailable() || SGRPlayerLyricsComing())) setOpen(YES, YES);
     bringBack();
-    if (!keepsLyricsOnMinimize()) return;
+    if (!keepsStageOnMinimize()) return;
     syncAwake();
-    if (sg_open && !sg_rest && !sg_alone) {
+    if (sg_open && !sg_queue && !sg_rest && !sg_alone) {
         restartRest();
     }
     replace();

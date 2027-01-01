@@ -2942,5 +2942,7 @@ const char *const SGLanguage_ru[] = {
     "Tucks playback controls away while reordering", "Прячет кнопки управления при изменении порядка",
     "Similar music will keep playing", "Похожая музыка продолжит играть",
     "Clear (queue)", "Очистить",
+    "Keep queue open", "Не закрывать очередь",
+    "Leave the queue open when the player minimizes", "Оставлять очередь открытой при сворачивании плеера",
     0,
 };

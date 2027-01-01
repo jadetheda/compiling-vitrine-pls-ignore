@@ -2941,5 +2941,7 @@ const char *const SGLanguage_ja[] = {
     "Tucks playback controls away while reordering", "並べ替え中に再生コントロールを隠します",
     "Similar music will keep playing", "似たような音楽が再生され続けます",
     "Clear (queue)", "消去",
+    "Keep queue open", "キューを開いたままにする",
+    "Leave the queue open when the player minimizes", "プレーヤーを最小化してもキューを開いたままにする",
     0,
 };
