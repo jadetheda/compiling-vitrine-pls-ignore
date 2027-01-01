@@ -975,10 +975,14 @@ static void runAtSpeed(CALayer *layer, float speed) {
     // presentation y (727 on the captured device) is read as progress 0.084,
     // so our sheet/avatar hover 67pt above the real compact card (y=794).
     // Use the real live inline shift, never a fixed 67pt correction.
-    if (!self.morph.syncsHost && SGRLegacyTabBarMinimized()) {
-        CGFloat inlineShift = SGRNowPlayingBarInlineShift();
-        if (inlineShift > 0 && inlineShift < rest * 0.25)
-            rest -= inlineShift;
+    if (!self.morph.syncsHost) {
+        if (SGRLegacyTabBarMinimized()) {
+            CGFloat inlineShift = SGRNowPlayingBarInlineShift();
+            if (inlineShift > 0 && inlineShift < rest * 0.25)
+                rest -= inlineShift;
+        } else if (SGRNowPlayingStripHeight() > 0 && !CGRectIsNull(self.npbFrame) && self.npbFrame.origin.y > 100) {
+            rest = self.npbFrame.origin.y;
+        }
     }
     // An open's first frame has no presentation layer yet and its model already holds the end; Spotify starts it at the bar.
     CGFloat y = drawn ? drawn.frame.origin.y : (self.morph.syncsHost && self.closing ? 0 : rest);
@@ -1100,8 +1104,9 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     SGRPlayerMorph *morph = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:ivarOf(transition, "npbSnapshotView") barRest:CGRectZero follows:YES];
     if (!morph) return;
     morph.closing = !to.isBeingPresented;
-    CGRect npbFrame = morph.syncsHost ? rectIvarOf(transition, "npbFrame") : CGRectNull;
-    [morph followFrom:ivarOf(transition, "npbView") npbFrame:npbFrame];
+    BOOL hasStrip = SGRNowPlayingStripHeight() > 0;
+    CGRect npbFrame = (morph.syncsHost || hasStrip) ? rectIvarOf(transition, "npbFrame") : CGRectNull;
+    [morph followFrom:ivarOf(transition, "npbView") npbFrame:morph.syncsHost ? npbFrame : CGRectNull];
     if (morph.syncsHost) [morph attachMiniContent:miniContent];
     UIView *tabStandIn = ivarOf(transition, "tabBarSnapshotView");
     tabStandIn.alpha = 0;
@@ -1115,7 +1120,7 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     follower.overlay = overlay;
     follower.context = context;
     follower.lastY = CGFLOAT_MAX;
-    if (SGRNowPlayingStripHeight() > 0) follower.npbFrame = morph.syncsHost ? npbFrame : rectIvarOf(transition, "npbFrame");
+    if (hasStrip) follower.npbFrame = npbFrame;
     // A close plays faster: its slide, its stand-ins and so the morph that follows them. One Spotify runs on its own
     // from the start, one dragged by a finger from when it is let go (tick:).
     follower.closing = !to.isBeingPresented;
