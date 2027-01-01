@@ -440,13 +440,18 @@ static SGRLyricsLayout layoutIn(UIView *host) {
     return layoutForMode(host, sg_queue);
 }
 
+static CGAffineTransform queueScaleTransform(CGFloat scale, CGFloat height, CGFloat centerOffsetY) {
+    // q.layer.anchorPoint is (0.5, 0.0), so translate by half-height to scale around its visual center.
+    CGFloat ty = (height * 0.5 + centerOffsetY) * (1.0 - scale);
+    return CGAffineTransformMake(scale, 0.0, 0.0, scale, 0.0, ty);
+}
+
 static CGAffineTransform queueStageScaleTransform(SGRLyricsLayout queueL, SGRLyricsLayout lyricsL) {
     if (!queueL.ok || !lyricsL.ok) {
-        return CGAffineTransformMakeScale(kStageSwitchScale, kStageSwitchScale);
+        return queueScaleTransform(kStageSwitchScale, queueL.ok ? queueL.stage.size.height : 0.0, 0.0);
     }
     CGFloat centerOffsetY = CGRectGetMidY(lyricsL.stage) - CGRectGetMidY(queueL.stage);
-    CGFloat ty = centerOffsetY * (1.0 - kStageSwitchScale);
-    return CGAffineTransformMake(kStageSwitchScale, 0.0, 0.0, kStageSwitchScale, 0.0, ty);
+    return queueScaleTransform(kStageSwitchScale, queueL.stage.size.height, centerOffsetY);
 }
 
 static void applyQueueStage(SGRQueueView *q, SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout l) {
@@ -1323,11 +1328,13 @@ static void swap(BOOL animated) {
     SGRPlayerLyricsChanged();
     tellLooking();
 
+    // Capture visibility before place() because fillStage() creates overlay.queue with hidden=NO, alpha=1.0.
+    BOOL freshQueue = !overlay.existingQueue || overlay.existingQueue.hidden || overlay.existingQueue.alpha < 0.01;
+    BOOL freshLyrics = overlay.stage.hidden || overlay.stage.alpha < 0.01;
+    BOOL reduceMotion = SGRReduceMotion();
     SGRLyricsLayout newL = toQueue ? queueL : lyricsL;
-    place(overlay, host, newL);
 
     UIViewAnimationOptions liveOpts = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
-    BOOL reduceMotion = SGRReduceMotion();
     typedef void (^SGRSwitchStep)(BOOL);
     SGRSwitchStep (^joinAfter)(NSInteger, SGRSwitchStep) = ^SGRSwitchStep(NSInteger count, SGRSwitchStep completion) {
         __block NSInteger remaining = count;
@@ -1336,19 +1343,20 @@ static void swap(BOOL animated) {
 
     if (toQueue) {
         // Lyrics -> Queue: outgoing lyrics scale down to 0.92x (0.16s); queue enters at +0.015s (0.15s fade, 0.28s spring).
-        BOOL freshQueue = !overlay.existingQueue || overlay.existingQueue.hidden;
-        SGRQueueView *q = overlay.queue;
+        __block SGRQueueView *q = nil;
         CGAffineTransform lyricsToQueueScale = CGAffineTransformMakeScale(kLyricsToQueueScale, kLyricsToQueueScale);
 
         [UIView performWithoutAnimation:^{
+            place(overlay, host, newL);
+            q = overlay.queue;
             overlay.stage.hidden = NO;
             q.hidden = NO;
             if (freshQueue) {
                 q.alpha = 0.0;
                 q.transform = CGAffineTransformIdentity;
+                [q layoutIfNeeded];
+                if (!reduceMotion) q.transform = queueScaleTransform(kLyricsToQueueScale, q.bounds.size.height, 0.0);
             }
-            [q layoutIfNeeded];
-            if (freshQueue && !reduceMotion) q.transform = lyricsToQueueScale;
         }];
 
         void (^fadeOutLyrics)(void) = ^{
@@ -1394,16 +1402,16 @@ static void swap(BOOL animated) {
     // Queue -> Lyrics: outgoing queue fades/scales to 0.91x (0.15s); lyrics stage fades in (+0.095s) and lines enter (+0.115s).
     SGRQueueView *q = overlay.existingQueue;
     CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
-    BOOL freshLyrics = overlay.stage.hidden;
-    overlay.stage.hidden = NO;
-    if (freshLyrics) {
-        overlay.stage.alpha = 0.0;
-        overlay.stage.transform = CGAffineTransformIdentity;
-    }
-    overlay.lyrics.hidden = NO;
-    overlay.lyrics.alpha = 1.0;
-    overlay.lyrics.frame = overlay.stage.bounds;
     [UIView performWithoutAnimation:^{
+        place(overlay, host, newL);
+        overlay.stage.hidden = NO;
+        if (freshLyrics) {
+            overlay.stage.alpha = 0.0;
+            overlay.stage.transform = CGAffineTransformIdentity;
+        }
+        overlay.lyrics.hidden = NO;
+        overlay.lyrics.alpha = 1.0;
+        overlay.lyrics.frame = overlay.stage.bounds;
         [overlay.lyrics layoutIfNeeded];
         if (!animated) {
             [overlay.lyrics resetQueueSwitchEntrance];
@@ -1418,7 +1426,10 @@ static void swap(BOOL animated) {
         q.alpha = 0.0;
         if (!reduceMotion) q.transform = queueOutTransform;
     };
-    void (^fadeInLyrics)(void) = ^{ overlay.stage.alpha = 1.0; };
+    void (^fadeInLyrics)(void) = ^{
+        overlay.stage.alpha = 1.0;
+        overlay.stage.transform = CGAffineTransformIdentity;
+    };
     void (^done)(BOOL) = ^(BOOL finished) {
         if (transitionID != sg_lyricsTransition) return;
         sg_moving = NO;
