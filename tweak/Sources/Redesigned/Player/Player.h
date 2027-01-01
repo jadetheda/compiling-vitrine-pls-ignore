@@ -150,7 +150,6 @@ BOOL SGRPlayerLyricsOpen(void);
 #define SGRKeyPlayerQueue @"spotifyglass.redesign.player.queue"
 #define SGRKeyPlayerQueuePreviewCard @"spotifyglass.redesign.queue.previewCard"
 #define SGRKeyPlayerQueueDragBlur @"spotifyglass.redesign.queue.dragBlur"
-#define SGRKeyPlayerQueueSwipeActions @"spotifyglass.redesign.queue.swipeActions"
 #define SGRKeyPlayerQueueDragHideControls @"spotifyglass.redesign.queue.dragHideControls"
 BOOL SGRPlayerQueueOpen(void);
 // Queue is open or a redirected queue open is pending (used by PlayerMorph to avoid holding the transition at frame 0).

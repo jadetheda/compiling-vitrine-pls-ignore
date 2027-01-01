@@ -2939,8 +2939,6 @@ const char *const SGLanguage_es[] = {
     "Shows song or episode details on long press", "Muestra detalles de la canción o del episodio al mantener pulsado",
     "Queue drag blur", "Desenfoque al arrastrar en la cola",
     "Blurs behind a song while reordering", "Desenfoca el fondo al reordenar una canción",
-    "Apple Music swipe actions", "Acciones al deslizar estilo Apple Music",
-    "Swipe right to queue, left to delete", "Desliza a la derecha para añadir y a la izquierda para eliminar",
     "Hide controls while dragging", "Ocultar controles al arrastrar",
     "Tucks playback controls away while reordering", "Oculta los controles de reproducción al reordenar",
     "Similar music will keep playing", "Seguirá sonando música similar",

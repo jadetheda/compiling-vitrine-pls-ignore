@@ -2939,8 +2939,6 @@ const char *const SGLanguage_pl[] = {
     "Shows song or episode details on long press", "Pokazuje szczegóły utworu lub odcinka po przytrzymaniu",
     "Queue drag blur", "Rozmycie podczas przeciągania",
     "Blurs behind a song while reordering", "Rozmywa tło utworu podczas zmiany kolejności",
-    "Apple Music swipe actions", "Gesty przesuwania Apple Music",
-    "Swipe right to queue, left to delete", "Przesuń w prawo, aby dodać, w lewo, aby usunąć",
     "Hide controls while dragging", "Ukryj sterowanie podczas przeciągania",
     "Tucks playback controls away while reordering", "Chowa przyciski odtwarzania podczas zmiany kolejności",
     "Similar music will keep playing", "Podobna muzyka będzie grać dalej",
