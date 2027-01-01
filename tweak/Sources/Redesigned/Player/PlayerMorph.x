@@ -648,17 +648,17 @@ static CGRect coverTarget(UIView *overlay) {
             if (bar.alpha > 0.001) bar.alpha = 0;
         }
         if (!self->_follows) overlay.frame = (CGRect){origin, self->_spotifyFrame.size};
-        BOOL lyricsOpen = stageThumbMorphActive();
-        CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
-        BOOL canAttemptLayout = lyricsOpen ? !self->_attemptedLyricsThumbLayout
+        BOOL stageThumb = stageThumbMorphActive();
+        CGRect coverInPlayer = stageThumb ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
+        BOOL canAttemptLayout = stageThumb ? !self->_attemptedLyricsThumbLayout
                                            : (self->_syncsHost && !self->_attemptedCoverLayout);
         if (CGRectIsNull(coverInPlayer) && self->_cover && canAttemptLayout) {
-            if (lyricsOpen) self->_attemptedLyricsThumbLayout = YES;
+            if (stageThumb) self->_attemptedLyricsThumbLayout = YES;
             else self->_attemptedCoverLayout = YES;
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
-            lyricsOpen = stageThumbMorphActive();
-            coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
+            stageThumb = stageThumbMorphActive();
+            coverInPlayer = stageThumb ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
         }
 
         // The sublayerTransform below moves the mask with the content, so the mask is the sheet in the player's own coordinates.
@@ -772,19 +772,22 @@ static CGRect coverTarget(UIView *overlay) {
             // Worked out relative to the sheet, so the cover stays on it the whole way rather than
             // heading for where the player's cover is while that is still below the screen.
             CGRect from = CGRectOffset(self->_barArtwork, -self->_card.origin.x, -self->_card.origin.y);
-            // Hold whichever cover target is visible hidden while the stand-in flies.
-            if (lyricsOpen) {
-                if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
-                if (!self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(YES); self->_lyricsThumbHidden = YES; }
-            } else {
-                if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
-                if (!self->_coverHidden) { SGRPlayerSetCoverHidden(YES); self->_coverHidden = YES; }
-            }
             if (CGRectIsNull(coverInPlayer)) {
+                // Keep the real target visible if no destination rect was found so artwork never vanishes mid-morph.
+                if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
+                if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
                 static dispatch_once_t missingCoverOnce;
-                dispatch_once(&missingCoverOnce, ^{ SGLog(@"player morph: target cover frame not found (lyricsOpen=%d), skipping cover morph", lyricsOpen); });
+                dispatch_once(&missingCoverOnce, ^{ SGLog(@"player morph: target cover frame not found (stageThumb=%d), skipping cover morph", stageThumb); });
                 self->_cover.hidden = YES;
             } else {
+                // Hold whichever cover target is visible hidden while the stand-in flies.
+                if (stageThumb) {
+                    if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
+                    if (!self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(YES); self->_lyricsThumbHidden = YES; }
+                } else {
+                    if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
+                    if (!self->_coverHidden) { SGRPlayerSetCoverHidden(YES); self->_coverHidden = YES; }
+                }
                 CGRect to = CGRectMake(coverInPlayer.origin.x * scale,
                                        coverInPlayer.origin.y * scale,
                                        coverInPlayer.size.width * scale,
@@ -797,12 +800,12 @@ static CGRect coverTarget(UIView *overlay) {
                     : CGRectMake(coverSheetRect.origin.x + flying.origin.x / coverSX,
                                  coverSheetRect.origin.y + flying.origin.y / coverSY,
                                  flying.size.width / coverSX, flying.size.height / coverSY);
-                // Interpolate from the bar artwork's shape to the active player target (8pt lyrics thumbnail vs the scaled cover).
+                // Interpolate from the bar artwork's shape to the active player target (8pt thumbnail vs the scaled cover).
                 CGFloat barRadius = SGRNowPlayingArtworkCornerRadius(from.size.width);
-                CGFloat targetRadius = (lyricsOpen ? SGRRadiusCover : SGRPlayerCoverRadius() * SGRPlayerCoverScale()) * scale;
+                CGFloat targetRadius = (stageThumb ? SGRRadiusCover : SGRPlayerCoverRadius() * SGRPlayerCoverScale()) * scale;
                 self->_cover.layer.cornerRadius = lerp(barRadius, targetRadius, t) / coverAvgScale;
-                // When lyrics are open, the 72pt thumbnail stays visible even over animated artwork unless controls auto-hid it.
-                BOOL hidesAtTop = lyricsOpen ? !SGRPlayerLyricsThumbShown() : SGRPlayerCoverReplaced();
+                // When lyrics or queue are open, the 72pt thumbnail stays visible even over animated artwork unless auto-hidden.
+                BOOL hidesAtTop = stageThumb ? !SGRPlayerLyricsThumbShown() : SGRPlayerCoverReplaced();
                 self->_cover.alpha = hidesAtTop ? 1 - ramp(0.6, 1, t) : 1;
             }
         }

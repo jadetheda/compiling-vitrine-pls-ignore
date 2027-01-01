@@ -452,12 +452,9 @@ static void applyQueueStage(SGRQueueView *q, SGRPlayerLyricsOverlay *overlay, UI
     CGRect qStage = [overlay convertRect:l.stage fromView:host];
     // q.layer.anchorPoint is (0.5, 0.0) so center is the fixed top-center edge while height grows/shrinks downward.
     CGPoint qTopMid = CGPointMake(CGRectGetMidX(qStage), CGRectGetMinY(qStage));
-    if (!CGSizeEqualToSize(q.bounds.size, qStage.size)) {
-        q.bounds = (CGRect){CGPointZero, qStage.size};
-    }
-    if (hypot(q.center.x - qTopMid.x, q.center.y - qTopMid.y) > 0.25) {
-        q.center = qTopMid;
-    }
+    if (!CGSizeEqualToSize(q.bounds.size, qStage.size)) q.bounds = (CGRect){CGPointZero, qStage.size};
+    if (hypot(q.center.x - qTopMid.x, q.center.y - qTopMid.y) > 0.25) q.center = qTopMid;
+    q.margin = round(MIN(CGRectGetMinX(l.thumb) - CGRectGetMinX(l.stage), CGRectGetMaxX(l.stage) - CGRectGetMaxX(l.thumb)));
 }
 
 #pragma mark - the title row
@@ -636,7 +633,6 @@ static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout
     overlay.stage.center = CGPointMake(CGRectGetMidX(stage), CGRectGetMidY(stage));
     if (overlay.existingQueue && queueL.ok) {
         applyQueueStage(overlay.existingQueue, overlay, host, queueL);
-        overlay.existingQueue.margin = round(MIN(CGRectGetMinX(queueL.thumb) - CGRectGetMinX(queueL.stage), CGRectGetMaxX(queueL.stage) - CGRectGetMaxX(queueL.thumb)));
     }
     if (overlay.subviews.lastObject != overlay.thumb) [overlay bringSubviewToFront:overlay.thumb];
     fillStage(overlay, l);
@@ -1173,6 +1169,8 @@ static void setOpen(BOOL open, BOOL animated) {
             [overlay.stage.layer removeAllAnimations];
             overlay.stage.transform = CGAffineTransformIdentity;
             overlay.stage.alpha = 0;   // where the next opening's fade starts from, which reads the layer as it was last drawn
+            overlay.existingQueue.transform = CGAffineTransformIdentity;
+            sg_thumbKeptHidden = NO;
             placeTitleRow((SGRLyricsLayout){0});
             sg_floating.viewIfLoaded.alpha = 1;
         }];
@@ -1326,154 +1324,125 @@ static void swap(BOOL animated) {
     place(overlay, host, newL);
 
     UIViewAnimationOptions liveOpts = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+    BOOL reduceMotion = SGRReduceMotion();
+    typedef void (^SGRSwitchStep)(BOOL);
+    SGRSwitchStep (^joinAfter)(NSInteger, SGRSwitchStep) = ^SGRSwitchStep(NSInteger count, SGRSwitchStep completion) {
+        __block NSInteger remaining = count;
+        return ^(BOOL finished) { if (--remaining == 0) completion(finished); };
+    };
 
     if (toQueue) {
-        // --- LYRICS -> QUEUE ---
-        // Outgoing: overlay.stage (lyrics) exits over 0.16s down to 0.92x.
-        // Incoming: overlay.queue emerges at +0.015s, scaling 0.92x -> 1.0x (0.15s fade, 0.28s spring).
+        // Lyrics -> Queue: outgoing lyrics scale down to 0.92x (0.16s); queue enters at +0.015s (0.15s fade, 0.28s spring).
         BOOL freshQueue = !overlay.existingQueue || overlay.existingQueue.hidden;
         SGRQueueView *q = overlay.queue;
         applyQueueStage(q, overlay, host, queueL);
-        q.margin = round(MIN(CGRectGetMinX(queueL.thumb) - CGRectGetMinX(queueL.stage), CGRectGetMaxX(queueL.stage) - CGRectGetMaxX(queueL.thumb)));
         q.hidden = NO;
-
         CGAffineTransform lyricsToQueueScale = CGAffineTransformMakeScale(kLyricsToQueueScale, kLyricsToQueueScale);
 
         [UIView performWithoutAnimation:^{
             overlay.stage.hidden = NO;
             if (freshQueue) {
                 q.alpha = 0.0;
-                q.transform = (!SGRReduceMotion()) ? lyricsToQueueScale : CGAffineTransformIdentity;
+                q.transform = reduceMotion ? CGAffineTransformIdentity : lyricsToQueueScale;
             }
             [q layoutIfNeeded];
         }];
 
         void (^fadeOutLyrics)(void) = ^{
             overlay.stage.alpha = 0.0;
-            if (!SGRReduceMotion()) overlay.stage.transform = lyricsToQueueScale;
+            if (!reduceMotion) overlay.stage.transform = lyricsToQueueScale;
         };
-        void (^fadeInQueue)(void) = ^{
-            q.alpha = 1.0;
-        };
-        void (^scaleInQueue)(void) = ^{
-            q.transform = CGAffineTransformIdentity;
-        };
+        void (^fadeInQueue)(void) = ^{ q.alpha = 1.0; };
         void (^done)(BOOL) = ^(BOOL finished) {
             if (transitionID != sg_lyricsTransition) return;
             sg_moving = NO;
-            if (sg_queue) {
-                overlay.stage.hidden = YES;
-                overlay.stage.alpha = 0.0;
-                overlay.stage.transform = CGAffineTransformIdentity;
-                if (overlay.existingLyrics) {
-                    overlay.existingLyrics.hidden = YES;
-                    overlay.existingLyrics.alpha = 1.0;
-                    [overlay.existingLyrics resetQueueSwitchEntrance];
-                }
-                q.hidden = NO;
-                q.alpha = 1.0;
-                q.transform = CGAffineTransformIdentity;
+            if (!sg_queue) return;
+            overlay.stage.hidden = YES;
+            overlay.stage.alpha = 0.0;
+            overlay.stage.transform = CGAffineTransformIdentity;
+            if (overlay.existingLyrics) {
+                overlay.existingLyrics.hidden = YES;
+                overlay.existingLyrics.alpha = 1.0;
+                [overlay.existingLyrics resetQueueSwitchEntrance];
             }
+            q.hidden = NO;
+            q.alpha = 1.0;
+            q.transform = CGAffineTransformIdentity;
         };
 
         if (!animated) {
             done(YES);
-        } else if (!SGRReduceMotion()) {
-            __block NSInteger remaining = 3;
-            void (^stepDone)(BOOL) = ^(BOOL finished) {
-                if (--remaining == 0) done(finished);
-            };
-            [UIView animateWithDuration:kLyricsToQueueOut delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts
-                             animations:fadeOutLyrics completion:stepDone];
-            [UIView animateWithDuration:kLyricsToQueueInFade delay:kLyricsToQueueInDelay options:UIViewAnimationOptionCurveEaseOut | liveOpts
-                             animations:fadeInQueue completion:stepDone];
-            [UIView animateWithDuration:kLyricsToQueueInSpring delay:kLyricsToQueueInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0
-                                options:liveOpts animations:scaleInQueue completion:stepDone];
+        } else if (reduceMotion) {
+            void (^stepDone)(BOOL) = joinAfter(2, done);
+            [UIView animateWithDuration:0.14 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeOutLyrics completion:stepDone];
+            [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeInQueue completion:stepDone];
         } else {
-            __block NSInteger remaining = 2;
-            void (^stepDone)(BOOL) = ^(BOOL finished) {
-                if (--remaining == 0) done(finished);
-            };
-            [UIView animateWithDuration:0.14 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts
-                             animations:fadeOutLyrics completion:stepDone];
-            [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseInOut | liveOpts
-                             animations:fadeInQueue completion:stepDone];
+            void (^stepDone)(BOOL) = joinAfter(3, done);
+            [UIView animateWithDuration:kLyricsToQueueOut delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeOutLyrics completion:stepDone];
+            [UIView animateWithDuration:kLyricsToQueueInFade delay:kLyricsToQueueInDelay options:UIViewAnimationOptionCurveEaseOut | liveOpts animations:fadeInQueue completion:stepDone];
+            [UIView animateWithDuration:kLyricsToQueueInSpring delay:kLyricsToQueueInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0
+                                options:liveOpts animations:^{ q.transform = CGAffineTransformIdentity; } completion:stepDone];
         }
         [sg_rest invalidate];
         sg_rest = nil;
-    } else {
-        // --- QUEUE -> LYRICS ---
-        // Outgoing: overlay.existingQueue fades out (0.15s) and scales down to 0.91x.
-        // Incoming: overlay.stage fades in (0.16s, delay 0.095s) and lines animate entrance (delay 0.115s).
-        SGRQueueView *q = overlay.existingQueue;
-        CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
+        return;
+    }
 
-        BOOL freshLyrics = overlay.stage.hidden;
-        overlay.stage.hidden = NO;
-        if (freshLyrics) {
-            overlay.stage.alpha = 0.0;
-            overlay.stage.transform = CGAffineTransformIdentity;
-        }
-        overlay.lyrics.hidden = NO;
-        overlay.lyrics.alpha = 1.0;
-        overlay.lyrics.frame = overlay.stage.bounds;
-        [UIView performWithoutAnimation:^{
-            [overlay.lyrics layoutIfNeeded];
-            if (animated && freshLyrics) {
-                if (!SGRReduceMotion()) [overlay.lyrics prepareForQueueSwitchEntrance];
-                else [overlay.lyrics resetQueueSwitchEntrance];
-            } else if (!animated) {
-                [overlay.lyrics resetQueueSwitchEntrance];
-            }
-        }];
-
-        void (^fadeOutQueue)(void) = ^{
-            if (q) {
-                q.alpha = 0.0;
-                if (!SGRReduceMotion()) q.transform = queueOutTransform;
-            }
-        };
-        void (^fadeInLyrics)(void) = ^{
-            overlay.stage.alpha = 1.0;
-        };
-        void (^done)(BOOL) = ^(BOOL finished) {
-            if (transitionID != sg_lyricsTransition) return;
-            sg_moving = NO;
-            overlay.stage.hidden = NO;
-            overlay.stage.alpha = 1.0;
-            overlay.stage.transform = CGAffineTransformIdentity;
-            [overlay.lyrics resetQueueSwitchEntrance];
-            if (!sg_queue && q) {
-                q.hidden = YES;
-                q.alpha = 0.0;
-                q.transform = CGAffineTransformIdentity;
-                [overlay dropQueue];
-            }
-            restartRest();
-        };
-
+    // Queue -> Lyrics: outgoing queue fades/scales to 0.91x (0.15s); lyrics stage fades in (+0.095s) and lines enter (+0.115s).
+    SGRQueueView *q = overlay.existingQueue;
+    CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
+    BOOL freshLyrics = overlay.stage.hidden;
+    overlay.stage.hidden = NO;
+    if (freshLyrics) {
+        overlay.stage.alpha = 0.0;
+        overlay.stage.transform = CGAffineTransformIdentity;
+    }
+    overlay.lyrics.hidden = NO;
+    overlay.lyrics.alpha = 1.0;
+    overlay.lyrics.frame = overlay.stage.bounds;
+    [UIView performWithoutAnimation:^{
+        [overlay.lyrics layoutIfNeeded];
         if (!animated) {
-            done(YES);
-        } else if (!SGRReduceMotion()) {
-            __block NSInteger remaining = 3;
-            void (^stepDone)(BOOL) = ^(BOOL finished) {
-                if (--remaining == 0) done(finished);
-            };
-            [UIView animateWithDuration:kStageSwitchOut delay:0.0 options:UIViewAnimationOptionCurveEaseIn | liveOpts
-                             animations:fadeOutQueue completion:stepDone];
-            [UIView animateWithDuration:kStageSwitchInFade delay:kStageSwitchInDelay options:UIViewAnimationOptionCurveEaseOut | liveOpts
-                             animations:fadeInLyrics completion:stepDone];
-            [overlay.lyrics animateQueueSwitchEntranceWithDelay:kStageSwitchLinesDelay completion:stepDone];
-        } else {
-            __block NSInteger remaining = 2;
-            void (^stepDone)(BOOL) = ^(BOOL finished) {
-                if (--remaining == 0) done(finished);
-            };
-            [UIView animateWithDuration:0.14 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts
-                             animations:fadeOutQueue completion:stepDone];
-            [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseInOut | liveOpts
-                             animations:fadeInLyrics completion:stepDone];
+            [overlay.lyrics resetQueueSwitchEntrance];
+        } else if (freshLyrics) {
+            if (reduceMotion) [overlay.lyrics resetQueueSwitchEntrance];
+            else [overlay.lyrics prepareForQueueSwitchEntrance];
         }
+    }];
+
+    void (^fadeOutQueue)(void) = ^{
+        if (!q) return;
+        q.alpha = 0.0;
+        if (!reduceMotion) q.transform = queueOutTransform;
+    };
+    void (^fadeInLyrics)(void) = ^{ overlay.stage.alpha = 1.0; };
+    void (^done)(BOOL) = ^(BOOL finished) {
+        if (transitionID != sg_lyricsTransition) return;
+        sg_moving = NO;
+        overlay.stage.hidden = NO;
+        overlay.stage.alpha = 1.0;
+        overlay.stage.transform = CGAffineTransformIdentity;
+        [overlay.lyrics resetQueueSwitchEntrance];
+        if (!sg_queue && q) {
+            q.hidden = YES;
+            q.alpha = 0.0;
+            q.transform = CGAffineTransformIdentity;
+            [overlay dropQueue];
+        }
+        restartRest();
+    };
+
+    if (!animated) {
+        done(YES);
+    } else if (reduceMotion) {
+        void (^stepDone)(BOOL) = joinAfter(2, done);
+        [UIView animateWithDuration:0.14 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeOutQueue completion:stepDone];
+        [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeInLyrics completion:stepDone];
+    } else {
+        void (^stepDone)(BOOL) = joinAfter(3, done);
+        [UIView animateWithDuration:kStageSwitchOut delay:0.0 options:UIViewAnimationOptionCurveEaseIn | liveOpts animations:fadeOutQueue completion:stepDone];
+        [UIView animateWithDuration:kStageSwitchInFade delay:kStageSwitchInDelay options:UIViewAnimationOptionCurveEaseOut | liveOpts animations:fadeInLyrics completion:stepDone];
+        [overlay.lyrics animateQueueSwitchEntranceWithDelay:kStageSwitchLinesDelay completion:stepDone];
     }
 }
 
@@ -1757,6 +1726,10 @@ static void replace(void) {
     if (!keepsStageOnMinimize()) {
         // Keep queue alive if this viewWillAppear is a cancelled pull-down gesture; viewDidDisappear closes it on real minimize.
         if (sg_open && !sg_queue) setOpen(NO, NO);
+        return;
+    }
+    if (sg_open && sg_queue && !SGRPlayerQueueFits()) {
+        setOpen(NO, NO);
         return;
     }
     // Do NOT set sg_host here: viewDidLayoutSubviews attaches touch watcher and wake tap when sg_host != host.
