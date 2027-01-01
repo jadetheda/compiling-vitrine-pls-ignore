@@ -379,9 +379,9 @@ static UIColor *swipeQueueHintGray(CGFloat alpha) {
     return [UIColor colorWithRed:83.0 / 255.0 green:83.0 / 255.0 blue:83.0 / 255.0 alpha:alpha];
 }
 
-// Spotify SPTEncoreColors.green135 (#19B551) — action color once triggered.
+// Spotify green (#1ED760) — action color once triggered.
 static UIColor *swipeQueueGreen(void) {
-    return [UIColor colorWithRed:25.0 / 255.0 green:181.0 / 255.0 blue:81.0 / 255.0 alpha:1.0];
+    return [UIColor colorWithRed:30.0 / 255.0 green:215.0 / 255.0 blue:96.0 / 255.0 alpha:1.0];
 }
 
 static CGFloat swipeRubberBand(CGFloat raw, CGFloat limit, CGFloat width) {
@@ -752,7 +752,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 - (void)setQueueSwipeEnabled:(BOOL)queueSwipeEnabled {
     _queueSwipeEnabled = queueSwipeEnabled;
     _swipePan.enabled = queueSwipeEnabled;
-    if (!queueSwipeEnabled && (_shifted || _leadingAnimating || _swipeOffset > 0 || _committingQueue)) [self resetSwipeState];
+    if (!queueSwipeEnabled && (_shifted || _leadingAnimating || _swipeOffset > 0 || _committingQueue || (_queueCapsule && !_queueCapsule.hidden))) [self resetSwipeState];
 }
 - (void)resetQueueCapsule {
     if (!_queueCapsule) return;
@@ -794,7 +794,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     _queueCapsule.clipsToBounds = YES;
     _queueCapsule.alpha = 0;
     _queueCapsule.hidden = YES;
-    [_queueCapsule addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapQueueCapsule)]];
+    _queueCapsule.userInteractionEnabled = NO;
     _queueIcon = [[UIImageView alloc] initWithImage:swipeQueueImage()];
     _queueIcon.tintColor = UIColor.whiteColor;
     _queueIcon.contentMode = UIViewContentModeScaleAspectFit;
@@ -894,7 +894,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     if (gesture != _swipePan) return YES;
-    if (!SGEnabled(SGRKeyPlayerQueueSwipeActions) || !_queueSwipeEnabled || _committingQueue || _dragInteractive || _dragStateActive || self.configurationState.isSwiped) return NO;
+    if (!SGEnabled(SGRKeyPlayerQueueSwipeActions) || !_queueSwipeEnabled || _committingQueue || _dragInteractive || _dragStateActive
+        || self.configurationState.isSwiped || self.configurationState.cellDragState != UICellConfigurationDragStateNone) return NO;
     CGPoint vel = [_swipePan velocityInView:self];
     if (fabs(vel.x) <= fabs(vel.y) * 1.05) return NO;
     // Leave trailing-to-leading drags to UIKit's native Remove swipe action (sub_1002fe238).
@@ -935,8 +936,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
             CGFloat raw = MAX(0.0, rtl ? -dx : dx);
             _swipeOffset = swipeRubberBand(raw, triggerOffset, w);
             BOOL armed = raw > triggerOffset;
-            BOOL armedChanged = armed != _queueArmed;
-            if (armedChanged) {
+            if (armed != _queueArmed) {
                 _queueArmed = armed;
                 [self setQueueCapsuleArmed:armed animated:YES];
                 if (armed) {
@@ -980,9 +980,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         default: break;
     }
 }
-- (void)closeSwipeAnimated:(BOOL)animated {
-    if (_committingQueue || (!_shifted && !_leadingAnimating && _swipeOffset < 0.5 && (!_queueCapsule || _queueCapsule.hidden))) return;
-    NSUInteger queueToken = ++_queueAnimToken;
+- (void)settleSwipeAnimated:(BOOL)animated delay:(NSTimeInterval)delay committing:(BOOL)committing {
+    NSUInteger token = ++_queueAnimToken;
     _queueIconBouncing = NO;
     _queueArmed = NO;
     _swipeOffset = 0;
@@ -995,13 +994,14 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     };
     void (^finish)(BOOL) = ^(BOOL finished) {
         SGRQueueCell *cell = weakSelf;
-        if (!cell || cell->_queueAnimToken != queueToken || cell->_committingQueue) return;
+        if (!cell || cell->_queueAnimToken != token || cell->_committingQueue != committing) return;
         cell->_leadingAnimating = NO;
-        if (cell->_swipeOffset < swipeRevealOffsetForWidth(cell.bounds.size.width)) [cell resetQueueCapsule];
+        if (committing || cell->_swipeOffset < swipeRevealOffsetForWidth(cell.bounds.size.width)) [cell resetQueueCapsule];
+        if (committing) cell->_committingQueue = NO;
     };
     if (animated && !SGRReduceMotion()) {
         _leadingAnimating = YES;
-        [UIView animateWithDuration:kSwipeResetDuration delay:0
+        [UIView animateWithDuration:kSwipeResetDuration delay:delay
              usingSpringWithDamping:kSwipeResetDamping initialSpringVelocity:kSwipeResetSpringVelocity
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:finish];
     } else {
@@ -1010,41 +1010,18 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         finish(YES);
     }
 }
-- (void)tapQueueCapsule {
-    if (!_committingQueue) [self commitQueueWithHaptic:YES];
+- (void)closeSwipeAnimated:(BOOL)animated {
+    if (_committingQueue || (!_shifted && !_leadingAnimating && _swipeOffset < 0.5 && (!_queueCapsule || _queueCapsule.hidden))) return;
+    [self settleSwipeAnimated:animated delay:0 committing:NO];
 }
 - (void)commitQueueWithHaptic:(BOOL)needsHaptic {
     if (_committingQueue) return;
     if (needsHaptic) playSwipeConfirmHaptic(nil);
-    NSUInteger token = ++_queueAnimToken;
-    _queueIconBouncing = NO;
     _committingQueue = YES;
-    _queueArmed = NO;
     _impact = nil;
-    _swipeOffset = 0;
     if (_queueCapsule) [self setQueueCapsuleArmed:YES animated:needsHaptic];
     if (_onQueue) _onQueue(self);
-    __weak SGRQueueCell *weakSelf = self;
-    void (^apply)(void) = ^{
-        SGRQueueCell *cell = weakSelf;
-        if (!cell) return;
-        [cell applyRowOffset:0];
-        [cell collapseQueueCapsule];
-    };
-    void (^finish)(BOOL) = ^(BOOL finished) {
-        SGRQueueCell *cell = weakSelf;
-        if (!cell || cell->_queueAnimToken != token || !cell->_committingQueue) return;
-        cell->_leadingAnimating = NO;
-        [cell resetQueueCapsule];
-        cell->_committingQueue = NO;
-    };
-    if (SGRReduceMotion()) { _leadingAnimating = NO; apply(); finish(YES); }
-    else {
-        _leadingAnimating = YES;
-        [UIView animateWithDuration:kSwipeResetDuration delay:kSwipeCommitDelay
-             usingSpringWithDamping:kSwipeResetDamping initialSpringVelocity:kSwipeResetSpringVelocity
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:finish];
-    }
+    [self settleSwipeAnimated:YES delay:kSwipeCommitDelay committing:YES];
 }
 - (void)layoutSubviews {
     if (_committingQueue) {
@@ -2217,6 +2194,17 @@ static NSString *headerClearTitle(void) {
 - (CGFloat)leadMargin { return _margin + _leadInset; }
 - (CGFloat)trailMargin { return _margin + _trailInset; }
 
+- (void)applyContainerMarginsToCell:(UICollectionViewListCell *)cell lead:(CGFloat *)outLead trail:(CGFloat *)outTrail {
+    BOOL appleStyle = SGEnabled(SGRKeyPlayerQueueSwipeActions);
+    CGFloat lead = appleStyle ? [self leadMargin] : _margin;
+    CGFloat trail = appleStyle ? [self trailMargin] : _margin;
+    // Match Music.app: apply container margins directly to the cell so the reorder accessory aligns under header controls.
+    cell.insetsLayoutMarginsFromSafeArea = !appleStyle;
+    cell.preservesSuperviewLayoutMargins = !appleStyle;
+    cell.directionalLayoutMargins = appleStyle ? NSDirectionalEdgeInsetsMake(0, lead, 0, trail) : NSDirectionalEdgeInsetsZero;
+    if (outLead) *outLead = lead;
+    if (outTrail) *outTrail = trail;
+}
 - (NSURL *)coverOf:(SPTPlayerTrack *)track {
     return SGTrackPicture(track.metadata, YES) ?: _songs[SGURIString(track.URI) ?: @""].cover;
 }
@@ -2242,8 +2230,8 @@ static NSString *headerClearTitle(void) {
     content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(kCover, kCover);
     content.imageProperties.cornerRadius = SGRRadiusThumb;
     BOOL appleStyle = SGEnabled(SGRKeyPlayerQueueSwipeActions);
-    CGFloat leadMargin = appleStyle ? [self leadMargin] : _margin;
-    CGFloat trailMargin = appleStyle ? [self trailMargin] : _margin;
+    CGFloat leadMargin = 0, trailMargin = 0;
+    [self applyContainerMarginsToCell:cell lead:&leadMargin trail:&trailMargin];
     content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, leadMargin, kRowPadding, appleStyle && played ? trailMargin : 8);
     // Text that large has the row to itself.
     content.image = large ? nil : SGNoSongCover();
@@ -2258,10 +2246,6 @@ static NSString *headerClearTitle(void) {
     if (SGEnabled(SGRKeyPlayerQueueDragBlur) && cell.backgroundView) {
         cell.backgroundView.backgroundColor = UIColor.clearColor;
     }
-    // Match Music.app: apply container margins directly to the cell so the reorder accessory aligns under header controls.
-    cell.insetsLayoutMarginsFromSafeArea = !appleStyle;
-    cell.preservesSuperviewLayoutMargins = !appleStyle;
-    cell.directionalLayoutMargins = appleStyle ? NSDirectionalEdgeInsetsMake(0, leadMargin, 0, trailMargin) : NSDirectionalEdgeInsetsZero;
     cell.contentConfiguration = content;
     cell.swipeMargin = leadMargin;
     NSString *trackAddress = SGURIString(track.URI);
@@ -2363,9 +2347,8 @@ static NSString *headerClearTitle(void) {
     UIImage *icon = part == SGQueuePartAutoplay ? headerAutoplayIcon() : nil;
     BOOL showAutoplay = (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable);
     BOOL showClear = (part == SGQueuePartQueued);
-    BOOL appleStyle = SGEnabled(SGRKeyPlayerQueueSwipeActions);
-    CGFloat leadMargin = appleStyle ? [self leadMargin] : _margin;
-    CGFloat trailMargin = appleStyle ? [self trailMargin] : _margin;
+    CGFloat leadMargin = 0, trailMargin = 0;
+    [self applyContainerMarginsToCell:header lead:&leadMargin trail:&trailMargin];
     __weak SGRQueueView *weakSelf = self;
     header.onClear = showClear ? ^{ [weakSelf clear]; } : nil;
     header.onAutoplay = showAutoplay ? ^(BOOL on) { [weakSelf setAutoplay:on]; } : nil;
@@ -2723,7 +2706,7 @@ static NSString *headerClearTitle(void) {
     BOOL prevLarge = UIContentSizeCategoryIsAccessibilityCategory(previous.preferredContentSizeCategory);
     BOOL currLarge = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     [_list.collectionViewLayout invalidateLayout];
-    if (prevLarge != currLarge) [_list reloadData];
+    if (prevLarge != currLarge || dirChanged) [_list reloadData];
     [self setNeedsLayout];
 }
 
