@@ -2521,8 +2521,10 @@ static NSString *headerClearTitle(void) {
         NSInteger first = [sections.firstObject integerValue] == kPlayed ? 1 : 0;
         CGFloat all = _list.contentSize.height;
         _next = first == 0 ? 0 : all;
-        if (first && first < (NSInteger)sections.count)
-            _next = CGRectGetMinY([_list layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader atIndexPath:[NSIndexPath indexPathForItem:0 inSection:first]].frame);
+        if (first && first < (NSInteger)sections.count) {
+            UICollectionViewLayoutAttributes *attrs = [_list layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader atIndexPath:[NSIndexPath indexPathForItem:0 inSection:first]];
+            if (attrs) _next = CGRectGetMinY(attrs.frame);
+        }
         CGFloat visibleH = self.bounds.size.height;
         CGFloat hiddenTail = MAX(0.0, _list.bounds.size.height - visibleH);
         CGFloat foot = MAX(kFade, visibleH - (all - _next)) + hiddenTail;
