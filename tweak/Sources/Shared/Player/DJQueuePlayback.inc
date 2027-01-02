@@ -573,17 +573,29 @@ static SPTPlayerTrack *redirectedNext(void) {
 static __weak id sForwardFor;
 static id sForward;
 
+static BOOL lineUpTheFutureFor(id reader, id player, id queue, id *forward);
+static void leaveDJ(void);
+
 static void refreshReaders(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         id player = sLastPlayer, queue = sLastQueue;
-        if (!player || !queue) { SGLog(@"queue: no queue to refresh the rows with"); return; }
         sForwardFor = nil;
-        for (id<SGQueueReader> reader in sReaders.allObjects) [reader player:player queueDidChange:queue];
+        if (player && queue) {
+            for (id<SGQueueReader> reader in sReaders.allObjects) [reader player:player queueDidChange:queue];
+        } else if (isDJSession(SGPlayerState())) {
+            sDJActive = YES;
+            restoreSession(SGPlayerState());
+            id unused = nil;
+            lineUpTheFutureFor(nil, queuePlayer(), nil, &unused);
+        } else if (sDJActive) {
+            leaveDJ();
+        }
         // What the now playing screens show of the tracks to come follows the page's rows.
         SGRetellPlayerState();
         queueAhead();
         saveSession();
         scheduleHandOver();
+        notifyDJQueueChanged();
     });
 }
 
@@ -657,9 +669,9 @@ static id queueWith(id queue, NSArray<SPTPlayerTrack *> *rows) {
     return copy;
 }
 
-static BOOL lineUpTheFutureFor(id reader, id player, id queue, id *forward);
-
 // Out of the DJ's session: nothing of it is left for the page, its cells or the player to act on.
+static NSString *sLastNotifiedDJSig;
+
 static void leaveDJ(void) {
     if (!sDJActive) return;
 
@@ -704,6 +716,9 @@ static void leaveDJ(void) {
     sPlayedContext = nil;
     for (UIView *view in sAvatarViews.allObjects) [view removeFromSuperview];
     [sAvatarViews removeAllObjects];
+    sSignature = nil;
+    sLastNotifiedDJSig = nil;
+    notifyDJQueueChanged();
     SGLog(@"queue: out of the DJ's session, the queue is Spotify's");
 }
 
@@ -734,17 +749,28 @@ static BOOL lineUpTheFuture(id reader, id player, id queue, id *forward) {
 }
 
 static BOOL lineUpTheFutureFor(id reader, id player, id queue, id *forward) {
-    if (!sReaders) sReaders = [NSHashTable weakObjectsHashTable];
-    [sReaders addObject:reader];
-    sLastPlayer = player;
-    sLastQueue = queue;
-    *forward = queue;
+    if (reader) {
+        if (!sReaders) sReaders = [NSHashTable weakObjectsHashTable];
+        [sReaders addObject:reader];
+    }
+    if (player) sLastPlayer = player;
+    if (queue) sLastQueue = queue;
+    if (forward) *forward = queue;
     SPTPlayerState *state = SGPlayerState();
+    if (!state) return NO;
     reconcilePendingCopies(state);
-    NSArray<SPTPlayerTrack *> *next = [queue valueForKey:@"nextTracks"];
+    NSArray<SPTPlayerTrack *> *next = queue ? [queue valueForKey:@"nextTracks"] : nil;
+    if (!next) {
+        NSMutableArray<SPTPlayerTrack *> *fallback = [NSMutableArray array];
+        for (SPTPlayerTrack *t in state.future) {
+            if ([SGURIString(t.URI) isEqualToString:@"spotify:delimiter"]) break;
+            if (isCoreQueued(t)) [fallback addObject:t];
+        }
+        next = fallback;
+    }
     NSString *signature = signatureOf(state, next);
     if (sCachedMerged.count && [signature isEqualToString:sSignature]) {
-        *forward = queueWith(queue, sCachedMerged);
+        if (forward && queue) *forward = queueWith(queue, sCachedMerged);
         return NO;
     }
     NSArray<SPTPlayerTrack *> *future = djFuture(state.future);
@@ -888,7 +914,13 @@ static BOOL lineUpTheFutureFor(id reader, id player, id queue, id *forward) {
         firstRows = YES;
         dispatch_async(dispatch_get_main_queue(), ^{ queueAhead(); });
     }
-    *forward = queueWith(queue, ahead.count ? merged : nil);
+    if (forward && queue) *forward = queueWith(queue, ahead.count ? merged : nil);
+    NSMutableString *djSig = [NSMutableString stringWithFormat:@"%d|%lu|", sDJActive ? 1 : 0, (unsigned long)injected.count];
+    for (SPTPlayerTrack *r in merged) [djSig appendFormat:@"%@/%@;", SGURIString(r.URI), r.UID ?: @""];
+    if (![djSig isEqualToString:sLastNotifiedDJSig]) {
+        sLastNotifiedDJSig = [djSig copy];
+        notifyDJQueueChanged();
+    }
     return NO;
 }
 

@@ -38,6 +38,7 @@
 #import "Redesigned/Lyrics/SGRSingButton.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
+#import "Shared/Navigation/Links.h"
 #import "Shared/Sing/Sing.h"
 #import "Shared/Lyrics/KaraokeLines.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -45,6 +46,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerVoice.h"
 #import "Redesigned/Theme/PlayerSkin.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Player.h"
 #import "PlayerQueue.h"
 
@@ -61,6 +63,20 @@ static const CGFloat kLyricsEnterScale = 0.96;
 static const NSTimeInterval kLyricsIn = 0.3, kLyricsInDelay = 0.12, kLyricsOut = 0.16;
 // A video is gone before the title arrives over it, and comes back once the lines have left.
 static const NSTimeInterval kVideoOut = 0.2, kVideoIn = 0.35, kVideoInDelay = 0.1;
+static const CGFloat kStageSwitchScale = 0.91;
+static const NSTimeInterval kStageSwitchOut = 0.15;
+static const NSTimeInterval kStageSwitchInFade = 0.16;
+static const NSTimeInterval kStageSwitchInDelay = 0.095;
+static const NSTimeInterval kStageSwitchLinesDelay = 0.115;
+
+// Lyrics -> Queue measurements from Apple Music 60fps reference: outgoing lyrics exit over 0.16s
+// down to 0.92x; incoming queue emerges almost immediately (+0.015s) crossing 50/50 at ~83ms,
+// scaling around its own stage center from 0.92x -> 1.0x (0.15s fade, 0.28s spring).
+static const CGFloat kLyricsToQueueScale = 0.92;
+static const NSTimeInterval kLyricsToQueueOut = 0.16;
+static const NSTimeInterval kLyricsToQueueInDelay = 0.015;
+static const NSTimeInterval kLyricsToQueueInFade = 0.15;
+static const NSTimeInterval kLyricsToQueueInSpring = 0.28;
 // A track that changes while the lines are up has this long to bring its own before they are put away. A
 // look for them still running then is waited out: on a slow connection the sources can take up to 20 s
 // (LyricsSources.m), with a Musixmatch token fetched first the first time.
@@ -85,6 +101,8 @@ static __weak UIViewController *sg_header;
 static __weak UIView *sg_titleElement;      // the arranged element view holding the title and the artist
 static __weak UIViewController *sg_player;  // NowPlayingViewController, whose units the controls are
 static BOOL sg_alone;                       // the lines have the player to themselves
+static BOOL sg_queueControlsHidden;         // bottom playback controls tucked away while dragging a queue row
+static UIViewPropertyAnimator *sg_queueControlsAnim;
 static BOOL sg_touching;                    // a finger is on the player, which holds the clock (SGRPlayerTouchWatcher)
 static NSTimer *sg_rest;
 static __weak UIGestureRecognizer *sg_wake; // on the player, on while alone: the tap that brings the controls back
@@ -92,6 +110,9 @@ static BOOL sg_thumbKeptHidden;             // hidden by PlayerMorph while a sta
 static BOOL sg_playerVisible;               // YES while the player view controller is presented on screen
 static BOOL sg_closedLeaving;               // the lines were put away as the player began to leave
 static BOOL sg_returns;                     // the DJ's words put the lines away: they come back with the song (bringBack)
+static CFTimeInterval sg_openQueuePendingUntil;
+static CFTimeInterval sg_openQueueRetryAfter;
+static BOOL sg_reopenQueueAfterDismiss;
 
 SGRLyricsHide SGRLyricsHideMode(void) {
     NSInteger stored = SGInt(SGRKeyLyricsAutoHide, -1);
@@ -108,11 +129,20 @@ static BOOL keepsLyricsOnMinimize(void) {
     return SGHidden(SGRKeyLyricsKeepOnMinimize);
 }
 
+static BOOL keepsQueueOnMinimize(void) {
+    return SGHidden(SGRKeyQueueKeepOnMinimize);
+}
+
+static BOOL keepsStageOnMinimize(void) {
+    return sg_queue ? keepsQueueOnMinimize() : keepsLyricsOnMinimize();
+}
+
 #pragma mark - the overlay
 
 // The thumbnail and the lines, side by side under one view so the lines' own view has no sibling of
 // ours to hide: SGRKaraokeView takes the whole of whatever it is put in and dims what is next to it.
 static void setOpen(BOOL open, BOOL animated);
+static void consumePendingOpenQueue(void);
 
 @interface SGRPlayerLyricsOverlay : UIView
 @property (nonatomic, readonly) UIView *thumb;       // the cover, at full size, moved by its transform
@@ -120,6 +150,8 @@ static void setOpen(BOOL open, BOOL animated);
 @property (nonatomic, readonly) UIView *stage;       // holds the lines' view or the queue's
 @property (nonatomic, readonly) SGRKaraokeView *lyrics;
 @property (nonatomic, readonly) SGRQueueView *queue;
+@property (nonatomic, readonly) SGRKaraokeView *existingLyrics;
+@property (nonatomic, readonly) SGRQueueView *existingQueue;
 - (void)dropQueue;
 @property (nonatomic) BOOL looking;                  // says that the lines are being looked for, where they will be
 - (void)hideCoverList:(UIView *)list;
@@ -243,6 +275,9 @@ static void setOpen(BOOL open, BOOL animated);
 // Made on the first tap and kept afterward: it measures the song for its width before it can place a
 // line, so a view built again on every tap would show nothing for the first frames. Out of the window
 // it costs nothing -- its display link only runs while it is in one.
+- (SGRKaraokeView *)existingLyrics { return _lyrics; }
+- (SGRQueueView *)existingQueue { return _queue; }
+
 - (SGRKaraokeView *)lyrics {
     if (!_lyrics) {
         _lyrics = [[SGRKaraokeView alloc] initWithFrame:_stage.bounds];
@@ -251,24 +286,27 @@ static void setOpen(BOOL open, BOOL animated);
         _lyrics.keepsSing = YES;
         _lyrics.pausesWhenPlayerClosed = YES;
     }
-    [self dropQueue];
     if (_lyrics.superview != _stage) [_stage addSubview:_lyrics];
     _lyrics.frame = _stage.bounds;
     return _lyrics;
 }
 
-// Made each time it opens and let go as it closes, so it costs nothing in between.
+// Kept as a direct child of SGRPlayerLyricsOverlay (outside _stage) because SGRKaraokeView
+// hides all siblings inside its superview (_stage) whenever it lays out.
 - (SGRQueueView *)queue {
     if (!_queue) {
-        _queue = [[SGRQueueView alloc] initWithFrame:_stage.bounds];
-        _queue.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [_lyrics removeFromSuperview];
-        [_stage addSubview:_queue];
+        CGRect initial = CGRectIsEmpty(_stage.bounds) ? self.bounds : CGRectMake(_stage.center.x - _stage.bounds.size.width * 0.5, _stage.center.y - _stage.bounds.size.height * 0.5, _stage.bounds.size.width, _stage.bounds.size.height);
+        _queue = [[SGRQueueView alloc] initWithFrame:initial];
+        _queue.layer.anchorPoint = CGPointMake(0.5, 0.0);
+        _queue.center = CGPointMake(CGRectGetMidX(initial), CGRectGetMinY(initial));
     }
+    if (_queue.superview != self) [self insertSubview:_queue belowSubview:_thumb];
     return _queue;
 }
 
+
 - (void)dropQueue {
+    [_queue.layer removeAllAnimations];
     [_queue removeFromSuperview];
     _queue = nil;
 }
@@ -353,7 +391,7 @@ static UIView *coverList(UIView *host, SGRLyricsLayout l) {
     return l.words ?: l.small ? listIn(host) : SGRPlayerCoverList();
 }
 
-static SGRLyricsLayout layoutIn(UIView *host) {
+static SGRLyricsLayout layoutForMode(UIView *host, BOOL queue) {
     SGRLyricsLayout l = {0};
     UIView *info = sg_info.viewIfLoaded, *duration = sg_duration.viewIfLoaded, *title = sg_titleElement;
     if (!host || host.bounds.size.height < kLivingHeight || !info || !duration) return l;
@@ -374,7 +412,7 @@ static SGRLyricsLayout layoutIn(UIView *host) {
     // column, so the band began at its top and the thumbnail and title covered the header's buttons.
     UIView *header = sg_header.viewIfLoaded;
     CGFloat bandTop = CGRectGetMinY(area);
-    if (header.window == host.window) bandTop = MAX(bandTop, CGRectGetMaxY(untransformed(header, host)));
+    if (header.window && header.window == host.window) bandTop = MAX(bandTop, CGRectGetMaxY(untransformed(header, host)));
     l.thumb = CGRectMake(leading, bandTop + kThumbTop, kThumbSide, kThumbSide);
     if (l.words) {
         // As large as a song's, so that shrinking it leaves the thumbnail the same shadow and corners.
@@ -389,12 +427,40 @@ static SGRLyricsLayout layoutIn(UIView *host) {
                                          : CGRectGetMaxX(l.thumb) + kThumbGap - CGRectGetMinX(untransformed(title, host));
     CGFloat lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + kLyricsTop;
     // The queue's heading comes with room of its own, and the row is taller than what is in it.
-    if (sg_queue && title) lines = MAX(CGRectGetMaxY(l.thumb), CGRectGetMidY(l.thumb) + title.bounds.size.height / 2) + SGRGrid;
+    if (queue && title) lines = MAX(CGRectGetMaxY(l.thumb), CGRectGetMidY(l.thumb) + title.bounds.size.height / 2) + SGRGrid;
     // The title row's width: all of a phone's, and the column in the middle of an iPad's full screen player.
-    l.stage = CGRectMake(CGRectGetMinX(row), lines, row.size.width, CGRectGetMinY(bar) - kLyricsBottom - lines);
+    CGFloat stageBottom = (queue && sg_queueControlsHidden) ? host.bounds.size.height : (CGRectGetMinY(bar) - kLyricsBottom);
+    l.stage = CGRectMake(CGRectGetMinX(row), lines, row.size.width, MAX(0.0, stageBottom - lines));
     l.anchor = lines + SGKaraokeAnchorIn(l.stage.size.height);
     l.ok = l.stage.size.height > kLivingHeight / 2 && l.lift < 0;
     return l;
+}
+
+static SGRLyricsLayout layoutIn(UIView *host) {
+    return layoutForMode(host, sg_queue);
+}
+
+static CGAffineTransform queueScaleTransform(CGFloat scale, CGFloat height, CGFloat centerOffsetY) {
+    // q.layer.anchorPoint is (0.5, 0.0), so translate by half-height to scale around its visual center.
+    CGFloat ty = (height * 0.5 + centerOffsetY) * (1.0 - scale);
+    return CGAffineTransformMake(scale, 0.0, 0.0, scale, 0.0, ty);
+}
+
+static CGAffineTransform queueStageScaleTransform(SGRLyricsLayout queueL, SGRLyricsLayout lyricsL) {
+    if (!queueL.ok || !lyricsL.ok) {
+        return queueScaleTransform(kStageSwitchScale, queueL.ok ? queueL.stage.size.height : 0.0, 0.0);
+    }
+    CGFloat centerOffsetY = CGRectGetMidY(lyricsL.stage) - CGRectGetMidY(queueL.stage);
+    return queueScaleTransform(kStageSwitchScale, queueL.stage.size.height, centerOffsetY);
+}
+
+static void applyQueueStage(SGRQueueView *q, SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout l) {
+    CGRect qStage = [overlay convertRect:l.stage fromView:host];
+    // q.layer.anchorPoint is (0.5, 0.0) so center is the fixed top-center edge while height grows/shrinks downward.
+    CGPoint qTopMid = CGPointMake(CGRectGetMidX(qStage), CGRectGetMinY(qStage));
+    if (!CGSizeEqualToSize(q.bounds.size, qStage.size)) q.bounds = (CGRect){CGPointZero, qStage.size};
+    if (hypot(q.center.x - qTopMid.x, q.center.y - qTopMid.y) > 0.25) q.center = qTopMid;
+    q.margin = MAX(0.0, round(MIN(CGRectGetMinX(l.thumb) - CGRectGetMinX(l.stage), CGRectGetMaxX(l.stage) - CGRectGetMaxX(l.thumb))));
 }
 
 #pragma mark - the title row
@@ -537,7 +603,7 @@ static void setAlone(BOOL alone, BOOL animated);
 // The lines or the queue in the stage, one of them at a time.
 static void fillStage(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
     if (sg_queue) {
-        overlay.queue.margin = round(MIN(CGRectGetMinX(l.thumb) - CGRectGetMinX(l.stage), CGRectGetMaxX(l.stage) - CGRectGetMaxX(l.thumb)));
+        (void)overlay.queue;
         return;
     }
     overlay.lyrics.anchor = l.anchor - CGRectGetMinY(l.stage);
@@ -555,8 +621,12 @@ static void fillStage(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
 // runs while it is up leaves it exactly where the eye has it: the two are worked out from one
 // measurement. Bounds and a center, not a frame, since both views can be under a transform.
 static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout l) {
-    overlay.frame = CGRectUnion(l.cover, CGRectUnion(l.thumb, l.stage));
-    CGRect cover = [overlay convertRect:l.cover fromView:host], stage = [overlay convertRect:l.stage fromView:host];
+    SGRLyricsLayout lyricsL = layoutForMode(host, NO);
+    SGRLyricsLayout queueL = layoutForMode(host, YES);
+    CGRect unionStage = (!sg_alone && lyricsL.ok && queueL.ok) ? CGRectUnion(lyricsL.stage, queueL.stage) : l.stage;
+    overlay.frame = CGRectUnion(l.cover, CGRectUnion(l.thumb, unionStage));
+    CGRect cover = [overlay convertRect:l.cover fromView:host];
+    CGRect stage = [overlay convertRect:(sg_alone || !lyricsL.ok) ? l.stage : lyricsL.stage fromView:host];
     overlay.thumb.bounds = (CGRect){CGPointZero, cover.size};
     overlay.thumb.center = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
     overlay.cover.frame = overlay.thumb.bounds;
@@ -569,6 +639,10 @@ static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout
     overlay.stage.bounds = (CGRect){CGPointZero, stage.size};
     overlay.stage.center = CGPointMake(CGRectGetMidX(stage), CGRectGetMidY(stage));
     fillStage(overlay, l);
+    if (overlay.existingQueue && (queueL.ok || sg_queue)) {
+        applyQueueStage(overlay.existingQueue, overlay, host, queueL.ok ? queueL : l);
+    }
+    if (overlay.subviews.lastObject != overlay.thumb) [overlay bringSubviewToFront:overlay.thumb];
 }
 
 // Where the thumbnail's view has to go to land on `l.thumb`, as a transform about its own center: the
@@ -638,9 +712,11 @@ static NSArray<UIView *> *fadingViews(void) {
         UIResponder *owner = view.nextResponder;
         if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
         if (view == info) return;
-        NSString *name = NSStringFromClass(owner.class);
         for (NSString *unit in names) {
-            if ([name hasSuffix:unit] && !view.hidden && view.alpha > 0.01) [views addObject:view];
+            if (SGClassEndsWith(owner.class, unit)) {
+                if (!view.hidden && view.alpha > 0.01) [views addObject:view];
+                break;
+            }
         }
     });
     return views;
@@ -677,6 +753,182 @@ static void fadeControls(BOOL faded) {
         // A pass of the rows that came meanwhile (a chip with the next song) found no controls to place.
         [SGRFindByIdentifier(sg_host, @"npv.bottomStackView", &kStackKey) setNeedsLayout];
     }
+}
+
+#pragma mark - Queue drag-to-reorder hides bottom playback controls
+
+static NSHashTable<UIView *> *sg_queueControlsFaded;
+static NSMapTable<UIView *, NSValue *> *sg_queueControlsTransforms;
+static NSUInteger sg_queueControlsGen;
+static const CGFloat kQueueControlsSlideY = 80.0;
+
+static NSArray<UIView *> *queueBottomControlViews(void) {
+    UIView *floating = sg_floating.viewIfLoaded, *info = sg_info.viewIfLoaded;
+    UIView *header = sg_header.viewIfLoaded, *titleEl = sg_titleElement;
+    CGRect infoFrame = (sg_host && info && info.window && info.window == sg_host.window) ? untransformed(info, sg_host) : CGRectNull;
+    BOOL hasInfoTop = !CGRectIsNull(infoFrame) && !CGRectIsEmpty(infoFrame);
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    UIView *stack = SGRFindByIdentifier(sg_host, @"npv.bottomStackView", &kStackKey);
+    if (stack) {
+        NSArray<UIView *> *arranged = [stack isKindOfClass:UIStackView.class] ? ((UIStackView *)stack).arrangedSubviews : nil;
+        for (UIView *view in stack.subviews) {
+            // SGRVolumeRow is placed as a non-arranged subview of npv.bottomStackView (PlayerVolume.m).
+            if (arranged && ![arranged containsObject:view] && !SGClassNamed(view.class, @"SGRVolumeRow")) continue;
+            if (view == floating || [floating isDescendantOfView:view]) continue;
+            if (view == info || [info isDescendantOfView:view]) continue;
+            if (view == header || [header isDescendantOfView:view]) continue;
+            if (view == titleEl || [titleEl isDescendantOfView:view]) continue;
+            if (hasInfoTop && view.window == sg_host.window && CGRectGetMinY(untransformed(view, sg_host)) < CGRectGetMinY(infoFrame) - 1.0) continue;
+            if ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01)) [views addObject:view];
+        }
+        return views;
+    }
+    static NSArray<NSString *> *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @[@"DurationElementUnit", @"PlaybackControlsElementsUnit", @"FooterElementsUnit"];
+    });
+    SGForEachView(sg_host, ^(UIView *view) {
+        UIResponder *owner = view.nextResponder;
+        if (![owner isKindOfClass:UIViewController.class] || ((UIViewController *)owner).viewIfLoaded != view) return;
+        if (view == info || view == floating || view == header) return;
+        if ([floating isDescendantOfView:view] || [header isDescendantOfView:view]) return;
+        for (NSString *unit in names) {
+            if (SGClassEndsWith(owner.class, unit)) {
+                if ([sg_queueControlsFaded containsObject:view] || (!view.hidden && view.alpha > 0.01)) [views addObject:view];
+                break;
+            }
+        }
+    });
+    return views;
+}
+
+static void ensureQueueControlsTables(void) {
+    if (!sg_queueControlsFaded) sg_queueControlsFaded = [NSHashTable weakObjectsHashTable];
+    if (!sg_queueControlsTransforms) sg_queueControlsTransforms = [NSMapTable weakToStrongObjectsMapTable];
+}
+
+static NSArray<UIView *> *captureQueueControlsForHide(void) {
+    ensureQueueControlsTables();
+    NSArray<UIView *> *targets = queueBottomControlViews();
+    for (UIView *view in targets) {
+        if (![sg_queueControlsTransforms objectForKey:view]) {
+            [sg_queueControlsTransforms setObject:[NSValue valueWithCGAffineTransform:view.transform] forKey:view];
+        }
+        [sg_queueControlsFaded addObject:view];
+    }
+    return targets;
+}
+
+static void applyQueueControlsAlpha(BOOL hidden, NSArray<UIView *> *targets) {
+    for (UIView *view in targets) {
+        view.alpha = hidden ? 0.0 : 1.0;
+    }
+}
+
+static void applyQueueControlsTransform(BOOL hidden, BOOL reduceMotion, NSArray<UIView *> *targets) {
+    if (hidden && reduceMotion) return;
+    for (UIView *view in targets) {
+        NSValue *saved = [sg_queueControlsTransforms objectForKey:view];
+        CGAffineTransform base = saved ? saved.CGAffineTransformValue : CGAffineTransformIdentity;
+        view.transform = hidden ? CGAffineTransformTranslate(base, 0.0, kQueueControlsSlideY) : base;
+    }
+}
+
+BOOL SGRPlayerQueueControlsHidden(void) {
+    return sg_queueControlsHidden || sg_queueControlsAnim != nil;
+}
+
+static void stopQueueControlsAnimator(void) {
+    if (!sg_queueControlsAnim) return;
+    [sg_queueControlsAnim stopAnimation:YES];
+    sg_queueControlsAnim = nil;
+}
+
+static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
+    UIView *host = sg_host;
+    if (hidden == sg_queueControlsHidden && (animated || !sg_queueControlsAnim)) return;
+    if (hidden && (!host || !SGRPlayerQueueOpen() || sg_moving || !SGEnabled(SGRKeyPlayerQueueDragHideControls))) return;
+    sg_queueControlsHidden = hidden;
+    NSUInteger gen = ++sg_queueControlsGen;
+    BOOL reduceMotion = SGRReduceMotion();
+    NSArray<UIView *> *targets = hidden ? captureQueueControlsForHide() : sg_queueControlsFaded.allObjects;
+
+    stopQueueControlsAnimator();
+
+    SGRPlayerLyricsOverlay *overlay = host ? objc_getAssociatedObject(host, &kOverlayKey) : nil;
+    SGRLyricsLayout l = (host && SGRPlayerQueueOpen()) ? layoutIn(host) : (SGRLyricsLayout){0};
+    if (hidden && overlay.superview && l.ok) {
+        [UIView performWithoutAnimation:^{
+            overlay.frame = CGRectUnion(overlay.frame, l.stage);
+        }];
+    }
+
+    // Critically damped springs: smooth hide and brisk return on drop without an overdamped ~0.8s tail.
+    const CGFloat springMass = 1.0;
+    const CGFloat springStiffness = hidden ? 450.0 : 520.0;
+    const CGFloat springDamping = hidden ? 42.4 : 45.6;
+
+    void (^resizeQueue)(BOOL withMaskSpring) = ^(BOOL withMaskSpring) {
+        SGRQueueView *queue = overlay.existingQueue;
+        if (!queue || !overlay.superview || !l.ok) return;
+        applyQueueStage(queue, overlay, host, l);
+        if (withMaskSpring) {
+            [queue animateBottomFadeMaskOnNextLayoutWithMass:springMass stiffness:springStiffness damping:springDamping];
+        }
+        [queue layoutIfNeeded];
+    };
+    void (^cleanup)(void) = ^{
+        if (!sg_queueControlsHidden && !sg_queueControlsAnim && gen == sg_queueControlsGen) {
+            [sg_queueControlsFaded removeAllObjects];
+            [sg_queueControlsTransforms removeAllObjects];
+            if (sg_host && overlay.superview && SGRPlayerQueueOpen() && !sg_moving) {
+                SGRLyricsLayout current = layoutIn(sg_host);
+                if (current.ok) place(overlay, sg_host, current);
+            }
+            [SGRFindByIdentifier(sg_host, @"npv.bottomStackView", &kStackKey) setNeedsLayout];
+            [overlay.existingQueue setNeedsLayout];
+        }
+    };
+
+    if (!animated) {
+        [UIView performWithoutAnimation:^{
+            applyQueueControlsAlpha(hidden, targets);
+            applyQueueControlsTransform(hidden, reduceMotion, targets);
+            resizeQueue(NO);
+        }];
+        cleanup();
+        return;
+    }
+
+    UIViewPropertyAnimator *anim = nil;
+    if (reduceMotion) {
+        [UIView performWithoutAnimation:^{
+            applyQueueControlsTransform(hidden, YES, targets);
+            resizeQueue(NO);
+        }];
+        anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.18 curve:UIViewAnimationCurveEaseOut animations:^{
+            applyQueueControlsAlpha(hidden, targets);
+        }];
+    } else {
+        UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:springMass stiffness:springStiffness damping:springDamping initialVelocity:CGVectorMake(0.0, 0.0)];
+        anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:spring];
+        [anim addAnimations:^{
+            applyQueueControlsTransform(hidden, NO, targets);
+            applyQueueControlsAlpha(hidden, targets);
+            resizeQueue(YES);
+        }];
+    }
+    [anim addCompletion:^(__unused UIViewAnimatingPosition pos) {
+        if (gen == sg_queueControlsGen) sg_queueControlsAnim = nil;
+        cleanup();
+    }];
+    sg_queueControlsAnim = anim;
+    [anim startAnimation];
+}
+
+void SGRPlayerSetQueueControlsHidden(BOOL hidden, BOOL animated) {
+    setQueueControlsHidden(hidden, animated);
 }
 
 // Where the lines go on their own: the whole safe area, kLyricsBottom in at both ends, over everything that
@@ -886,6 +1138,7 @@ static void setOpen(BOOL open, BOOL animated) {
         SGLog(@"redesign player: the lyrics were asked for before the player laid out");
         return;
     }
+    if (!open && SGRPlayerQueueControlsHidden()) setQueueControlsHidden(NO, NO);
     SGRLyricsLayout l = layoutIn(host);
     if (open && !l.ok) {
         SGLog(@"redesign player: the lyrics have nowhere to go (stage %.0fx%.0f, lift %.0f)", l.stage.size.width, l.stage.size.height, l.lift);
@@ -912,7 +1165,9 @@ static void setOpen(BOOL open, BOOL animated) {
             [overlay dropQueue];
             [overlay.thumb.layer removeAllAnimations];
             [overlay.stage.layer removeAllAnimations];
+            overlay.stage.transform = CGAffineTransformIdentity;
             overlay.stage.alpha = 0;   // where the next opening's fade starts from, which reads the layer as it was last drawn
+            sg_thumbKeptHidden = NO;
             placeTitleRow((SGRLyricsLayout){0});
             sg_floating.viewIfLoaded.alpha = 1;
         }];
@@ -937,8 +1192,29 @@ static void setOpen(BOOL open, BOOL animated) {
     if (open) {
         // Offline no artwork may ever be read: the thumbnail is then Spotify's cover as it is drawn, its placeholder too.
         overlay.cover.image = thumbPicture(l.small) ?: SGRPlayerCoverPicture();
-        overlay.stage.alpha = 0;
-        overlay.stage.transform = entering;
+        if (sg_queue) {
+            SGRQueueView *q = overlay.queue;
+            [UIView performWithoutAnimation:^{
+                overlay.stage.hidden = YES;
+                overlay.stage.alpha = 0;
+                q.hidden = NO;
+                q.alpha = 0;
+                q.transform = CGAffineTransformIdentity;
+                [q layoutIfNeeded];
+                q.transform = entering;
+            }];
+        } else {
+            if (overlay.existingQueue) {
+                overlay.existingQueue.hidden = YES;
+                overlay.existingQueue.alpha = 0;
+            }
+            overlay.stage.hidden = NO;
+            overlay.stage.alpha = 0;
+            overlay.stage.transform = entering;
+            overlay.lyrics.hidden = NO;
+            overlay.lyrics.alpha = 1;
+            [overlay.lyrics resetQueueSwitchEntrance];
+        }
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -962,8 +1238,13 @@ static void setOpen(BOOL open, BOOL animated) {
         sg_floating.viewIfLoaded.alpha = open ? 0 : 1;
     };
     void (^show)(void) = ^{
-        overlay.stage.alpha = open ? 1 : 0;
-        overlay.stage.transform = open ? CGAffineTransformIdentity : entering;
+        overlay.stage.alpha = (!sg_queue && open) ? 1 : 0;
+        overlay.stage.transform = (!sg_queue && open) ? CGAffineTransformIdentity : entering;
+        SGRQueueView *q = overlay.existingQueue;
+        if (q && (sg_queue || !open)) {
+            q.alpha = (sg_queue && open) ? 1 : 0;
+            q.transform = (sg_queue && open) ? CGAffineTransformIdentity : entering;
+        }
     };
     void (^look)(void) = ^{
         if (open) [overlay hideCoverList:video];
@@ -972,6 +1253,9 @@ static void setOpen(BOOL open, BOOL animated) {
     void (^settled)(BOOL) = ^(BOOL finished) {
         if (sg_lyricsTransition != transition) return;
         sg_moving = NO;
+        if (sg_openQueuePendingUntil > 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{ consumePendingOpenQueue(); });
+        }
         // The video, its chip and the small cover, or the transcript, have left VoiceOver's reach, or are back in it.
         if (video) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
         if (open) return;
@@ -1013,38 +1297,275 @@ static void setOpen(BOOL open, BOOL animated) {
           -l.lift, l.shift, l.stage.size.width, l.stage.size.height);
 }
 
-// The lines in the queue's place, or the queue in theirs: the cover stays the thumbnail.
-static void swap(void) {
+static BOOL canRedirectLegacyQueue(void) {
+    if (!SGEnabled(SGRKeyPlayerQueue)) return NO;
+    if (sg_host && SGRCoveredByWindow(sg_host)) return NO;
+    return SGRPlayerQueueFits();
+}
+
+// The lines in the queue's place, or the queue in theirs: Apple Music 60fps reference cross-switch.
+static void swap(BOOL animated) {
     UIView *host = sg_host;
-    SGRLyricsLayout l = layoutIn(host);
+    if (!host) return;
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
-    if (!l.ok || !overlay.superview) return;
-    setAlone(NO, YES);
-    sg_queue = !sg_queue;
-    l = layoutIn(host);
-    [UIView transitionWithView:overlay.stage duration:kLyricsIn options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-                    animations:^{ place(overlay, host, l); } completion:nil];
-    tellLooking();
+    if (!overlay.superview) return;
+    if (SGRPlayerQueueControlsHidden()) setQueueControlsHidden(NO, NO);
+    SGRLyricsLayout lyricsL = layoutForMode(host, NO);
+    SGRLyricsLayout queueL = layoutForMode(host, YES);
+    if (!lyricsL.ok || !queueL.ok) return;
+    if (sg_alone) setAlone(NO, animated);
+    BOOL toQueue = !sg_queue;
+    sg_queue = toQueue;
+    sg_moving = animated;
+    NSUInteger transitionID = ++sg_lyricsTransition;
     syncAwake();
     SGRPlayerLyricsChanged();
-    restartRest();
+    tellLooking();
+
+    // Capture visibility before place() because fillStage() creates overlay.queue with hidden=NO, alpha=1.0.
+    BOOL freshQueue = !overlay.existingQueue || overlay.existingQueue.hidden || overlay.existingQueue.alpha < 0.01;
+    BOOL freshLyrics = overlay.stage.hidden || overlay.stage.alpha < 0.01;
+    BOOL reduceMotion = SGRReduceMotion();
+    SGRLyricsLayout newL = toQueue ? queueL : lyricsL;
+
+    UIViewAnimationOptions liveOpts = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+    typedef void (^SGRSwitchStep)(BOOL);
+    SGRSwitchStep (^joinAfter)(NSInteger, SGRSwitchStep) = ^SGRSwitchStep(NSInteger count, SGRSwitchStep completion) {
+        __block NSInteger remaining = count;
+        return ^(BOOL finished) { if (--remaining == 0) completion(finished); };
+    };
+
+    if (toQueue) {
+        // Lyrics -> Queue: outgoing lyrics scale down to 0.92x (0.16s); queue enters at +0.015s (0.15s fade, 0.28s spring).
+        __block SGRQueueView *q = nil;
+        CGAffineTransform lyricsToQueueScale = CGAffineTransformMakeScale(kLyricsToQueueScale, kLyricsToQueueScale);
+
+        [UIView performWithoutAnimation:^{
+            place(overlay, host, newL);
+            q = overlay.queue;
+            overlay.stage.hidden = NO;
+            q.hidden = NO;
+            if (freshQueue) {
+                q.alpha = 0.0;
+                q.transform = CGAffineTransformIdentity;
+                [q layoutIfNeeded];
+                if (!reduceMotion) q.transform = queueScaleTransform(kLyricsToQueueScale, q.bounds.size.height, 0.0);
+            }
+        }];
+
+        void (^fadeOutLyrics)(void) = ^{
+            overlay.stage.alpha = 0.0;
+            if (!reduceMotion) overlay.stage.transform = lyricsToQueueScale;
+        };
+        void (^fadeInQueue)(void) = ^{ q.alpha = 1.0; };
+        void (^done)(BOOL) = ^(BOOL finished) {
+            if (transitionID != sg_lyricsTransition) return;
+            sg_moving = NO;
+            if (!sg_queue) return;
+            overlay.stage.hidden = YES;
+            overlay.stage.alpha = 0.0;
+            overlay.stage.transform = CGAffineTransformIdentity;
+            if (overlay.existingLyrics) {
+                overlay.existingLyrics.hidden = YES;
+                overlay.existingLyrics.alpha = 1.0;
+                [overlay.existingLyrics resetQueueSwitchEntrance];
+            }
+            q.hidden = NO;
+            q.alpha = 1.0;
+            q.transform = CGAffineTransformIdentity;
+        };
+
+        if (!animated) {
+            done(YES);
+        } else if (reduceMotion) {
+            void (^stepDone)(BOOL) = joinAfter(2, done);
+            [UIView animateWithDuration:0.14 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeOutLyrics completion:stepDone];
+            [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeInQueue completion:stepDone];
+        } else {
+            void (^stepDone)(BOOL) = joinAfter(3, done);
+            [UIView animateWithDuration:kLyricsToQueueOut delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeOutLyrics completion:stepDone];
+            [UIView animateWithDuration:kLyricsToQueueInFade delay:kLyricsToQueueInDelay options:UIViewAnimationOptionCurveEaseOut | liveOpts animations:fadeInQueue completion:stepDone];
+            [UIView animateWithDuration:kLyricsToQueueInSpring delay:kLyricsToQueueInDelay usingSpringWithDamping:0.92 initialSpringVelocity:0.0
+                                options:liveOpts animations:^{ q.transform = CGAffineTransformIdentity; } completion:stepDone];
+        }
+        [sg_rest invalidate];
+        sg_rest = nil;
+        return;
+    }
+
+    // Queue -> Lyrics: outgoing queue fades/scales to 0.91x (0.15s); lyrics stage fades in (+0.095s) and lines enter (+0.115s).
+    SGRQueueView *q = overlay.existingQueue;
+    CGAffineTransform queueOutTransform = queueStageScaleTransform(queueL, lyricsL);
+    [UIView performWithoutAnimation:^{
+        place(overlay, host, newL);
+        overlay.stage.hidden = NO;
+        if (freshLyrics) {
+            overlay.stage.alpha = 0.0;
+            overlay.stage.transform = CGAffineTransformIdentity;
+        }
+        overlay.lyrics.hidden = NO;
+        overlay.lyrics.alpha = 1.0;
+        overlay.lyrics.frame = overlay.stage.bounds;
+        [overlay.lyrics layoutIfNeeded];
+        if (!animated) {
+            [overlay.lyrics resetQueueSwitchEntrance];
+        } else if (freshLyrics) {
+            if (reduceMotion) [overlay.lyrics resetQueueSwitchEntrance];
+            else [overlay.lyrics prepareForQueueSwitchEntrance];
+        }
+    }];
+
+    void (^fadeOutQueue)(void) = ^{
+        if (!q) return;
+        q.alpha = 0.0;
+        if (!reduceMotion) q.transform = queueOutTransform;
+    };
+    void (^fadeInLyrics)(void) = ^{
+        overlay.stage.alpha = 1.0;
+        overlay.stage.transform = CGAffineTransformIdentity;
+    };
+    void (^done)(BOOL) = ^(BOOL finished) {
+        if (transitionID != sg_lyricsTransition) return;
+        sg_moving = NO;
+        overlay.stage.hidden = NO;
+        overlay.stage.alpha = 1.0;
+        overlay.stage.transform = CGAffineTransformIdentity;
+        [overlay.lyrics resetQueueSwitchEntrance];
+        if (!sg_queue && q) {
+            q.hidden = YES;
+            q.alpha = 0.0;
+            q.transform = CGAffineTransformIdentity;
+            [overlay dropQueue];
+        }
+        restartRest();
+    };
+
+    if (!animated) {
+        done(YES);
+    } else if (reduceMotion) {
+        void (^stepDone)(BOOL) = joinAfter(2, done);
+        [UIView animateWithDuration:0.14 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeOutQueue completion:stepDone];
+        [UIView animateWithDuration:0.18 delay:0.04 options:UIViewAnimationOptionCurveEaseInOut | liveOpts animations:fadeInLyrics completion:stepDone];
+    } else {
+        void (^stepDone)(BOOL) = joinAfter(3, done);
+        [UIView animateWithDuration:kStageSwitchOut delay:0.0 options:UIViewAnimationOptionCurveEaseIn | liveOpts animations:fadeOutQueue completion:stepDone];
+        [UIView animateWithDuration:kStageSwitchInFade delay:kStageSwitchInDelay options:UIViewAnimationOptionCurveEaseOut | liveOpts animations:fadeInLyrics completion:stepDone];
+        [overlay.lyrics animateQueueSwitchEntranceWithDelay:kStageSwitchLinesDelay completion:stepDone];
+    }
 }
 
 void SGRPlayerToggleLyrics(void) {
     BOOL closes = SGRPlayerLyricsOpen();
     if (!closes && !SGRPlayerLyricsAvailable() && !SGRPlayerLyricsComing()) return;
-    if (SGRPlayerQueueOpen()) { swap(); return; }
+    if (SGRPlayerQueueOpen()) { swap(YES); return; }
     if (!closes) sg_queue = NO;
     setOpen(!closes, YES);
 }
 
 BOOL SGRPlayerToggleQueue(void) {
     if (SGRPlayerQueueOpen()) { setOpen(NO, YES); return YES; }
-    if (!SGRPlayerQueueFits() || !layoutIn(sg_host).ok) return NO;
-    if (sg_open) { swap(); return YES; }
+    if (!SGRPlayerQueueFits() || !layoutForMode(sg_host, YES).ok) return NO;
+    if (sg_open) { swap(YES); return YES; }
     sg_queue = YES;
     setOpen(YES, YES);
     return YES;
+}
+
+static const CFTimeInterval kOpenQueueTimeout = 2.5;
+
+static void clearPendingOpenQueue(void) {
+    sg_openQueuePendingUntil = 0;
+    sg_openQueueRetryAfter = 0;
+}
+
+static BOOL pendingQueueWanted(void) {
+    if (sg_openQueuePendingUntil <= 0) return NO;
+    if (CACurrentMediaTime() > sg_openQueuePendingUntil || !SGRPlayerQueueFits()) {
+        clearPendingOpenQueue();
+        return NO;
+    }
+    return YES;
+}
+
+BOOL SGRPlayerQueueOpening(void) {
+    return SGRPlayerQueueOpen() || pendingQueueWanted();
+}
+
+static void openQueueNow(BOOL animated) {
+    if (SGRPlayerQueueOpen()) return;
+    if (sg_open) {
+        swap(animated);
+        return;
+    }
+    sg_queue = YES;
+    setOpen(YES, animated);
+}
+
+static void consumePendingOpenQueue(void) {
+    if (!pendingQueueWanted()) return;
+    if (SGRPlayerQueueOpen()) {
+        clearPendingOpenQueue();
+        return;
+    }
+    UIView *host = sg_host;
+    BOOL attached = host && (host.window != nil || host.superview != nil || sg_player.isBeingPresented);
+    if (!attached || host.bounds.size.height < kLivingHeight || sg_moving) return;
+    if (!layoutForMode(host, YES).ok) return;
+    clearPendingOpenQueue();
+    openQueueNow(NO);
+}
+
+void SGRPlayerLyricsCoverLaidOut(void) {
+    if (pendingQueueWanted()) consumePendingOpenQueue();
+}
+
+void SGRPlayerOpenQueue(void) {
+    if (!canRedirectLegacyQueue()) {
+        SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
+        return;
+    }
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ SGRPlayerOpenQueue(); });
+        return;
+    }
+    UIView *host = sg_host;
+    UIViewController *player = sg_player;
+    BOOL playerVisible = (host && host.window != nil && player && !player.isBeingDismissed);
+    if (playerVisible) {
+        sg_reopenQueueAfterDismiss = NO;
+        clearPendingOpenQueue();
+        if (SGRPlayerQueueOpen()) return;
+        if (!sg_moving && layoutForMode(host, YES).ok) {
+            openQueueNow(YES);
+        } else {
+            sg_openQueuePendingUntil = CACurrentMediaTime() + kOpenQueueTimeout;
+            [host setNeedsLayout];
+        }
+        return;
+    }
+    if (player && player.isBeingDismissed) {
+        sg_reopenQueueAfterDismiss = YES;
+        sg_openQueuePendingUntil = CACurrentMediaTime() + kOpenQueueTimeout;
+        sg_openQueueRetryAfter = 0;
+        return;
+    }
+    sg_reopenQueueAfterDismiss = NO;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now < sg_openQueueRetryAfter) return;
+    sg_openQueuePendingUntil = now + kOpenQueueTimeout;
+    sg_openQueueRetryAfter = now + 0.15;
+    // Pre-open the queue before expanding so PlayerMorph targets the queue header thumbnail from frame 0
+    // instead of expanding to the full cover and switching to queue afterward.
+    BOOL preopened = NO;
+    if (host && !sg_moving && !SGRPlayerQueueOpen() && host.bounds.size.height >= kLivingHeight && layoutForMode(host, YES).ok) {
+        openQueueNow(NO);
+        preopened = SGRPlayerQueueOpen();
+    }
+    if (!SGRNowPlayingBarOpenPlayer()) {
+        clearPendingOpenQueue();
+        if (preopened && !playerVisible) setOpen(NO, NO);
+        SGLog(@"redesign player: could not open player for legacy queue redirect");
+    }
 }
 
 void SGRPlayerLyricsStayAway(void) {
@@ -1078,7 +1599,7 @@ static void replace(void) {
         if (!existingOverlay.superview) [existingOverlay restoreCovers];
         return;
     }
-    BOOL keepsOpen = keepsLyricsOnMinimize() && !sg_queue;
+    BOOL keepsOpen = keepsStageOnMinimize();
     SGRPlayerLyricsOverlay *overlay = keepsOpen ? overlayIn(host) : objc_getAssociatedObject(host, &kOverlayKey);
     if (!overlay.superview) return;
     if (overlay.superview == host && host.subviews.lastObject != overlay) [host bringSubviewToFront:overlay];
@@ -1089,23 +1610,52 @@ static void replace(void) {
         overlay.lyrics.seeksAbove = CGRectGetMaxY(stage) - CGRectGetMinY(l.stage);
         fadeControls(YES);
     }
-    place(overlay, host, l);
+    if (sg_queueControlsHidden && sg_queue) {
+        NSArray<UIView *> *targets = captureQueueControlsForHide();
+        applyQueueControlsAlpha(YES, targets);
+        applyQueueControlsTransform(YES, SGRReduceMotion(), targets);
+    }
+    if (!(sg_queue && sg_queueControlsAnim != nil)) {
+        place(overlay, host, l);
+    }
     overlay.thumb.transform = thumbTransform(l);
     overlay.cover.layer.cornerRadius = thumbRadius(l, YES);
     UIImage *picture = thumbPicture(l.small);
     if (picture && overlay.cover.image != picture) overlay.cover.image = picture;
     if (keepsOpen) {
-        overlay.stage.hidden = NO;
-        overlay.stage.alpha = 1.0;
-        overlay.stage.transform = CGAffineTransformIdentity;
         overlay.thumb.hidden = NO;
         if (![overlay.thumb.layer animationForKey:@"opacity"]) {
             overlay.thumb.alpha = (sg_thumbKeptHidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
         }
-        overlay.lyrics.hidden = NO;
-        overlay.lyrics.alpha = 1.0;
     }
-    if (!sg_queue) overlay.lyrics.frame = overlay.stage.bounds;
+    // Never snap stage/queue visibility mid-switch or layout passes abort the cross-switch animation.
+    if (!sg_moving) {
+        if (sg_queue) {
+            overlay.stage.hidden = YES;
+            overlay.stage.alpha = 0.0;
+            SGRQueueView *q = keepsOpen ? overlay.queue : overlay.existingQueue;
+            if (q) {
+                q.hidden = NO;
+                q.alpha = 1.0;
+                if (keepsOpen) q.transform = CGAffineTransformIdentity;
+            }
+        } else {
+            if (overlay.existingQueue) {
+                overlay.existingQueue.hidden = YES;
+                overlay.existingQueue.alpha = 0.0;
+            }
+            overlay.stage.hidden = NO;
+            if (keepsOpen) {
+                overlay.stage.alpha = 1.0;
+                overlay.stage.transform = CGAffineTransformIdentity;
+                overlay.lyrics.alpha = 1.0;
+            } else if (![overlay.stage.layer animationForKey:@"opacity"]) {
+                overlay.stage.alpha = 1.0;
+            }
+            overlay.lyrics.frame = overlay.stage.bounds;
+            overlay.lyrics.hidden = NO;
+        }
+    }
     [overlay hideCoverList:coverList(host, l)];
     [overlay hideSmallCover:l.small];
 }
@@ -1128,14 +1678,17 @@ static void replace(void) {
         SGLog(@"redesign player: the lyrics have the player's view %.0fx%.0f", host.bounds.size.width, host.bounds.size.height);
     }
     replace();
+    consumePendingOpenQueue();
     if (sg_returns) dispatch_async(dispatch_get_main_queue(), ^{ bringBack(); });
 }
 
-// When Keep lyrics open is on, preserve the open lyrics stage across minimize/reopen;
-// otherwise close lyrics before minimize so the bar morphs out of a full-size cover.
+// Preserve lyrics when Keep lyrics open is on. Always keep the queue mounted during
+// viewWillDisappear so PlayerMorph animates its 72pt thumbnail to the mini player even
+// when Keep queue open is off; viewDidDisappear tears it down once off-screen.
 - (void)viewWillDisappear:(BOOL)animated {
     sg_returns = NO;
-    if (sg_open && (sg_queue || !keepsLyricsOnMinimize())) {
+    if (SGRPlayerQueueControlsHidden()) setQueueControlsHidden(NO, NO);
+    if (sg_open && !sg_queue && !keepsLyricsOnMinimize()) {
         setOpen(NO, NO);
         sg_closedLeaving = YES;
     }
@@ -1145,21 +1698,47 @@ static void replace(void) {
     sg_rest = nil;
     // The landscape screen outlives the lines for a track without lyrics, but not the player.
     SGRPlayerShowLandscape(NO);
+    if (!((UIViewController *)self).isBeingPresented && !sg_reopenQueueAfterDismiss) {
+        clearPendingOpenQueue();
+    }
     %orig;
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     sg_closedLeaving = NO;
-    if (keepsLyricsOnMinimize() && sg_open && sg_alone && !((UIViewController *)self).viewIfLoaded.window) {
-        setAlone(NO, NO);
+    if (((UIViewController *)self).viewIfLoaded.window) return;
+    if (sg_open) {
+        if (sg_queue && !keepsQueueOnMinimize()) {
+            setOpen(NO, NO);
+        } else if (keepsStageOnMinimize() && sg_alone) {
+            setAlone(NO, NO);
+        }
+    }
+    if (sg_reopenQueueAfterDismiss) {
+        sg_reopenQueueAfterDismiss = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ SGRPlayerOpenQueue(); });
     }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    if (!keepsLyricsOnMinimize()) {
-        if (sg_open) setOpen(NO, NO);
+    BOOL wantsQueue = pendingQueueWanted();
+    if (wantsQueue) {
+        // Keep a pre-opened queue alive across presentation, or open it immediately before the morph starts.
+        if (!SGRPlayerQueueOpen()) consumePendingOpenQueue();
+        syncAwake();
+        SGRPlayerLyricsChanged();
+        replace();
+        return;
+    }
+    if (sg_open && sg_queue && !SGRPlayerQueueFits()) {
+        setOpen(NO, NO);
+        return;
+    }
+    if (!keepsStageOnMinimize()) {
+        // Keep queue alive if this viewWillAppear is a cancelled pull-down gesture; viewDidDisappear closes it on real minimize.
+        if (sg_open && !sg_queue) setOpen(NO, NO);
         return;
     }
     // Do NOT set sg_host here: viewDidLayoutSubviews attaches touch watcher and wake tap when sg_host != host.
@@ -1171,14 +1750,19 @@ static void replace(void) {
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     sg_playerVisible = YES;
+    if (SGRPlayerQueueOpen()) {
+        clearPendingOpenQueue();
+    } else {
+        consumePendingOpenQueue();
+    }
     // Appearing again without having gone is a pull down that was let go: the lines come back.
     BOOL returns = sg_closedLeaving;
     sg_closedLeaving = NO;
     if (returns && !sg_open && (sg_queue ? SGRPlayerQueueFits() : SGRPlayerLyricsAvailable() || SGRPlayerLyricsComing())) setOpen(YES, YES);
     bringBack();
-    if (!keepsLyricsOnMinimize()) return;
+    if (!keepsStageOnMinimize()) return;
     syncAwake();
-    if (sg_open && !sg_rest && !sg_alone) {
+    if (sg_open && !sg_queue && !sg_rest && !sg_alone) {
         restartRest();
     }
     replace();
@@ -1208,12 +1792,14 @@ static void informationUnitLaidOut(UIViewController *unit) {
         dispatch_once(&once, ^{ SGLog(@"redesign player: the title rides on %@ %@", NSStringFromClass(element.class), NSStringFromCGRect(element.frame)); });
     }
     SGRPlayerTitleRowLaidOut(unit);
+    consumePendingOpenQueue();
     replace();
 }
 
 static void durationUnitLaidOut(UIViewController *unit) {
     if (offScreenBeside(unit, sg_duration)) return;
     sg_duration = unit;
+    consumePendingOpenQueue();
     replace();
 }
 
@@ -1404,9 +1990,360 @@ static void headerUnitLaidOut(UIViewController *unit) {
 
 static SGRPlayerLyricsWatcher *sg_watcher;
 
+#pragma mark - legacy queue interception
+
+static char kLegacyQueueRedirectKey;
+static char kLegacyQueueTransitionTokenKey;
+
+static BOOL isLegacyQueueURI(NSURL *uri) {
+    NSString *raw = uri.absoluteString;
+    if (!raw.length || !SGEnabled(SGRKeyPlayerQueue)) return NO;
+    NSString *lower = raw.lowercaseString;
+    if ([lower rangeOfString:@"queue"].location == NSNotFound
+        && [lower rangeOfString:@"up-next"].location == NSNotFound) return NO;
+    if ([lower hasPrefix:@"spotify://"]) {
+        lower = [@"spotify:" stringByAppendingString:[lower substringFromIndex:@"spotify://".length]];
+    } else if ([lower hasPrefix:@"https://open.spotify.com/"] || [lower hasPrefix:@"http://open.spotify.com/"]) {
+        NSRange slash = [lower rangeOfString:@".com/"];
+        lower = [@"spotify:" stringByAppendingString:[lower substringFromIndex:NSMaxRange(slash)]];
+    }
+    for (NSString *prefix in @[@"spotify:now-playing:queue", @"spotify:now-playing/queue", @"spotify:nowplaying:queue",
+                               @"spotify:internal:now-playing:queue", @"spotify:internal:nowplaying:queue",
+                               @"spotify:playback-queue", @"spotify:internal:playback-queue", @"spotify:playback:queue",
+                               @"spotify:queue", @"spotify:app:queue", @"spotify:internal:queue",
+                               @"spotify:page:queue", @"spotify:view:queue",
+                               @"spotify:up-next", @"spotify:now-playing:up-next"]) {
+        if ([lower isEqualToString:prefix]) return canRedirectLegacyQueue();
+        if ([lower hasPrefix:prefix] && lower.length > prefix.length) {
+            unichar ch = [lower characterAtIndex:prefix.length];
+            if (ch == '?' || ch == ':' || ch == '/' || ch == '#') return canRedirectLegacyQueue();
+        }
+    }
+    return NO;
+}
+
+static BOOL isLegacyQueueClass(Class cls) {
+    if (!cls) return NO;
+    return SGClassIs(cls, @"_TtC14Queue_ViewImpl19QueueViewController")
+        || (SGClassNamed(cls, @"Queue_ViewImpl") && SGClassNamed(cls, @"QueueViewController"));
+}
+
+static BOOL containsControllerMatching(UIViewController *vc, int depth, int maxDepth, BOOL checkPresented, BOOL (^match)(Class cls)) {
+    if (!vc || depth > maxDepth) return NO;
+    if (match(vc.class)) return YES;
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        for (UIViewController *child in ((UINavigationController *)vc).viewControllers) {
+            if (containsControllerMatching(child, depth + 1, maxDepth, checkPresented, match)) return YES;
+        }
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        if (containsControllerMatching(child, depth + 1, maxDepth, checkPresented, match)) return YES;
+    }
+    if (checkPresented && vc.presentedViewController && containsControllerMatching(vc.presentedViewController, depth + 1, maxDepth, checkPresented, match)) return YES;
+    return NO;
+}
+
+static BOOL containsLegacyQueueController(UIViewController *vc) {
+    return containsControllerMatching(vc, 0, 6, YES, ^BOOL(Class cls) {
+        return isLegacyQueueClass(cls);
+    });
+}
+
+static void accelerateTransitionCoordinator(id<UIViewControllerTransitionCoordinator> coordinator) {
+    UIView *container = coordinator.containerView;
+    CALayer *layer = container.layer;
+    if (!coordinator || !layer) return;
+    NSUInteger token = [objc_getAssociatedObject(container, &kLegacyQueueTransitionTokenKey) unsignedIntegerValue] + 1;
+    objc_setAssociatedObject(container, &kLegacyQueueTransitionTokenKey, @(token), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CFTimeInterval now = CACurrentMediaTime(), local = [layer convertTime:now fromLayer:nil];
+    layer.speed = 100.0f;
+    layer.beginTime = layer.superlayer ? [layer.superlayer convertTime:now fromLayer:nil] : now;
+    layer.timeOffset = local;
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+        if ([objc_getAssociatedObject(container, &kLegacyQueueTransitionTokenKey) unsignedIntegerValue] != token) return;
+        layer.speed = 1.0f;
+        layer.beginTime = 0;
+        layer.timeOffset = 0;
+    }];
+}
+
+static void hideLegacyQueueModalRoot(UIViewController *root, BOOL hide) {
+    if (!root) return;
+    if (hide && !root.presentingViewController && !root.isBeingPresented) return;
+    root.viewIfLoaded.alpha = hide ? 0.0 : 1.0;
+    root.viewIfLoaded.userInteractionEnabled = !hide;
+    UIView *presContainer = root.presentationController.containerView;
+    if (presContainer && presContainer != root.presentingViewController.viewIfLoaded && ![presContainer isKindOfClass:UIWindow.class]) {
+        presContainer.alpha = hide ? 0.0 : 1.0;
+        presContainer.userInteractionEnabled = !hide;
+    }
+}
+
+static UIViewController *topMenuRootController(void) {
+    UIViewController *menuRoot = SGTopController();
+    while (menuRoot && menuRoot.parentViewController && !menuRoot.presentingViewController) {
+        menuRoot = menuRoot.parentViewController;
+    }
+    return menuRoot;
+}
+
+static BOOL isContextMenuRoot(UIViewController *menuRoot) {
+    return menuRoot && containsControllerMatching(menuRoot, 0, 4, NO, ^BOOL(Class cls) {
+        return SGClassNamed(cls, @"ContextMenuViewController");
+    });
+}
+
+static void dismissVisibleContextMenuIfNeeded(dispatch_block_t then) {
+    UIViewController *menuRoot = topMenuRootController();
+    BOOL isContextMenu = isContextMenuRoot(menuRoot);
+    if (isContextMenu && menuRoot.presentingViewController && !menuRoot.isBeingDismissed) {
+        [menuRoot dismissViewControllerAnimated:NO completion:^{
+            if (then) then();
+        }];
+        if (menuRoot.transitionCoordinator) accelerateTransitionCoordinator(menuRoot.transitionCoordinator);
+        return;
+    }
+    // Only wait for an in-flight dismissal when it is actually a context menu; waiting on unrelated
+    // toasts/banners stalls opening the queue for the full dismissal animation.
+    if (isContextMenu && menuRoot.isBeingDismissed && menuRoot.transitionCoordinator) {
+        accelerateTransitionCoordinator(menuRoot.transitionCoordinator);
+        [menuRoot.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            if (then) then();
+        }];
+        return;
+    }
+    if (then) then();
+}
+
+static void redirectLegacyQueue(void) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ redirectLegacyQueue(); });
+        return;
+    }
+    SGRSystemMenuDismissForRedirect(^{
+        if (isContextMenuRoot(topMenuRootController())) {
+            // Give native Spotify row handlers one tick to start their own dismissal before checking SGTopController().
+            dispatch_async(dispatch_get_main_queue(), ^{
+                dismissVisibleContextMenuIfNeeded(^{ SGRPlayerOpenQueue(); });
+            });
+            return;
+        }
+        SGRPlayerOpenQueue();
+    });
+}
+
+static UIViewController *legacyQueueModalRoot(UIViewController *vc) {
+    UIViewController *root = vc;
+    while (root.parentViewController) root = root.parentViewController;
+    return root;
+}
+
+static void dismissModalRoot(UIViewController *root, void (^onCancel)(void), dispatch_block_t done) {
+    if (!root) {
+        if (done) done();
+        return;
+    }
+    hideLegacyQueueModalRoot(root, YES);
+    __weak UIViewController *weakRoot = root;
+    if (root.isBeingPresented) {
+        id<UIViewControllerTransitionCoordinator> coordinator = root.transitionCoordinator;
+        if (!coordinator) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                dismissModalRoot(weakRoot, onCancel, done);
+            });
+            return;
+        }
+        accelerateTransitionCoordinator(coordinator);
+        [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            UIViewController *strongRoot = weakRoot;
+            if (ctx.isCancelled) {
+                hideLegacyQueueModalRoot(strongRoot, NO);
+                if (onCancel) onCancel();
+                return;
+            }
+            dismissModalRoot(strongRoot, onCancel, done);
+        }];
+        return;
+    }
+    if (root.isBeingDismissed && root.transitionCoordinator) {
+        accelerateTransitionCoordinator(root.transitionCoordinator);
+        [root.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            if (done) done();
+        }];
+        return;
+    }
+    if (root.presentingViewController) {
+        [root dismissViewControllerAnimated:NO completion:done];
+        if (root.transitionCoordinator) accelerateTransitionCoordinator(root.transitionCoordinator);
+        return;
+    }
+    if (done) done();
+}
+
+static void redirectPresentedLegacyQueueVC(UIViewController *vc) {
+    if (!vc || objc_getAssociatedObject(vc, &kLegacyQueueRedirectKey)) return;
+    UIViewController *root = legacyQueueModalRoot(vc);
+    hideLegacyQueueModalRoot(root, YES);
+    if (root.isBeingPresented && !root.transitionCoordinator) return;
+    objc_setAssociatedObject(vc, &kLegacyQueueRedirectKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIViewController *weakVC = vc;
+    dismissModalRoot(root, ^{
+        UIViewController *strongVC = weakVC;
+        if (strongVC) objc_setAssociatedObject(strongVC, &kLegacyQueueRedirectKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }, ^{
+        UIViewController *strongVC = weakVC;
+        if (strongVC.navigationController && strongVC.navigationController.viewControllers.count > 1) {
+            [strongVC.navigationController popViewControllerAnimated:NO];
+        }
+        redirectLegacyQueue();
+    });
+}
+
+static BOOL redirectLegacyNavMutation(UINavigationController *nav) {
+    if (!SGEnabled(SGRKeyPlayerQueue)) return NO;
+    UIViewController *root = legacyQueueModalRoot(nav);
+    BOOL modal = root.presentingViewController != nil || root.isBeingPresented;
+    if (!(nav.viewIfLoaded.window != nil || nav.isBeingPresented || modal) || !canRedirectLegacyQueue()) return NO;
+    if (modal) dismissModalRoot(root, nil, ^{ redirectLegacyQueue(); });
+    else redirectLegacyQueue();
+    return YES;
+}
+
+%hook SPTLinkDispatcherImplementation
+- (void)navigateToURI:(NSURL *)uri options:(long long)options reason:(id)reason completionHandler:(id)completionHandler resultHandler:(id)resultHandler {
+    if (isLegacyQueueURI(uri)) {
+        redirectLegacyQueue();
+        return;
+    }
+    %orig;
+}
+- (BOOL)navigateToInternalURI:(NSURL *)uri options:(long long)options reason:(id)reason resultHandler:(id)resultHandler {
+    if (isLegacyQueueURI(uri)) {
+        redirectLegacyQueue();
+        return YES;
+    }
+    return %orig;
+}
+%end
+
+%group SGRLegacyQueueInteractionIDHook
+%hook SPTLinkDispatcherImplementation
+- (void)navigateToURI:(NSURL *)uri options:(long long)options interactionID:(id)interactionID {
+    if (isLegacyQueueURI(uri)) {
+        redirectLegacyQueue();
+        return;
+    }
+    %orig;
+}
+%end
+%end
+
+%hook SPTURISchemeDispatcher
+- (BOOL)handleURI:(NSURL *)uri context:(id)context {
+    if (isLegacyQueueURI(uri)) {
+        redirectLegacyQueue();
+        return YES;
+    }
+    return %orig;
+}
+%end
+
+%hook SPTSpotifyLinkHandler
+- (long long)handleSpotifyURL:(NSURL *)url context:(id)context {
+    if (isLegacyQueueURI(url)) {
+        redirectLegacyQueue();
+        return 3;
+    }
+    return %orig;
+}
+%end
+
+%hook UIViewController
+- (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)animated completion:(void (^)(void))completion {
+    if (SGEnabled(SGRKeyPlayerQueue)
+        && containsLegacyQueueController(viewControllerToPresent)
+        && canRedirectLegacyQueue()) {
+        if (completion) completion();
+        redirectLegacyQueue();
+        return;
+    }
+    %orig;
+}
+- (void)addChildViewController:(UIViewController *)childController {
+    %orig;
+    if (SGEnabled(SGRKeyPlayerQueue) && isLegacyQueueClass(childController.class) && canRedirectLegacyQueue()) {
+        UIViewController *root = legacyQueueModalRoot((UIViewController *)self);
+        if (root.presentingViewController || root.isBeingPresented) {
+            redirectPresentedLegacyQueueVC(childController);
+        }
+    }
+}
+%end
+
+%hook UINavigationController
+- (void)pushViewController:(UIViewController *)page animated:(BOOL)animated {
+    if (SGEnabled(SGRKeyPlayerQueue)
+        && containsLegacyQueueController(page)
+        && redirectLegacyNavMutation(self)) {
+        return;
+    }
+    %orig;
+}
+- (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
+    if (SGEnabled(SGRKeyPlayerQueue)) {
+        for (UIViewController *vc in viewControllers) {
+            if (containsLegacyQueueController(vc) && redirectLegacyNavMutation(self)) return;
+        }
+    }
+    %orig;
+}
+%end
+
+%group SGRLegacyQueueVCHooks
+%hook _TtC14Queue_ViewImpl19QueueViewController
+- (void)viewDidLoad {
+    %orig;
+    if (!canRedirectLegacyQueue()) return;
+    UIViewController *vc = (UIViewController *)self;
+    UIViewController *root = legacyQueueModalRoot(vc);
+    if (root.presentingViewController || root.isBeingPresented) {
+        redirectPresentedLegacyQueueVC(vc);
+    }
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if (!canRedirectLegacyQueue()) return;
+    UIViewController *vc = (UIViewController *)self;
+    UIViewController *root = legacyQueueModalRoot(vc);
+    hideLegacyQueueModalRoot(root, YES);
+    if (!root.isBeingPresented || root.transitionCoordinator) {
+        redirectPresentedLegacyQueueVC(vc);
+        return;
+    }
+    __weak UIViewController *weakVC = vc;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *strongVC = weakVC;
+        if (strongVC && (strongVC.viewIfLoaded.window || legacyQueueModalRoot(strongVC).presentingViewController)) {
+            redirectPresentedLegacyQueueVC(strongVC);
+        }
+    });
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    if (!canRedirectLegacyQueue()) return;
+    redirectPresentedLegacyQueueVC((UIViewController *)self);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    if (objc_getClass("_TtC14Queue_ViewImpl19QueueViewController")) { %init(SGRLegacyQueueVCHooks); }
+    Class linkDispatcher = objc_getClass("SPTLinkDispatcherImplementation");
+    if ([linkDispatcher instancesRespondToSelector:NSSelectorFromString(@"navigateToURI:options:interactionID:")]) {
+        %init(SGRLegacyQueueInteractionIDHook);
+    }
     Class djInformation = SGRDJClass(@"DJMInformationUnitViewController");
     if (djInformation) { %init(SGRDJInformationHooks, SGRDJInformationUnit = djInformation); }
     Class djDuration = SGRDJClass(@"DJMDurationElementsUnit");

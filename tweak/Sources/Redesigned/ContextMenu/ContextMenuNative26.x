@@ -299,6 +299,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)shown;
 - (void)reveal;
 - (void)hide;
+- (void)dismissAllWithCompletion:(dispatch_block_t)then;
 - (void)menuEnded;
 - (UIView *)container;
 - (void)requestSheet;
@@ -508,6 +509,24 @@ static void lowerWhenEmpty(void) {
 
 BOOL SGRSystemMenuShowsSheetIOS26(void) {
     return sg_host.windowLevel > UIWindowLevelNormal && sg_host.rootViewController.presentedViewController;
+}
+
+static void lowerHostWindow(void) {
+    if (sg_host && sg_host.windowLevel >= UIWindowLevelNormal) sg_host.windowLevel = UIWindowLevelNormal - 1;
+}
+
+void SGRSystemMenuDismissForRedirectIOS26(dispatch_block_t then) {
+    SGR26MenuSession *session = sg_firing ?: sg_hosted;
+    if (session) {
+        [session dismissAllWithCompletion:then];
+        return;
+    }
+    UIViewController *sheet = sg_host.rootViewController.presentedViewController;
+    lowerHostWindow();
+    if (sheet && !sheet.isBeingDismissed) {
+        [sg_host.rootViewController dismissViewControllerAnimated:NO completion:nil];
+    }
+    if (then) then();
 }
 
 // `presented` is about to go up from another window than Spotify asked for, the mod's or back in Spotify's: `more`, the ⋯
@@ -1342,15 +1361,56 @@ static BOOL spotifyTimerRuns(void) {
     then();
 }
 
-- (void)dismissAll {
+- (void)dismissAllWithCompletion:(dispatch_block_t)then {
     UIViewController *page = _pagePresented ? _page : nil;
     UIViewController *sheet = self.presented;
+    self.presented = nil;
+    if (sg_hosted == self) sg_hosted = nil;
+    if (sg_requesting == self) sg_requesting = nil;
+    if (sg_firing == self) sg_firing = nil;
+    [_poll invalidate];
+    _poll = nil;
+    _firedRow = nil;
+    _waiting = NO;
+    _whenRead = nil;
+    if (sg_waiting == self) sg_waiting = nil;
     [self clearPage];
-    void (^dropSheet)(void) = ^{
-        if (sheet.presentingViewController && !sheet.isBeingDismissed) [sheet.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+    BOOL pageInMain = page && page.presentingViewController && page.presentingViewController != sg_host.rootViewController
+                      && page.viewIfLoaded.window && page.viewIfLoaded.window != sg_host;
+    BOOL sheetInMain = sheet && sheet.presentingViewController && sheet.presentingViewController != sg_host.rootViewController
+                       && sheet.viewIfLoaded.window && sheet.viewIfLoaded.window != sg_host;
+    BOOL waitForMain = pageInMain || sheetInMain;
+    void (^finish)(void) = ^{
+        lowerHostWindow();
+        if (then) then();
     };
-    if (page.presentingViewController && !page.isBeingDismissed) [page.presentingViewController dismissViewControllerAnimated:NO completion:dropSheet];
-    else dropSheet();
+    void (^waitSheet)(void) = ^{
+        if (waitForMain && sheet.isBeingDismissed && sheet.transitionCoordinator) {
+            [sheet.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+                finish();
+            }];
+            return;
+        }
+        if (waitForMain) finish();
+    };
+    void (^dropSheet)(void) = ^{
+        if (sheet.presentingViewController && !sheet.isBeingDismissed) {
+            [sheet.presentingViewController dismissViewControllerAnimated:NO completion:waitSheet];
+        } else {
+            waitSheet();
+        }
+    };
+    if (!waitForMain) lowerHostWindow();
+    if (page.presentingViewController && !page.isBeingDismissed) {
+        [page.presentingViewController dismissViewControllerAnimated:NO completion:dropSheet];
+    } else {
+        dropSheet();
+    }
+    if (!waitForMain && then) then();
+}
+
+- (void)dismissAll {
+    [self dismissAllWithCompletion:nil];
 }
 
 - (BOOL)hidesPinnedSortRow:(NSString *)title identifier:(NSString *)identifier {

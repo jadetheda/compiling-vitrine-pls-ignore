@@ -247,6 +247,31 @@ static __weak UIView *sQueuePageView;
 static char kNewSegmentEditPending;
 static void drawNewSegmentButtonSoon(UIView *page);
 static void hideNextDJSet(UIView *page);
+static BOOL sPostingDJChange;
+static void notifyDJQueueChanged(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ notifyDJQueueChanged(); });
+        return;
+    }
+    if (sPostingDJChange) return;
+    sPostingDJChange = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sPostingDJChange = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGDJQueueDidChangeNotification object:nil];
+    });
+}
+static UIWindow *djNoticeWindow(void) {
+    if (sQueuePageView.window) return sQueuePageView.window;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+            if (win.isKeyWindow) return win;
+        }
+        UIWindow *first = ((UIWindowScene *)scene).windows.firstObject;
+        if (first) return first;
+    }
+    return nil;
+}
 
 static void loadCardAvatar(NSString *url, NSString *card) {
     static NSString *failedFor;   // the card whose avatar did not load: the next one asks again
@@ -267,6 +292,7 @@ static void loadCardAvatar(NSString *url, NSString *card) {
             }
             sCardAvatar = image;
             for (UITableViewCell *cell in sQueueCells.allObjects) [cell setNeedsLayout];
+            notifyDJQueueChanged();
         });
     }] resume];
 }

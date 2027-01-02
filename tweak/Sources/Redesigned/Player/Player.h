@@ -148,12 +148,23 @@ BOOL SGRPlayerLyricsComing(void);
 BOOL SGRPlayerLyricsOpen(void);
 // The queue in the lyrics' place (PlayerQueue.h): on until switched off.
 #define SGRKeyPlayerQueue @"spotifyglass.redesign.player.queue"
+#define SGRKeyPlayerQueuePreviewCard @"spotifyglass.redesign.queue.previewCard"
+#define SGRKeyPlayerQueueDragHideControls @"spotifyglass.redesign.queue.dragHideControls"
+// Leave the queue open when the player minimizes (matches SGRKeyLyricsKeepOnMinimize).
+#define SGRKeyQueueKeepOnMinimize @"spotifyglass.redesign.queue.keepOnMinimize"
 BOOL SGRPlayerQueueOpen(void);
+// Queue is open or a redirected queue open is pending (used by PlayerMorph to avoid holding the transition at frame 0).
+BOOL SGRPlayerQueueOpening(void);
 // Whether the cover is the thumbnail, with the lyrics or the queue under it.
 BOOL SGRPlayerStageOpen(void);
 // Opens the queue in the player, in the lyrics' place when they are up, or puts the cover back. NO when Spotify's own page is
 // to open instead.
 BOOL SGRPlayerToggleQueue(void);
+// Hides the bottom playback controls while dragging a queue row to reorder.
+void SGRPlayerSetQueueControlsHidden(BOOL hidden, BOOL animated);
+BOOL SGRPlayerQueueControlsHidden(void);
+// Opens the redesigned queue inside the player, expanding the player first if currently minimized.
+void SGRPlayerOpenQueue(void);
 // The listener touched the player: lyrics that the DJ's words put away do not come back with the song.
 void SGRPlayerLyricsStayAway(void);
 // Opens the transcript of the podcast episode playing, which stands in for lyrics. NO for anything else.
@@ -172,6 +183,8 @@ void SGRPlayerToggleLyrics(void);
 // Called by PlayerLyrics.x whenever either of those two changed, so the footer's lyrics glyph follows
 // (PlayerFooter.x). It returns at once when nothing changed.
 void SGRPlayerLyricsChanged(void);
+// Called by PlayerArtwork.x once a cover lays out in a window, so a pending queue open runs right on frame 0.
+void SGRPlayerLyricsCoverLaidOut(void);
 // The line being sung, over the progress bar (PlayerLyricLine.x): on until switched off, read once a launch. Wanted is
 // whether the song playing has timed lyrics for it and Spotify's own switch for lyrics in the player is on.
 #define SGRKeyPlayerLyricLine @"spotifyglass.redesign.player.lyricLine"

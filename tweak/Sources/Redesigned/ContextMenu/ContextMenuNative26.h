@@ -7,3 +7,4 @@ UIControl *SGRSystemMenuFrontIOS26(UIView *button);
 BOOL SGPlayerMenuReplacedIOS26(UIViewController *menu);
 BOOL SGRSystemMenuHoldsIOS26(UIViewController *sheet);
 BOOL SGRSystemMenuShowsSheetIOS26(void);
+void SGRSystemMenuDismissForRedirectIOS26(dispatch_block_t then);

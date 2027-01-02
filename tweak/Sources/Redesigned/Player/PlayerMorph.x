@@ -294,6 +294,11 @@ static void syncHostLayer(CALayer *dst, CALayer *src) {
 @end
 
 // Where the cover lands in Spotify's player. A player style (Theme/PlayerSkin.h) prints, sinks or turns it, so none flies there.
+static BOOL stageThumbMorphActive(void) {
+    // Queue stays mounted through minimize so the morph shrinks its 72pt thumbnail even when Keep queue open is off.
+    return (SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen()) || SGRPlayerQueueOpen();
+}
+
 static CGRect coverTarget(UIView *overlay) {
     return SGRPlayerSkinShowing() ? CGRectNull : SGRPlayerCoverFrameIn(overlay);
 }
@@ -643,17 +648,17 @@ static CGRect coverTarget(UIView *overlay) {
             if (bar.alpha > 0.001) bar.alpha = 0;
         }
         if (!self->_follows) overlay.frame = (CGRect){origin, self->_spotifyFrame.size};
-        BOOL lyricsOpen = SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen();
-        CGRect coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
-        BOOL canAttemptLayout = lyricsOpen ? !self->_attemptedLyricsThumbLayout
+        BOOL stageThumb = stageThumbMorphActive();
+        CGRect coverInPlayer = stageThumb ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
+        BOOL canAttemptLayout = stageThumb ? !self->_attemptedLyricsThumbLayout
                                            : (self->_syncsHost && !self->_attemptedCoverLayout);
         if (CGRectIsNull(coverInPlayer) && self->_cover && canAttemptLayout) {
-            if (lyricsOpen) self->_attemptedLyricsThumbLayout = YES;
+            if (stageThumb) self->_attemptedLyricsThumbLayout = YES;
             else self->_attemptedCoverLayout = YES;
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
-            lyricsOpen = SGHidden(SGRKeyLyricsKeepOnMinimize) && SGRPlayerLyricsOpen();
-            coverInPlayer = lyricsOpen ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
+            stageThumb = stageThumbMorphActive();
+            coverInPlayer = stageThumb ? SGRPlayerLyricsThumbFrameIn(overlay) : coverTarget(overlay);
         }
 
         // The sublayerTransform below moves the mask with the content, so the mask is the sheet in the player's own coordinates.
@@ -767,19 +772,22 @@ static CGRect coverTarget(UIView *overlay) {
             // Worked out relative to the sheet, so the cover stays on it the whole way rather than
             // heading for where the player's cover is while that is still below the screen.
             CGRect from = CGRectOffset(self->_barArtwork, -self->_card.origin.x, -self->_card.origin.y);
-            // Hold whichever cover target is visible hidden while the stand-in flies.
-            if (lyricsOpen) {
-                if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
-                if (!self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(YES); self->_lyricsThumbHidden = YES; }
-            } else {
-                if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
-                if (!self->_coverHidden) { SGRPlayerSetCoverHidden(YES); self->_coverHidden = YES; }
-            }
             if (CGRectIsNull(coverInPlayer)) {
+                // Keep the real target visible if no destination rect was found so artwork never vanishes mid-morph.
+                if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
+                if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
                 static dispatch_once_t missingCoverOnce;
-                dispatch_once(&missingCoverOnce, ^{ SGLog(@"player morph: target cover frame not found (lyricsOpen=%d), skipping cover morph", lyricsOpen); });
+                dispatch_once(&missingCoverOnce, ^{ SGLog(@"player morph: target cover frame not found (stageThumb=%d), skipping cover morph", stageThumb); });
                 self->_cover.hidden = YES;
             } else {
+                // Hold whichever cover target is visible hidden while the stand-in flies.
+                if (stageThumb) {
+                    if (self->_coverHidden) { SGRPlayerSetCoverHidden(NO); self->_coverHidden = NO; }
+                    if (!self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(YES); self->_lyricsThumbHidden = YES; }
+                } else {
+                    if (self->_lyricsThumbHidden) { SGRPlayerSetLyricsThumbHidden(NO); self->_lyricsThumbHidden = NO; }
+                    if (!self->_coverHidden) { SGRPlayerSetCoverHidden(YES); self->_coverHidden = YES; }
+                }
                 CGRect to = CGRectMake(coverInPlayer.origin.x * scale,
                                        coverInPlayer.origin.y * scale,
                                        coverInPlayer.size.width * scale,
@@ -792,12 +800,12 @@ static CGRect coverTarget(UIView *overlay) {
                     : CGRectMake(coverSheetRect.origin.x + flying.origin.x / coverSX,
                                  coverSheetRect.origin.y + flying.origin.y / coverSY,
                                  flying.size.width / coverSX, flying.size.height / coverSY);
-                // Interpolate from the bar artwork's shape to the active player target (8pt lyrics thumbnail vs the scaled cover).
+                // Interpolate from the bar artwork's shape to the active player target (8pt thumbnail vs the scaled cover).
                 CGFloat barRadius = SGRNowPlayingArtworkCornerRadius(from.size.width);
-                CGFloat targetRadius = (lyricsOpen ? SGRRadiusCover : SGRPlayerCoverRadius() * SGRPlayerCoverScale()) * scale;
+                CGFloat targetRadius = (stageThumb ? SGRRadiusCover : SGRPlayerCoverRadius() * SGRPlayerCoverScale()) * scale;
                 self->_cover.layer.cornerRadius = lerp(barRadius, targetRadius, t) / coverAvgScale;
-                // When lyrics are open, the 72pt thumbnail stays visible even over animated artwork unless controls auto-hid it.
-                BOOL hidesAtTop = lyricsOpen ? !SGRPlayerLyricsThumbShown() : SGRPlayerCoverReplaced();
+                // When lyrics or queue are open, the 72pt thumbnail stays visible even over animated artwork unless auto-hidden.
+                BOOL hidesAtTop = stageThumb ? !SGRPlayerLyricsThumbShown() : SGRPlayerCoverReplaced();
                 self->_cover.alpha = hidesAtTop ? 1 - ramp(0.6, 1, t) : 1;
             }
         }
@@ -924,6 +932,7 @@ static const CFTimeInterval kGiveUp = 0.9;   // ticking with no move this long; 
 // close together after the main queue's first turn, and no longer than kHoldMost.
 static const CFTimeInterval kSteadyFrame = 0.04, kHoldMost = 1.5;
 static const float kCloseSpeed = 1.5;         // how much faster than Spotify's a close it runs on its own plays
+static BOOL sg_hadOpen;
 
 @interface SGRMorphFollower : NSObject
 @property (nonatomic, strong) SGRPlayerMorph *morph;
@@ -966,10 +975,14 @@ static void runAtSpeed(CALayer *layer, float speed) {
     // presentation y (727 on the captured device) is read as progress 0.084,
     // so our sheet/avatar hover 67pt above the real compact card (y=794).
     // Use the real live inline shift, never a fixed 67pt correction.
-    if (!self.morph.syncsHost && SGRLegacyTabBarMinimized()) {
-        CGFloat inlineShift = SGRNowPlayingBarInlineShift();
-        if (inlineShift > 0 && inlineShift < rest * 0.25)
-            rest -= inlineShift;
+    if (!self.morph.syncsHost) {
+        if (SGRLegacyTabBarMinimized()) {
+            CGFloat inlineShift = SGRNowPlayingBarInlineShift();
+            if (inlineShift > 0 && inlineShift < rest * 0.25)
+                rest -= inlineShift;
+        } else if (SGRNowPlayingStripHeight() > 0 && !CGRectIsNull(self.npbFrame) && self.npbFrame.origin.y > 100) {
+            rest = self.npbFrame.origin.y;
+        }
     }
     // An open's first frame has no presentation layer yet and its model already holds the end; Spotify starts it at the bar.
     CGFloat y = drawn ? drawn.frame.origin.y : (self.morph.syncsHost && self.closing ? 0 : rest);
@@ -979,7 +992,7 @@ static void runAtSpeed(CALayer *layer, float speed) {
     if (self.heldSince) {
         BOOL steady = self.lastTick && now - self.lastTick < kSteadyFrame;
         self.lastTick = now;
-        if (!steady && now - self.heldSince < kHoldMost) return;
+        if (!SGRPlayerQueueOpening() && !steady && now - self.heldSince < kHoldMost) return;
         runAtSpeed(container.layer, 1);
         self.heldSince = 0;
     }
@@ -1016,6 +1029,7 @@ static void runAtSpeed(CALayer *layer, float speed) {
     if (logged++ < 3) SGLog(@"player morph: let go after %.2f s still, %@", CACurrentMediaTime() - self.settledSince, wasSettled ? @"settled" : @"given up");
     [self.link invalidate];
     self.link = nil;
+    if (!self.closing && wasSettled) sg_hadOpen = YES;
     // A close Spotify has not finished goes on from where it is. Otherwise back to the real time, or the player's next
     // animation starts late by the hold.
     if (wasSettled || !self.closing) {
@@ -1090,8 +1104,9 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     SGRPlayerMorph *morph = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:ivarOf(transition, "npbSnapshotView") barRest:CGRectZero follows:YES];
     if (!morph) return;
     morph.closing = !to.isBeingPresented;
-    CGRect npbFrame = morph.syncsHost ? rectIvarOf(transition, "npbFrame") : CGRectNull;
-    [morph followFrom:ivarOf(transition, "npbView") npbFrame:npbFrame];
+    BOOL hasStrip = SGRNowPlayingStripHeight() > 0;
+    CGRect npbFrame = (morph.syncsHost || hasStrip) ? rectIvarOf(transition, "npbFrame") : CGRectNull;
+    [morph followFrom:ivarOf(transition, "npbView") npbFrame:morph.syncsHost ? npbFrame : CGRectNull];
     if (morph.syncsHost) [morph attachMiniContent:miniContent];
     UIView *tabStandIn = ivarOf(transition, "tabBarSnapshotView");
     tabStandIn.alpha = 0;
@@ -1105,7 +1120,7 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     follower.overlay = overlay;
     follower.context = context;
     follower.lastY = CGFLOAT_MAX;
-    if (SGRNowPlayingStripHeight() > 0) follower.npbFrame = morph.syncsHost ? npbFrame : rectIvarOf(transition, "npbFrame");
+    if (hasStrip) follower.npbFrame = npbFrame;
     // A close plays faster: its slide, its stand-ins and so the morph that follows them. One Spotify runs on its own
     // from the start, one dragged by a finger from when it is let go (tick:).
     follower.closing = !to.isBeingPresented;
@@ -1113,7 +1128,7 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     if (follower.closing && !context.isInteractive) {
         runAtSpeed(container.layer, kCloseSpeed);
         follower.sped = YES;
-    } else if (!follower.closing && !context.isInteractive) {
+    } else if (!follower.closing && !context.isInteractive && !sg_hadOpen && !SGRPlayerQueueOpening()) {
         runAtSpeed(container.layer, 0);
         follower.heldSince = CACurrentMediaTime();
     }
