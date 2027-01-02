@@ -2944,5 +2944,7 @@ const char *const SGLanguage_ru[] = {
     "Clear (queue)", "Очистить",
     "Keep queue open", "Не закрывать очередь",
     "Leave the queue open when the player minimizes", "Оставлять очередь открытой при сворачивании плеера",
+    "Edit", "Править",
+    "Edit Queue", "Изменить очередь",
     0,
 };

@@ -2943,5 +2943,7 @@ const char *const SGLanguage_vi[] = {
     "Clear (queue)", "Xóa",
     "Keep queue open", "Giữ danh sách chờ mở",
     "Leave the queue open when the player minimizes", "Giữ danh sách chờ mở khi thu nhỏ trình phát",
+    "Edit", "Sửa",
+    "Edit Queue", "Sửa danh sách chờ",
     0,
 };

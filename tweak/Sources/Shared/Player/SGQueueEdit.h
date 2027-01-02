@@ -28,6 +28,9 @@ NSArray<SGQueueEntry *> *SGQueueEntries(NSArray<SPTPlayerTrack *> *next);
 // when the two are not the same queue. A key alone does not tell: a list that repeats gives its songs the same uids each round.
 NSString *SGQueueKeyNow(NSArray<SGQueueEntry *> *then, NSString *key, NSArray<SGQueueEntry *> *now);
 
+// YES when any editable part has a selected key preceded by an unselected key in the same part.
+BOOL SGQueueCanMoveKeysUp(NSArray<SGQueueEntry *> *entries, NSSet<NSString *> *keys);
+
 @protocol SGQueuePlayer <NSObject>
 // `queue` is Spotify's own, nil when it has none.
 - (void)readQueue:(void (^)(id queue, NSArray<SPTPlayerTrack *> *next))done;
@@ -55,6 +58,8 @@ NSString *SGQueueKeyNow(NSArray<SGQueueEntry *> *then, NSString *key, NSArray<SG
 // album whatever the order, so one dropped in the part above goes to the front of its own. NO when it would not move, or was
 // dropped in a part below.
 - (BOOL)move:(NSString *)key after:(NSString *)after;
+// Moves all selected entries to the front of their respective parts while preserving relative order.
+- (BOOL)moveToTop:(NSSet<NSString *> *)keys;
 // Behind the songs the listener queued. `done` hears whether Spotify took it, however late, and nothing when it never answers.
 - (void)add:(SPTPlayerTrack *)track done:(void (^)(BOOL added))done;
 @end

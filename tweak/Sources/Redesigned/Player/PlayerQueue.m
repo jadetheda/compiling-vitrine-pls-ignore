@@ -716,6 +716,10 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 @property (nonatomic, copy) NSArray<UIAccessibilityCustomAction *> *(^actions)(void);
 @property (nonatomic, copy) void (^willBeginSwipe)(SGRQueueCell *cell);
 @property (nonatomic, copy) void (^onQueue)(SGRQueueCell *cell);
+@property (nonatomic) BOOL editMode;
+@property (nonatomic) BOOL selectedForEdit;
+@property (nonatomic) CGFloat editMargin;
+- (void)setSelectedForEdit:(BOOL)selected animated:(BOOL)animated;
 - (void)closeSwipeAnimated:(BOOL)animated;
 - (void)setDragInteractive:(BOOL)interactive animated:(BOOL)animated;
 - (void)endDragBackdropAnimated:(BOOL)animated;
@@ -727,6 +731,8 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     UIPanGestureRecognizer *_swipePan;
     UIView *_queueCapsule;
     UIImageView *_queueIcon;
+    UIView *_checkmark;
+    UIImageView *_checkIcon;
     // Cached sibling accessory views (e.g. reorder handle) so 120Hz pan frames avoid subview/class string scans.
     NSArray<UIView *> *_accessoryCache;
     UIImpactFeedbackGenerator *_impact;
@@ -745,9 +751,89 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     _swipePan.delegate = self;
     _swipePan.enabled = NO;
     [self addGestureRecognizer:_swipePan];
+    _checkmark = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 22, 22)];
+    _checkmark.layer.cornerRadius = 11;
+    _checkmark.layer.borderWidth = 1.5;
+    _checkmark.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
+    _checkmark.backgroundColor = UIColor.clearColor;
+    _checkmark.userInteractionEnabled = NO;
+    _checkmark.accessibilityElementsHidden = YES;
+    _checkmark.hidden = YES;
+    _checkmark.alpha = 0;
+    static UIImage *checkImg;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:11.5 weight:UIImageSymbolWeightBold];
+        checkImg = [[UIImage systemImageNamed:@"checkmark" withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    });
+    _checkIcon = [[UIImageView alloc] initWithImage:checkImg];
+    _checkIcon.frame = CGRectMake(5, 5, 12, 12);
+    _checkIcon.contentMode = UIViewContentModeScaleAspectFit;
+    _checkIcon.alpha = 0;
+    [_checkmark addSubview:_checkIcon];
+    [self.contentView addSubview:_checkmark];
     self.layer.allowsGroupOpacity = NO;
     self.contentView.layer.allowsGroupBlending = NO;
     return self;
+}
+- (void)setEditMode:(BOOL)editMode {
+    _editMode = editMode;
+    _checkmark.hidden = !editMode;
+    _checkmark.alpha = editMode ? 1 : 0;
+    [self updateCheckmarkAnimated:NO];
+    [self setNeedsLayout];
+}
+- (void)setSelectedForEdit:(BOOL)selectedForEdit {
+    [self setSelectedForEdit:selectedForEdit animated:NO];
+}
+- (void)setSelectedForEdit:(BOOL)selected animated:(BOOL)animated {
+    _selectedForEdit = selected;
+    UIAccessibilityTraits traits = UIAccessibilityTraitButton;
+    if (_editMode && selected) traits |= UIAccessibilityTraitSelected;
+    self.accessibilityTraits = traits;
+    [self updateCheckmarkAnimated:animated];
+    if (animated && selected && !SGRReduceMotion()) {
+        _checkmark.transform = CGAffineTransformMakeScale(0.80, 0.80);
+        __weak SGRQueueCell *weakSelf = self;
+        [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.6
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{ if (weakSelf) weakSelf->_checkmark.transform = CGAffineTransformIdentity; }
+                         completion:nil];
+    } else {
+        _checkmark.transform = CGAffineTransformIdentity;
+    }
+}
+- (void)updateCheckmarkAnimated:(BOOL)animated {
+    BOOL selected = _selectedForEdit;
+    UIColor *accent = SGRPlayerLitColor(), *ink = SGRInkOnAccent(accent);
+    __weak SGRQueueCell *weakSelf = self;
+    void (^apply)(void) = ^{
+        SGRQueueCell *cell = weakSelf;
+        if (!cell) return;
+        if (selected) {
+            cell->_checkmark.backgroundColor = accent;
+            cell->_checkmark.layer.borderWidth = 0;
+            cell->_checkmark.layer.borderColor = UIColor.clearColor.CGColor;
+            cell->_checkIcon.tintColor = ink;
+            cell->_checkIcon.alpha = 1;
+        } else {
+            cell->_checkmark.backgroundColor = UIColor.clearColor;
+            cell->_checkmark.layer.borderWidth = 1.5;
+            cell->_checkmark.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
+            cell->_checkIcon.tintColor = ink;
+            cell->_checkIcon.alpha = 0;
+        }
+    };
+    if (animated && !SGRReduceMotion()) [UIView animateWithDuration:0.16 animations:apply];
+    else apply();
+}
+- (void)layoutCheckmark {
+    if (!_checkmark || _checkmark.hidden) return;
+    [self.contentView bringSubviewToFront:_checkmark];
+    CGRect bounds = self.contentView.bounds;
+    BOOL rtl = [self isRTL];
+    CGFloat x = rtl ? (bounds.size.width - _editMargin - 22) : _editMargin;
+    _checkmark.frame = CGRectMake(x, round((bounds.size.height - 22) * 0.5), 22, 22);
 }
 - (BOOL)_disableRasterizeInAnimations {
     return YES;
@@ -1156,6 +1242,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         [super layoutSubviews];
         if ((_dragBlur && !_dragBlur.hidden) || (_dragShadow && !_dragShadow.hidden)) [self layoutDragBackdrop];
         if (_queueCapsule && _swipeOffset >= swipeRevealOffsetForWidth(self.bounds.size.width)) [self layoutQueueCapsule];
+        [self layoutCheckmark];
         return;
     }
     // Reset our leading-swipe transform around super layoutSubviews so UIKit lays out accessories accurately.
@@ -1170,6 +1257,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     [self setAccessoryTransform:shift];
     _shifted = !CGAffineTransformIsIdentity(shift);
     if (_queueCapsule && (_shifted || _swipeOffset >= swipeRevealOffsetForWidth(self.bounds.size.width))) [self layoutQueueCapsule];
+    [self layoutCheckmark];
 }
 - (void)prepareForReuse {
     [super prepareForReuse];
@@ -1180,6 +1268,14 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     if (_dragBackdropVisible || _dragBlur || _dragShadow || _dragSavedClips || _dragBackdropDone) [self updateDragBackdropAnimated:NO];
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
+    _editMode = NO;
+    _selectedForEdit = NO;
+    _editMargin = 0;
+    _checkmark.hidden = YES;
+    _checkmark.alpha = 0;
+    _checkmark.transform = CGAffineTransformIdentity;
+    _checkIcon.alpha = 0;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
     [self resetSwipeState];
 }
 - (void)dealloc {
@@ -1940,11 +2036,57 @@ static NSString *headerClearTitle(void) {
     return [title isEqualToString:@"Clear (queue)"] ? @"Clear" : title;
 }
 
+@interface SGRQueuePassThroughView : UIView
+@end
+@implementation SGRQueuePassThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self ? nil : hit;
+}
+@end
+
+static void configureEditPillBackdrop(UIButton *btn) {
+    UIView *oldBackdrop = [btn viewWithTag:8890];
+    CGRect frame = oldBackdrop ? oldBackdrop.frame : CGRectZero;
+    [oldBackdrop removeFromSuperview];
+    UIView *backdrop = nil;
+    if (SGRReduceTransparency()) {
+        backdrop = [[UIView alloc] initWithFrame:frame];
+        backdrop.backgroundColor = [UIColor colorWithRed:36.0 / 255.0 green:36.0 / 255.0 blue:38.0 / 255.0 alpha:1];
+    } else {
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+        blur.frame = frame;
+        UIView *lift = [[UIView alloc] initWithFrame:blur.bounds];
+        lift.tag = 8892;
+        lift.backgroundColor = [UIColor colorWithWhite:1 alpha:0.055];
+        lift.layer.compositingFilter = @"plusL";
+        lift.layer.cornerRadius = 22;
+        lift.layer.cornerCurve = kCACornerCurveContinuous;
+        lift.clipsToBounds = YES;
+        lift.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        lift.userInteractionEnabled = NO;
+        [blur.contentView addSubview:lift];
+        backdrop = blur;
+    }
+    backdrop.tag = 8890;
+    backdrop.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    backdrop.layer.cornerRadius = 22;
+    backdrop.layer.cornerCurve = kCACornerCurveContinuous;
+    backdrop.layer.borderWidth = 0.5;
+    backdrop.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.16].CGColor;
+    backdrop.clipsToBounds = YES;
+    backdrop.userInteractionEnabled = NO;
+    backdrop.accessibilityElementsHidden = YES;
+    [btn insertSubview:backdrop atIndex:0];
+}
+
 // Section header styled after Apple Music's queue headings: 17pt semibold title, 13.5pt secondary subtitle,
-// leading infinity glyph for Autoplay, and a 17pt regular Clear action on the title line.
+// leading infinity glyph for Autoplay, and Edit / Clear / Done actions on the title line.
 @interface SGRQueueHeaderCell : UICollectionViewListCell
 @property (nonatomic, readonly) SGRQueueSwitch *autoplaySwitchWrap;
+@property (nonatomic, copy) dispatch_block_t onEdit;
 @property (nonatomic, copy) dispatch_block_t onClear;
+@property (nonatomic, copy) dispatch_block_t onDone;
 @property (nonatomic, copy) void (^onAutoplay)(BOOL on);
 - (void)configureTitle:(NSString *)title
               subtitle:(NSString *)subtitle
@@ -1952,9 +2094,11 @@ static NSString *headerClearTitle(void) {
              showClear:(BOOL)showClear
           showAutoplay:(BOOL)showAutoplay
             autoplayOn:(BOOL)autoplayOn
-                leadMargin:(CGFloat)leadMargin
-               trailMargin:(CGFloat)trailMargin
-                     large:(BOOL)large;
+            leadMargin:(CGFloat)leadMargin
+           trailMargin:(CGFloat)trailMargin
+                 large:(BOOL)large;
+- (void)setTitleAttributed:(NSAttributedString *)attributed;
+- (void)setEditActionsShowEdit:(BOOL)showEdit showClear:(BOOL)showClear showDone:(BOOL)showDone;
 - (void)setActionTitle:(NSString *)title accessibilityLabel:(NSString *)label enabled:(BOOL)enabled;
 - (void)setNextSetVisible:(BOOL)visible title:(NSString *)title requestMode:(BOOL)requestMode enabled:(BOOL)enabled;
 @end
@@ -1963,10 +2107,12 @@ static NSString *headerClearTitle(void) {
     UILabel *_titleLabel;
     UILabel *_subtitleLabel;
     UIImageView *_iconView;
+    UIButton *_editButton;
     UIButton *_clearButton;
+    UIButton *_doneButton;
     UIButton *_nextSetButton;
     CGFloat _leadMargin, _trailMargin;
-    BOOL _showIcon, _showSubtitle, _showClear, _showNextSet, _showAutoplay;
+    BOOL _showIcon, _showSubtitle, _showEdit, _showClear, _showDone, _showNextSet, _showAutoplay;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1993,6 +2139,14 @@ static NSString *headerClearTitle(void) {
     _subtitleLabel.hidden = YES;
     [self.contentView addSubview:_subtitleLabel];
 
+    _editButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_editButton setTitle:SGL(@"Edit") forState:UIControlStateNormal];
+    _editButton.accessibilityLabel = SGL(@"Edit Queue");
+    _editButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    _editButton.hidden = YES;
+    [_editButton addTarget:self action:@selector(handleEdit) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:_editButton];
+
     _clearButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_clearButton setTitle:headerClearTitle() forState:UIControlStateNormal];
     _clearButton.accessibilityLabel = SGL(@"Clear queue");
@@ -2000,6 +2154,14 @@ static NSString *headerClearTitle(void) {
     _clearButton.hidden = YES;
     [_clearButton addTarget:self action:@selector(handleClear) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:_clearButton];
+
+    _doneButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_doneButton setTitle:SGL(@"Done") forState:UIControlStateNormal];
+    _doneButton.accessibilityLabel = SGL(@"Done");
+    _doneButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    _doneButton.hidden = YES;
+    [_doneButton addTarget:self action:@selector(handleDone) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:_doneButton];
 
     _nextSetButton = SGRDJQueueMakeNextSetButton();
     _nextSetButton.hidden = YES;
@@ -2012,8 +2174,16 @@ static NSString *headerClearTitle(void) {
     return self;
 }
 
+- (void)handleEdit {
+    if (_onEdit) _onEdit();
+}
+
 - (void)handleClear {
     if (_onClear) _onClear();
+}
+
+- (void)handleDone {
+    if (_onDone) _onDone();
 }
 
 - (void)handleAutoplay:(UISwitch *)sender {
@@ -2026,20 +2196,23 @@ static NSString *headerClearTitle(void) {
              showClear:(BOOL)showClear
           showAutoplay:(BOOL)showAutoplay
             autoplayOn:(BOOL)autoplayOn
-                leadMargin:(CGFloat)leadMargin
-               trailMargin:(CGFloat)trailMargin
-                     large:(BOOL)large {
+            leadMargin:(CGFloat)leadMargin
+           trailMargin:(CGFloat)trailMargin
+                 large:(BOOL)large {
     _leadMargin = leadMargin;
     _trailMargin = trailMargin;
     _showIcon = icon != nil;
     _showSubtitle = subtitle.length > 0;
+    _showEdit = NO;
     _showClear = showClear;
+    _showDone = NO;
     _showAutoplay = showAutoplay;
 
     _iconView.image = icon;
     _iconView.hidden = !_showIcon;
 
     _titleLabel.font = headerTitleFont();
+    _titleLabel.textColor = SGRPrimary();
     _titleLabel.text = title;
     _titleLabel.numberOfLines = large ? 2 : 1;
 
@@ -2049,14 +2222,41 @@ static NSString *headerClearTitle(void) {
     _subtitleLabel.numberOfLines = large ? 2 : 1;
     _subtitleLabel.hidden = !_showSubtitle;
 
-    _clearButton.titleLabel.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityLarge);
+    UIFont *actionFont = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityLarge);
+    UIFont *doneFont = SGRFont(UIFontTextStyleBody, UIFontWeightSemibold, UIContentSizeCategoryAccessibilityLarge);
+    _editButton.titleLabel.font = actionFont;
+    [_editButton setTitleColor:headerActionColor(NO) forState:UIControlStateNormal];
+    [_editButton setTitleColor:headerActionColor(YES) forState:UIControlStateHighlighted];
+    _editButton.hidden = YES;
+
+    _clearButton.titleLabel.font = actionFont;
     [_clearButton setTitleColor:headerActionColor(NO) forState:UIControlStateNormal];
     [_clearButton setTitleColor:headerActionColor(YES) forState:UIControlStateHighlighted];
     _clearButton.hidden = !_showClear;
 
+    _doneButton.titleLabel.font = doneFont;
+    [_doneButton setTitleColor:SGRPrimary() forState:UIControlStateNormal];
+    [_doneButton setTitleColor:[SGRPrimary() colorWithAlphaComponent:0.5] forState:UIControlStateHighlighted];
+    _doneButton.hidden = YES;
+
     _autoplaySwitchWrap.hidden = !_showAutoplay;
     if (_showAutoplay) _autoplaySwitchWrap.control.on = autoplayOn;
 
+    [self setNeedsLayout];
+}
+
+- (void)setTitleAttributed:(NSAttributedString *)attributed {
+    _titleLabel.attributedText = attributed;
+    [self setNeedsLayout];
+}
+
+- (void)setEditActionsShowEdit:(BOOL)showEdit showClear:(BOOL)showClear showDone:(BOOL)showDone {
+    _showEdit = showEdit;
+    _showClear = showClear;
+    _showDone = showDone;
+    _editButton.hidden = !showEdit;
+    _clearButton.hidden = !showClear;
+    _doneButton.hidden = !showDone;
     [self setNeedsLayout];
 }
 
@@ -2082,21 +2282,44 @@ static NSString *headerClearTitle(void) {
 }
 
 typedef struct {
-    CGFloat contentW, trailW, iconW, iconH, titleW, titleH, subW, subH, groupH;
+    CGFloat contentW, trailW, nextSetW, editW, clearW, doneW, iconW, iconH, titleW, titleH, subW, subH, groupH;
 } SGRHeaderMetrics;
 
 static const CGFloat kHeaderTrailGap = 12.0;
+static const CGFloat kHeaderActionGap = 10.0;
 
 - (SGRHeaderMetrics)measureForWidth:(CGFloat)width {
     SGRHeaderMetrics m = {0};
     m.contentW = MAX(40.0, width - _leadMargin - _trailMargin);
-    if (_showNextSet) {
+    if (_showDone) {
+        CGSize ds = [_doneButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
+        m.doneW = MAX(40.0, ceil(ds.width));
+        CGFloat groupW = m.doneW;
+        if (_showClear) {
+            CGSize cs = [_clearButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
+            m.clearW = MAX(40.0, ceil(cs.width));
+            groupW += kHeaderActionGap + m.clearW;
+        }
+        m.trailW = groupW + kHeaderTrailGap;
+    } else if (_showNextSet) {
         CGSize ns = [_nextSetButton sizeThatFits:CGSizeMake(200.0, 44.0)];
-        CGFloat maxTrail = MAX(100.0, m.contentW - 108.0);
-        m.trailW = MIN(ceil(ns.width), maxTrail) + kHeaderTrailGap;
+        CGFloat extra = 0.0;
+        if (_showEdit) {
+            CGSize es = [_editButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
+            m.editW = MAX(44.0, ceil(es.width));
+            extra = kHeaderActionGap + m.editW;
+        }
+        CGFloat maxNextW = MAX(72.0, m.contentW - 108.0 - extra);
+        m.nextSetW = MIN(ceil(ns.width), maxNextW);
+        m.trailW = m.nextSetW + extra + kHeaderTrailGap;
+    } else if (_showEdit) {
+        CGSize es = [_editButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
+        m.editW = MAX(44.0, ceil(es.width));
+        m.trailW = m.editW + kHeaderTrailGap;
     } else if (_showClear) {
         CGSize cs = [_clearButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
-        m.trailW = MAX(44.0, ceil(cs.width)) + kHeaderTrailGap;
+        m.clearW = MAX(44.0, ceil(cs.width));
+        m.trailW = m.clearW + kHeaderTrailGap;
     } else if (_showAutoplay) {
         CGSize ss = [_autoplaySwitchWrap sizeThatFits:CGSizeMake(m.contentW, 44.0)];
         m.trailW = ceil(ss.width) + kHeaderTrailGap;
@@ -2136,19 +2359,39 @@ static const CGFloat kHeaderTrailGap = 12.0;
         _subtitleLabel.frame = mirrorRect(CGRectMake(_leadMargin, subY, m.subW, m.subH), w, rtl);
     }
 
-    if (_showNextSet) {
-        CGFloat btnW = m.trailW - kHeaderTrailGap;
-        CGFloat btnH = 44.0;
-        _nextSetButton.frame = mirrorRect(CGRectMake(w - _trailMargin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
-    } else if (_showClear) {
-        CGFloat btnW = m.trailW - kHeaderTrailGap;
+    UIControlContentHorizontalAlignment trailAlign = rtl ? UIControlContentHorizontalAlignmentLeft : UIControlContentHorizontalAlignmentRight;
+    CGFloat rightEdge = w - _trailMargin;
+    if (_showDone) {
         CGFloat btnH = 38.0;
-        _clearButton.contentHorizontalAlignment = rtl ? UIControlContentHorizontalAlignmentLeft : UIControlContentHorizontalAlignmentRight;
-        _clearButton.frame = mirrorRect(CGRectMake(w - _trailMargin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
+        CGFloat doneX = rightEdge - m.doneW;
+        _doneButton.contentHorizontalAlignment = trailAlign;
+        _doneButton.frame = mirrorRect(CGRectMake(doneX, titleLineMidY - btnH * 0.5, m.doneW, btnH), w, rtl);
+        if (_showClear) {
+            _clearButton.contentHorizontalAlignment = trailAlign;
+            _clearButton.frame = mirrorRect(CGRectMake(doneX - kHeaderActionGap - m.clearW, titleLineMidY - btnH * 0.5, m.clearW, btnH), w, rtl);
+        }
+    } else if (_showNextSet) {
+        CGFloat nextRight = rightEdge;
+        if (_showEdit) {
+            CGFloat editH = 38.0;
+            _editButton.contentHorizontalAlignment = trailAlign;
+            _editButton.frame = mirrorRect(CGRectMake(rightEdge - m.editW, titleLineMidY - editH * 0.5, m.editW, editH), w, rtl);
+            nextRight -= (m.editW + kHeaderActionGap);
+        }
+        CGFloat btnH = 44.0;
+        _nextSetButton.frame = mirrorRect(CGRectMake(nextRight - m.nextSetW, titleLineMidY - btnH * 0.5, m.nextSetW, btnH), w, rtl);
+    } else if (_showEdit) {
+        CGFloat btnH = 38.0;
+        _editButton.contentHorizontalAlignment = trailAlign;
+        _editButton.frame = mirrorRect(CGRectMake(rightEdge - m.editW, titleLineMidY - btnH * 0.5, m.editW, btnH), w, rtl);
+    } else if (_showClear) {
+        CGFloat btnH = 38.0;
+        _clearButton.contentHorizontalAlignment = trailAlign;
+        _clearButton.frame = mirrorRect(CGRectMake(rightEdge - m.clearW, titleLineMidY - btnH * 0.5, m.clearW, btnH), w, rtl);
     } else if (_showAutoplay) {
         CGFloat swW = m.trailW - kHeaderTrailGap;
         CGFloat groupMidY = kHeaderTop + MAX(m.groupH, kHeaderSwitchHeight) * 0.5;
-        _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(w - _trailMargin - swW, groupMidY - kHeaderSwitchHeight * 0.5, swW, kHeaderSwitchHeight), w, rtl);
+        _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(rightEdge - swW, groupMidY - kHeaderSwitchHeight * 0.5, swW, kHeaderSwitchHeight), w, rtl);
     }
 }
 
@@ -2179,7 +2422,10 @@ static const CGFloat kHeaderTrailGap = 12.0;
 - (void)prepareForReuse {
     [super prepareForReuse];
     clearEdgeFeatherMaskOnView(self);
+    _titleLabel.attributedText = nil;
+    _onEdit = nil;
     _onClear = nil;
+    _onDone = nil;
     _onAutoplay = nil;
 }
 
@@ -2193,6 +2439,13 @@ static const CGFloat kHeaderTrailGap = 12.0;
     SGRQueueList *_list;
     CALayer *_fade;
     UILabel *_empty;
+    UIView *_editToolbar;
+    UIButton *_editMoveUpButton;
+    UIButton *_editRemoveButton;
+    UIView *_editMoveUpContent;
+    UIView *_editRemoveContent;
+    BOOL _editMode;
+    NSMutableSet<NSString *> *_selectedKeys;
     UICollectionViewDiffableDataSource<NSNumber *, NSString *> *_source;
     SGQueueEditor *_editor;
     NSArray<SPTPlayerTrack *> *_played;                       // the last one last
@@ -2232,6 +2485,7 @@ static const CGFloat kHeaderTrailGap = 12.0;
     _songs = [NSMutableDictionary dictionary];
     _asked = [NSMutableSet set];
     _extendedAsked = [NSMutableSet set];
+    _selectedKeys = [NSMutableSet set];
     _played = @[];
     __weak SGRQueueView *weakSelf = self;
     _editor = [[SGQueueEditor alloc] initWithPlayer:self changed:^{ [weakSelf changed]; }];
@@ -2320,8 +2574,107 @@ static const CGFloat kHeaderTrailGap = 12.0;
     _empty.numberOfLines = 0;
     _empty.hidden = YES;
     [self addSubview:_empty];
+    [self buildEditToolbar];
     [self makeSource];
     return self;
+}
+
+- (UIButton *)makeEditPillWithTitle:(NSString *)title symbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action content:(UIView * __strong *)outContent {
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+    btn.backgroundColor = UIColor.clearColor;
+    btn.clipsToBounds = NO;
+    btn.accessibilityLabel = title;
+    btn.layer.shadowColor = UIColor.blackColor.CGColor;
+    btn.layer.shadowOpacity = 0.28;
+    btn.layer.shadowRadius = 14;
+    btn.layer.shadowOffset = CGSizeMake(0, 5);
+    configureEditPillBackdrop(btn);
+
+    UIView *hl = [[UIView alloc] initWithFrame:CGRectZero];
+    hl.tag = 8891;
+    hl.backgroundColor = UIColor.clearColor;
+    hl.layer.compositingFilter = @"plusL";
+    hl.layer.cornerRadius = 22;
+    hl.layer.cornerCurve = kCACornerCurveContinuous;
+    hl.clipsToBounds = YES;
+    hl.userInteractionEnabled = NO;
+    hl.accessibilityElementsHidden = YES;
+    [btn addSubview:hl];
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
+    UIImage *icon = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
+    iconView.tintColor = tint;
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.userInteractionEnabled = NO;
+    [iconView setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UILabel *label = [UILabel new];
+    label.font = SGRFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
+    label.textColor = tint;
+    label.text = title;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.userInteractionEnabled = NO;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[iconView, label]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 6;
+    stack.userInteractionEnabled = NO;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    [btn addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:btn.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:btn.centerYAnchor],
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:btn.widthAnchor constant:-20],
+    ]];
+    if (outContent) *outContent = stack;
+    [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [btn addTarget:self action:@selector(editPillDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [btn addTarget:self action:@selector(editPillUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+    return btn;
+}
+
+- (void)buildEditToolbar {
+    _editToolbar = [[SGRQueuePassThroughView alloc] initWithFrame:CGRectZero];
+    _editToolbar.backgroundColor = UIColor.clearColor;
+    _editToolbar.clipsToBounds = NO;
+    _editToolbar.alpha = 0;
+    _editToolbar.hidden = YES;
+    [self addSubview:_editToolbar];
+
+    UIView *moveContent = nil;
+    _editMoveUpButton = [self makeEditPillWithTitle:SGL(@"Move up") symbol:@"arrow.up" tint:UIColor.whiteColor
+                                             action:@selector(editMoveUp) content:&moveContent];
+    _editMoveUpContent = moveContent;
+    [_editToolbar addSubview:_editMoveUpButton];
+
+    UIView *removeContent = nil;
+    UIColor *danger = [UIColor colorWithRed:1 green:115.0 / 255.0 blue:120.0 / 255.0 alpha:1];
+    _editRemoveButton = [self makeEditPillWithTitle:SGL(@"Remove") symbol:@"trash" tint:danger
+                                             action:@selector(editRemove) content:&removeContent];
+    _editRemoveContent = removeContent;
+    [_editToolbar addSubview:_editRemoveButton];
+}
+
+- (void)editPillDown:(UIButton *)sender {
+    UIView *hl = [sender viewWithTag:8891];
+    [UIView animateWithDuration:0.10 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        sender.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        if (hl) hl.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    } completion:nil];
+}
+
+- (void)editPillUp:(UIButton *)sender {
+    UIView *hl = [sender viewWithTag:8891];
+    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.3
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        sender.transform = CGAffineTransformIdentity;
+        if (hl) hl.backgroundColor = UIColor.clearColor;
+    } completion:nil];
 }
 
 - (void)makeSource {
@@ -2339,7 +2692,7 @@ static const CGFloat kHeaderTrailGap = 12.0;
     };
     _source.reorderingHandlers.canReorderItemHandler = ^BOOL(NSString *identifier) {
         SGRQueueView *view = weakSelf;
-        if (!view || [identifier hasPrefix:@"<"]) return NO;
+        if (!view || view->_editMode || [identifier hasPrefix:@"<"]) return NO;
         if (view->_djMode) {
             SPTPlayerTrack *track = view->_tracks[identifier];
             if (!track || SGDJQueueIsCardRow(track)) return NO;
@@ -2414,9 +2767,10 @@ static const CGFloat kHeaderTrailGap = 12.0;
     content.imageProperties.cornerRadius = SGRRadiusThumb;
     CGFloat leadMargin = 0, trailMargin = 0;
     [self applyContainerMarginsToCell:cell lead:&leadMargin trail:&trailMargin];
-    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, leadMargin, kRowPadding, played ? trailMargin : 8);
-    // Text that large has the row to itself.
     BOOL djCard = _djMode && SGDJQueueIsCardRow(track);
+    BOOL editingRow = _editMode && !played && !djCard;
+    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, leadMargin + (editingRow ? 32 : 0), kRowPadding, played ? trailMargin : 8);
+    // Text that large has the row to itself.
     content.image = large ? nil : (djCard ? (SGDJQueueCardAvatar() ?: SGNoSongCover()) : SGNoSongCover());
     NSURL *address = (large || djCard) ? nil : [self coverOf:track];
     __block BOOL now = YES;
@@ -2432,7 +2786,7 @@ static const CGFloat kHeaderTrailGap = 12.0;
     cell.contentConfiguration = content;
     cell.swipeMargin = leadMargin;
     NSString *trackAddress = SGURIString(track.URI);
-    BOOL swipeEnabled = ([trackAddress hasPrefix:@"spotify:track:"] || isEpisode(trackAddress));
+    BOOL swipeEnabled = !_editMode && ([trackAddress hasPrefix:@"spotify:track:"] || isEpisode(trackAddress));
     cell.queueSwipeEnabled = swipeEnabled;
     if (swipeEnabled) {
         cell.willBeginSwipe = ^(SGRQueueCell *active) { [weakSelf closeSwipesExcept:active]; };
@@ -2446,6 +2800,9 @@ static const CGFloat kHeaderTrailGap = 12.0;
         cell.willBeginSwipe = nil;
         cell.onQueue = nil;
     }
+    cell.editMargin = leadMargin;
+    cell.editMode = editingRow;
+    [cell setSelectedForEdit:(editingRow && [_selectedKeys containsObject:identifier]) animated:NO];
     cell.configurationUpdateHandler = ^(UICollectionViewCell *shown, UICellConfigurationState *state) {
         UIBackgroundConfiguration *ground = UIBackgroundConfiguration.clearConfiguration;
         BOOL clearDrag = YES;
@@ -2459,9 +2816,8 @@ static const CGFloat kHeaderTrailGap = 12.0;
             [(SGRQueueCell *)shown setDragStateActive:dragging animated:!SGRReduceMotion()];
         }
     };
-    cell.accessibilityTraits |= UIAccessibilityTraitButton;
     cell.actions = ^{ return [weakSelf spokenFor:identifier] ?: @[]; };
-    if (played || djCard) {
+    if (played || djCard || editingRow) {
         if (cell.accessories.count) cell.accessories = @[];
         return;
     }
@@ -2529,24 +2885,60 @@ static const CGFloat kHeaderTrailGap = 12.0;
     return part == SGQueuePartAutoplay ? SGL(@"Autoplay") : SGL(@"Continue playing");
 }
 
+- (NSInteger)editHeaderPart {
+    NSDiffableDataSourceSnapshot<NSNumber *, NSString *> *snap = _source.snapshot;
+    if ([snap indexOfSectionIdentifier:@(SGQueuePartQueued)] != NSNotFound) return SGQueuePartQueued;
+    if ([snap indexOfSectionIdentifier:@(SGQueuePartComing)] != NSNotFound) {
+        if (!_djMode) return SGQueuePartComing;
+        for (NSString *key in [snap itemIdentifiersInSectionWithIdentifier:@(SGQueuePartComing)]) {
+            SPTPlayerTrack *track = _tracks[key];
+            if (track && !SGDJQueueIsCardRow(track)) return SGQueuePartComing;
+        }
+    }
+    return NSNotFound;
+}
+
+- (NSAttributedString *)editHeaderTitle {
+    UIFont *font = headerTitleFont();
+    NSMutableAttributedString *str = [[NSMutableAttributedString alloc]
+        initWithString:SGL(@"Edit Queue")
+            attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: SGRPrimary()}];
+    if (_selectedKeys.count) {
+        NSString *count = [NSString stringWithFormat:@" (%lu)", (unsigned long)_selectedKeys.count];
+        [str appendAttributedString:[[NSAttributedString alloc]
+            initWithString:count
+                attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: SGRPlayerLitColor()}]];
+    }
+    return str;
+}
+
 - (void)fillHeader:(SGRQueueHeaderCell *)header at:(NSInteger)section {
     NSInteger part = [self partAt:section];
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    NSInteger editPart = [self editHeaderPart];
+    BOOL isEditHeader = (part == editPart);
+    BOOL editingHeader = (isEditHeader && _editMode);
     NSString *subtitle = nil;
-    if (part == SGQueuePartComing) {
-        id name = SGPlayerState().contextMetadata[@"context_description"];
-        if ([name isKindOfClass:NSString.class] && [name length]) subtitle = [NSString stringWithFormat:SGL(@"From %@"), name];
-    } else if (part == SGQueuePartAutoplay) {
-        subtitle = SGL(@"Similar music will keep playing");
+    if (!editingHeader) {
+        if (part == SGQueuePartComing) {
+            id name = SGPlayerState().contextMetadata[@"context_description"];
+            if ([name isKindOfClass:NSString.class] && [name length]) subtitle = [NSString stringWithFormat:SGL(@"From %@"), name];
+        } else if (part == SGQueuePartAutoplay) {
+            subtitle = SGL(@"Similar music will keep playing");
+        }
     }
     UIImage *icon = part == SGQueuePartAutoplay ? headerAutoplayIcon() : nil;
     BOOL showAutoplay = (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable);
-    BOOL showNextSet = (_djMode && part == SGQueuePartComing && SGDJQueueNextSetVisible());
-    BOOL showClear = (part == SGQueuePartQueued);
+    BOOL showEdit = (isEditHeader && !_editMode);
+    BOOL showClear = editingHeader;
+    BOOL showDone = editingHeader;
+    BOOL showNextSet = (_djMode && part == SGQueuePartComing && SGDJQueueNextSetVisible() && !editingHeader);
     CGFloat leadMargin = 0, trailMargin = 0;
     [self applyContainerMarginsToCell:header lead:&leadMargin trail:&trailMargin];
     __weak SGRQueueView *weakSelf = self;
-    header.onClear = showClear ? ^{ [weakSelf clear]; } : nil;
+    header.onEdit = showEdit ? ^{ [weakSelf setEditMode:YES animated:YES]; } : nil;
+    header.onClear = showClear ? ^{ [weakSelf clearPart:part]; } : nil;
+    header.onDone = showDone ? ^{ [weakSelf setEditMode:NO animated:YES]; } : nil;
     header.onAutoplay = showAutoplay ? ^(BOOL on) { [weakSelf setAutoplay:on]; } : nil;
     [header configureTitle:[self titleOf:part]
                   subtitle:subtitle
@@ -2557,6 +2949,8 @@ static const CGFloat kHeaderTrailGap = 12.0;
                 leadMargin:leadMargin
                trailMargin:trailMargin
                      large:large];
+    if (editingHeader) [header setTitleAttributed:[self editHeaderTitle]];
+    [header setEditActionsShowEdit:showEdit showClear:showClear showDone:showDone];
     if (showNextSet) {
         BOOL busy = SGDJQueueNextSetBusy();
         NSString *nextTitle = busy ? SGL(@"Changing…") : SGL(@"Next DJ Set");
@@ -2575,6 +2969,7 @@ static const CGFloat kHeaderTrailGap = 12.0;
 - (void)nameContext { [self fillHeaderOf:SGQueuePartComing]; }
 
 - (void)fillHeaderOf:(NSInteger)part {
+    if (part == NSNotFound) return;
     BOOL needsLayout = NO;
     for (NSIndexPath *path in [_list indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]) {
         if ([self partAt:path.section] != part) continue;
@@ -2588,6 +2983,202 @@ static const CGFloat kHeaderTrailGap = 12.0;
         }
     }
     if (needsLayout) [_list.collectionViewLayout invalidateLayout];
+}
+
+- (void)collectDJSelectionEditorKeys:(NSMutableSet<NSString *> **)outEditorKeys
+                           djIndices:(NSMutableArray<NSNumber *> **)outDJIndices
+                            minIndex:(NSInteger *)outMinIdx {
+    NSMutableSet<NSString *> *editorKeys = [NSMutableSet set];
+    NSMutableArray<NSNumber *> *djIndices = [NSMutableArray array];
+    NSInteger minIdx = [self djMinManagedIndex];
+    for (NSString *key in _selectedKeys) {
+        if ([key hasPrefix:@"djq:"]) {
+            NSString *ek = [self editorKeyForKey:key];
+            if (ek) [editorKeys addObject:ek];
+        } else if (isDJManagedKey(key)) {
+            SPTPlayerTrack *track = _tracks[key];
+            if (!track || SGDJQueueIsCardRow(track)) continue;
+            NSInteger idx = [self djIndexOfTrack:track];
+            if (idx != NSNotFound && minIdx != NSNotFound && idx >= minIdx) [djIndices addObject:@(idx)];
+        }
+    }
+    [djIndices sortUsingSelector:@selector(compare:)];
+    if (outEditorKeys) *outEditorKeys = editorKeys;
+    if (outDJIndices) *outDJIndices = djIndices;
+    if (outMinIdx) *outMinIdx = minIdx;
+}
+
+- (BOOL)canSelectedMoveUp {
+    if (!_selectedKeys.count) return NO;
+    if (!_djMode) return SGQueueCanMoveKeysUp(_editor.entries, _selectedKeys);
+    NSMutableSet<NSString *> *editorKeys = nil;
+    NSMutableArray<NSNumber *> *djIndices = nil;
+    NSInteger minIdx = NSNotFound;
+    [self collectDJSelectionEditorKeys:&editorKeys djIndices:&djIndices minIndex:&minIdx];
+    if (editorKeys.count && SGQueueCanMoveKeysUp(_editor.entries, editorKeys)) return YES;
+    if (djIndices.count && minIdx != NSNotFound) {
+        for (NSUInteger i = 0; i < djIndices.count; i++) {
+            if (djIndices[i].integerValue > minIdx + (NSInteger)i) return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)updateEditToolbarStateAnimated:(BOOL)animated {
+    BOOL hasSelection = _selectedKeys.count > 0;
+    BOOL canMoveUp = hasSelection && [self canSelectedMoveUp];
+    CGFloat moveAlpha = canMoveUp ? 1.0 : 0.38;
+    CGFloat removeAlpha = hasSelection ? 1.0 : 0.38;
+    _editMoveUpButton.enabled = canMoveUp;
+    _editRemoveButton.enabled = hasSelection;
+    if (!canMoveUp) [self editPillUp:_editMoveUpButton];
+    if (!hasSelection) [self editPillUp:_editRemoveButton];
+    __weak SGRQueueView *weakSelf = self;
+    void (^apply)(void) = ^{
+        SGRQueueView *view = weakSelf;
+        if (!view) return;
+        view->_editMoveUpContent.alpha = moveAlpha;
+        view->_editRemoveContent.alpha = removeAlpha;
+    };
+    if (animated && !SGRReduceMotion()) [UIView animateWithDuration:0.20 animations:apply];
+    else apply();
+}
+
+- (void)layoutEditToolbar {
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    if (w < 100 || h < 100 || !_editToolbar) return;
+    CGFloat gap = 12, tbW = MIN(380, w - _margin * 2), tbH = 44;
+    CGFloat bottomPad = MAX(14, self.safeAreaInsets.bottom + 6);
+    _editToolbar.bounds = CGRectMake(0, 0, tbW, tbH);
+    _editToolbar.center = CGPointMake(w * 0.5, h - tbH * 0.5 - bottomPad);
+    CGFloat area = MAX(140, tbW - gap);
+    CGFloat moveW = floor((area * 0.5) * 4) * 0.25, removeW = area - moveW;
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat moveX = rtl ? (removeW + gap + moveW * 0.5) : (moveW * 0.5);
+    CGFloat removeX = rtl ? (removeW * 0.5) : (moveW + gap + removeW * 0.5);
+    _editMoveUpButton.bounds = CGRectMake(0, 0, moveW, tbH);
+    _editMoveUpButton.center = CGPointMake(moveX, tbH * 0.5);
+    _editRemoveButton.bounds = CGRectMake(0, 0, removeW, tbH);
+    _editRemoveButton.center = CGPointMake(removeX, tbH * 0.5);
+    for (UIButton *pill in @[_editMoveUpButton, _editRemoveButton]) {
+        CGFloat r = tbH * 0.5;
+        CGRect b = pill.bounds;
+        pill.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
+        UIView *backdrop = [pill viewWithTag:8890];
+        if (backdrop) {
+            backdrop.frame = b;
+            backdrop.layer.cornerRadius = r;
+            UIView *lift = [backdrop viewWithTag:8892];
+            if (lift) { lift.frame = backdrop.bounds; lift.layer.cornerRadius = r; }
+        }
+        UIView *hl = [pill viewWithTag:8891];
+        if (hl) { hl.frame = b; hl.layer.cornerRadius = r; }
+    }
+}
+
+- (void)setEditMode:(BOOL)editMode animated:(BOOL)animated {
+    if (_editMode == editMode) return;
+    _editMode = editMode;
+    if (!editMode) [_selectedKeys removeAllObjects];
+    [_list cancelInteractiveMovement];
+    [self closeSwipesExcept:nil];
+    [self fillHeaderOf:SGQueuePartQueued];
+    [self fillHeaderOf:SGQueuePartComing];
+    [self refreshVisibleCellsForEdit];
+
+    CGAffineTransform hiddenT = CGAffineTransformConcat(CGAffineTransformMakeScale(0.92, 0.92), CGAffineTransformMakeTranslation(0, 10));
+    if (editMode) {
+        _editToolbar.transform = CGAffineTransformIdentity;
+        [self layoutEditToolbar];
+        _editToolbar.hidden = NO;
+        [self updateEditToolbarStateAnimated:NO];
+        if (animated && !SGRReduceMotion()) {
+            _editToolbar.alpha = 0;
+            _editToolbar.transform = hiddenT;
+        }
+    }
+    CGFloat targetAlpha = editMode ? 1 : 0;
+    CGAffineTransform targetT = editMode ? CGAffineTransformIdentity : hiddenT;
+    __weak SGRQueueView *weakSelf = self;
+    void (^animate)(void) = ^{
+        SGRQueueView *view = weakSelf;
+        if (!view) return;
+        view->_editToolbar.alpha = targetAlpha;
+        view->_editToolbar.transform = targetT;
+        [view settle];
+    };
+    void (^finish)(BOOL) = ^(BOOL done) {
+        SGRQueueView *view = weakSelf;
+        if (!view || view->_editMode) return;
+        view->_editToolbar.hidden = YES;
+        view->_editToolbar.transform = CGAffineTransformIdentity;
+    };
+    if (animated && !SGRReduceMotion()) {
+        [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.3
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:animate completion:finish];
+    } else {
+        animate();
+        finish(YES);
+    }
+}
+
+- (void)refreshVisibleCellsForEdit {
+    for (SGRQueueCell *cell in _list.visibleCells) {
+        if (cell.identifier) [self fill:cell with:cell.identifier];
+    }
+}
+
+- (void)editMoveUp {
+    if (![self canSelectedMoveUp]) return;
+    if (!_djMode) {
+        NSSet<NSString *> *keys = [_selectedKeys copy];
+        SGPlayFeedback(SGFeedbackRelease);
+        [self setEditMode:NO animated:YES];
+        [_editor moveToTop:keys];
+        return;
+    }
+    NSMutableSet<NSString *> *editorKeys = nil;
+    NSMutableArray<NSNumber *> *djIndices = nil;
+    NSInteger minIdx = NSNotFound;
+    [self collectDJSelectionEditorKeys:&editorKeys djIndices:&djIndices minIndex:&minIdx];
+    SGPlayFeedback(SGFeedbackRelease);
+    [self setEditMode:NO animated:YES];
+    if (editorKeys.count) [_editor moveToTop:editorKeys];
+    if (djIndices.count && minIdx != NSNotFound) {
+        NSInteger target = minIdx;
+        for (NSNumber *num in djIndices) {
+            NSInteger from = num.integerValue;
+            if (from == target) target++;
+            else if (SGDJQueueMoveTrack(from, target)) target++;
+        }
+    }
+}
+
+- (void)editRemove {
+    if (!_selectedKeys.count) return;
+    if (!_djMode) {
+        NSSet<NSString *> *keys = [_selectedKeys copy];
+        SGPlayFeedback(SGFeedbackRelease);
+        [self setEditMode:NO animated:YES];
+        [_editor remove:keys];
+        return;
+    }
+    NSMutableSet<NSString *> *editorKeys = [NSMutableSet set];
+    NSMutableArray<SPTPlayerTrack *> *djTracks = [NSMutableArray array];
+    for (NSString *key in _selectedKeys) {
+        if ([key hasPrefix:@"djq:"]) {
+            NSString *ek = [self editorKeyForKey:key];
+            if (ek) [editorKeys addObject:ek];
+        } else if (isDJManagedKey(key)) {
+            SPTPlayerTrack *track = _tracks[key];
+            if (track && !SGDJQueueIsCardRow(track)) [djTracks addObject:track];
+        }
+    }
+    SGPlayFeedback(SGFeedbackRelease);
+    [self setEditMode:NO animated:YES];
+    if (editorKeys.count) [_editor remove:editorKeys];
+    for (SPTPlayerTrack *track in djTracks) SGDJQueueHideTrack(track, @"removed from inline queue");
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
@@ -2744,9 +3335,20 @@ static BOOL isDJManagedKey(NSString *key) {
     BOOL same = [before.sectionIdentifiers isEqualToArray:snapshot.sectionIdentifiers];
     for (NSNumber *section in same ? snapshot.sectionIdentifiers : @[])
         same = same && [[before itemIdentifiersInSectionWithIdentifier:section] isEqualToArray:[snapshot itemIdentifiersInSectionWithIdentifier:section]];
+    if (_editMode) {
+        NSMutableSet<NSString *> *live = [NSMutableSet set];
+        for (NSString *key in queued) [live addObject:key];
+        for (NSString *key in coming) if (!SGDJQueueIsCardRow(tracks[key])) [live addObject:key];
+        [_selectedKeys intersectSet:live];
+    }
     if (same) {
         [self again:nil];
-        [self fillHeaderOf:SGQueuePartComing];
+        if (_editMode) {
+            [self fillHeaderOf:[self editHeaderPart]];
+            [self updateEditToolbarStateAnimated:NO];
+        } else {
+            [self fillHeaderOf:SGQueuePartComing];
+        }
         return;
     }
     _placing = YES;
@@ -2761,7 +3363,15 @@ static BOOL isDJManagedKey(NSString *key) {
     if (kept) _list.contentOffset = CGPointMake(0, MAX(0, CGRectGetMinY([_list layoutAttributesForItemAtIndexPath:[_source indexPathForItemIdentifier:kept]].frame) - y));
     else if (_scrolled && !edit && before.numberOfItems) _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
     _placing = NO;
-    [self fillHeaderOf:SGQueuePartComing];
+    if (_editMode && !comes) {
+        [self setEditMode:NO animated:NO];
+    } else if (_editMode) {
+        [self fillHeaderOf:SGQueuePartQueued];
+        [self fillHeaderOf:SGQueuePartComing];
+        [self updateEditToolbarStateAnimated:NO];
+    } else {
+        [self fillHeaderOf:SGQueuePartComing];
+    }
 }
 
 - (void)show {
@@ -2807,8 +3417,17 @@ static BOOL isDJManagedKey(NSString *key) {
     BOOL same = [before.sectionIdentifiers isEqualToArray:snapshot.sectionIdentifiers];
     for (NSNumber *section in same ? snapshot.sectionIdentifiers : @[])
         same = same && [[before itemIdentifiersInSectionWithIdentifier:section] isEqualToArray:[snapshot itemIdentifiersInSectionWithIdentifier:section]];
+    if (_editMode) {
+        NSMutableSet<NSString *> *live = [NSMutableSet set];
+        for (SGQueueEntry *entry in _editor.entries) if (entry.part < SGQueuePartHidden) [live addObject:entry.key];
+        [_selectedKeys intersectSet:live];
+    }
     if (same) {
         [self nameContext];
+        if (_editMode) {
+            [self fillHeaderOf:[self editHeaderPart]];
+            [self updateEditToolbarStateAnimated:NO];
+        }
         [self showAutoplayAfter:shown];
         return;
     }
@@ -2826,7 +3445,15 @@ static BOOL isDJManagedKey(NSString *key) {
     if (kept) _list.contentOffset = CGPointMake(0, MAX(0, CGRectGetMinY([_list layoutAttributesForItemAtIndexPath:[_source indexPathForItemIdentifier:kept]].frame) - y));
     else if (_scrolled && !edit && before.numberOfItems) _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
     _placing = NO;
-    [self nameContext];
+    if (_editMode && !comes) {
+        [self setEditMode:NO animated:NO];
+    } else if (_editMode) {
+        [self fillHeaderOf:SGQueuePartQueued];
+        [self fillHeaderOf:SGQueuePartComing];
+        [self updateEditToolbarStateAnimated:NO];
+    } else {
+        [self nameContext];
+    }
     [self showAutoplayAfter:shown];
 }
 
@@ -2862,7 +3489,8 @@ static BOOL isDJManagedKey(NSString *key) {
         }
         CGFloat visibleH = self.bounds.size.height;
         CGFloat hiddenTail = MAX(0.0, _list.bounds.size.height - visibleH);
-        CGFloat foot = MAX(kFade, visibleH - (all - _next)) + hiddenTail;
+        CGFloat editPad = _editMode ? (44 + MAX(14, self.safeAreaInsets.bottom + 6) + 8) : 0;
+        CGFloat foot = MAX(kFade + editPad, visibleH - (all - _next)) + hiddenTail;
         if (fabs(_list.contentInset.bottom - foot) > 0.5) _list.contentInset = UIEdgeInsetsMake(0, 0, foot, 0);
         if (!_scrolled && fabs(_list.contentOffset.y - _next) > 0.5) _list.contentOffset = CGPointMake(0, _next);
         [_list layoutIfNeeded];
@@ -3122,6 +3750,7 @@ static BOOL isDJManagedKey(NSString *key) {
     }
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
     _empty.frame = CGRectInset(bounds, _margin, 0);
+    [self layoutEditToolbar];
     if (!_list.hasInteractiveMovement && !animFade && !controlsBusy) {
         if (_needsLayoutAfterDrag) {
             _needsLayoutAfterDrag = NO;
@@ -3418,6 +4047,18 @@ static BOOL lacks(SPTPlayerTrack *track) {
     NSString *identifier = [_source itemIdentifierForIndexPath:path];
     SPTPlayerTrack *track = _tracks[identifier ?: @""];
     if (!track) return;
+    if (_editMode) {
+        if ([identifier hasPrefix:@"<"] || (_djMode && SGDJQueueIsCardRow(track))) return;
+        BOOL selected = ![_selectedKeys containsObject:identifier];
+        if (selected) [_selectedKeys addObject:identifier];
+        else [_selectedKeys removeObject:identifier];
+        SGPlayFeedback(SGFeedbackToggle);
+        SGRQueueCell *cell = (SGRQueueCell *)[list cellForItemAtIndexPath:path];
+        if ([cell isKindOfClass:SGRQueueCell.class]) [cell setSelectedForEdit:selected animated:YES];
+        [self updateEditToolbarStateAnimated:YES];
+        [self fillHeaderOf:[self editHeaderPart]];
+        return;
+    }
     SGPlayFeedback(SGFeedbackSkip);
     _scrolled = NO;
     if (![identifier hasPrefix:@"<"] && _djMode && SGDJQueueIsManagedTrack(track)) {
@@ -3519,7 +4160,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
 }
 
 - (UISwipeActionsConfiguration *)swipeAt:(NSIndexPath *)path {
-    if (_list.hasInteractiveMovement) return [UISwipeActionsConfiguration configurationWithActions:@[]];
+    if (_editMode || _list.hasInteractiveMovement) return [UISwipeActionsConfiguration configurationWithActions:@[]];
     NSString *key = [_source itemIdentifierForIndexPath:path];
     if (!key || [key hasPrefix:@"<"] || (_djMode && SGDJQueueIsCardRow(_tracks[key])))
         return [UISwipeActionsConfiguration configurationWithActions:@[]];
@@ -3605,7 +4246,7 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
 }
 
 - (UIContextMenuConfiguration *)collectionView:(UICollectionView *)list contextMenuConfigurationForItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths point:(CGPoint)point {
-    if (_list.hasInteractiveMovement) return nil;
+    if (_editMode || _list.hasInteractiveMovement) return nil;
     NSString *identifier = paths.count == 1 ? [_source itemIdentifierForIndexPath:paths[0]] : nil;
     NSMutableArray<UIMenu *> *groups = [NSMutableArray array];
     for (NSArray<UIAction *> *group in identifier ? [self menuFor:identifier] : @[])
@@ -3747,13 +4388,50 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
 }
 
 - (void)clear {
+    [self clearPart:SGQueuePartQueued];
+}
+
+- (void)clearPart:(NSInteger)part {
+    if (_djMode && part == SGQueuePartComing) {
+        NSMutableArray<SPTPlayerTrack *> *djTracks = [NSMutableArray array];
+        NSDiffableDataSourceSnapshot<NSNumber *, NSString *> *snap = _source.snapshot;
+        if ([snap indexOfSectionIdentifier:@(SGQueuePartComing)] != NSNotFound) {
+            for (NSString *key in [snap itemIdentifiersInSectionWithIdentifier:@(SGQueuePartComing)]) {
+                SPTPlayerTrack *track = _tracks[key];
+                if (track && !SGDJQueueIsCardRow(track)) [djTracks addObject:track];
+            }
+        }
+        if (!djTracks.count) return;
+        __weak SGRQueueView *weakSelf = self;
+        SGAskToErase(SGL(@"Clear Queue?"), nil, SGL(@"Clear Queue"), ^{
+            SGRQueueView *view = weakSelf;
+            if (!view) return;
+            [view setEditMode:NO animated:YES];
+            for (SPTPlayerTrack *track in djTracks) SGDJQueueHideTrack(track, @"cleared from inline queue");
+        });
+        return;
+    }
     NSMutableSet<NSString *> *keys = [NSMutableSet set];
-    for (SGQueueEntry *entry in _editor.entries) if (entry.part == SGQueuePartQueued) [keys addObject:entry.key];
+    if (_djMode && part == SGQueuePartQueued) {
+        NSDiffableDataSourceSnapshot<NSNumber *, NSString *> *snap = _source.snapshot;
+        if ([snap indexOfSectionIdentifier:@(SGQueuePartQueued)] != NSNotFound) {
+            for (NSString *key in [snap itemIdentifiersInSectionWithIdentifier:@(SGQueuePartQueued)]) {
+                NSString *ek = [self editorKeyForKey:key];
+                if (ek) [keys addObject:ek];
+            }
+        }
+    } else {
+        for (SGQueueEntry *entry in _editor.entries) if (entry.part == part) [keys addObject:entry.key];
+    }
+    if (!keys.count) return;
     __weak SGRQueueView *weakSelf = self;
     // Those counted now: a song queued while the question is up stays.
-    SGAskToErase(SGL(@"Clear Queue?"), SGL(@"The songs you queued are removed. The album or playlist plays on."), SGL(@"Clear Queue"), ^{
+    NSString *detail = part == SGQueuePartQueued ? SGL(@"The songs you queued are removed. The album or playlist plays on.") : nil;
+    SGAskToErase(SGL(@"Clear Queue?"), detail, SGL(@"Clear Queue"), ^{
         SGRQueueView *view = weakSelf;
-        if (view) [view->_editor remove:keys];
+        if (!view) return;
+        [view setEditMode:NO animated:YES];
+        [view->_editor remove:keys];
     });
 }
 

@@ -2943,5 +2943,7 @@ const char *const SGLanguage_fr[] = {
     "Clear (queue)", "Vider",
     "Keep queue open", "Garder la file ouverte",
     "Leave the queue open when the player minimizes", "Laisser la file d'attente ouverte quand le lecteur est réduit",
+    "Edit", "Modifier",
+    "Edit Queue", "Modifier la file",
     0,
 };

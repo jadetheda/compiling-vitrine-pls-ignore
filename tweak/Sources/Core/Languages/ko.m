@@ -2943,5 +2943,7 @@ const char *const SGLanguage_ko[] = {
     "Clear (queue)", "비우기",
     "Keep queue open", "재생목록 계속 열어 두기",
     "Leave the queue open when the player minimizes", "플레이어를 최소화해도 재생목록을 열어 둡니다",
+    "Edit", "편집",
+    "Edit Queue", "재생목록 편집",
     0,
 };

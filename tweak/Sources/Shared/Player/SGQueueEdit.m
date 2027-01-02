@@ -101,6 +101,45 @@ static NSArray<SGQueueEntry *> *moved(NSArray<SGQueueEntry *> *entries, NSString
     return left;
 }
 
+BOOL SGQueueCanMoveKeysUp(NSArray<SGQueueEntry *> *entries, NSSet<NSString *> *keys) {
+    if (!keys.count || entries.count < 2) return NO;
+    for (NSInteger part = SGQueuePartQueued; part < SGQueuePartHidden; part++) {
+        BOOL sawUnselected = NO;
+        for (SGQueueEntry *entry in entries) {
+            if (entry.part != part) continue;
+            if ([keys containsObject:entry.key]) {
+                if (sawUnselected) return YES;
+            } else {
+                sawUnselected = YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static NSArray<SGQueueEntry *> *movedToTop(NSArray<SGQueueEntry *> *entries, NSSet<NSString *> *keys) {
+    if (!keys.count) return entries;
+    NSMutableArray<SGQueueEntry *> *result = [entries mutableCopy];
+    for (NSInteger part = SGQueuePartQueued; part < SGQueuePartHidden; part++) {
+        NSMutableIndexSet *slots = [NSMutableIndexSet indexSet];
+        NSMutableArray<SGQueueEntry *> *selected = [NSMutableArray array];
+        NSMutableArray<SGQueueEntry *> *rest = [NSMutableArray array];
+        for (NSUInteger i = 0; i < entries.count; i++) {
+            if (entries[i].part != part) continue;
+            [slots addIndex:i];
+            if ([keys containsObject:entries[i].key]) [selected addObject:entries[i]];
+            else [rest addObject:entries[i]];
+        }
+        if (!selected.count || !rest.count) continue;
+        NSArray<SGQueueEntry *> *ordered = [selected arrayByAddingObjectsFromArray:rest];
+        __block NSUInteger cursor = 0;
+        [slots enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+            result[idx] = ordered[cursor++];
+        }];
+    }
+    return result;
+}
+
 @interface SGQueueChange : NSObject
 @property (nonatomic, copy) NSArray<NSString *> *shown;   // the keys it was made on
 @property (nonatomic, copy) NSArray<SGQueueEntry *> *(^apply)(NSArray<SGQueueEntry *> *entries);
@@ -166,6 +205,10 @@ static NSArray<SGQueueEntry *> *moved(NSArray<SGQueueEntry *> *entries, NSString
 
 - (BOOL)move:(NSString *)key after:(NSString *)after {
     return [self change:^(NSArray<SGQueueEntry *> *entries) { return moved(entries, key, after); }];
+}
+
+- (BOOL)moveToTop:(NSSet<NSString *> *)keys {
+    return [self change:^(NSArray<SGQueueEntry *> *entries) { return movedToTop(entries, keys); }];
 }
 
 - (BOOL)change:(NSArray<SGQueueEntry *> *(^)(NSArray<SGQueueEntry *> *entries))apply {

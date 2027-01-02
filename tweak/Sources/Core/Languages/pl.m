@@ -2943,5 +2943,7 @@ const char *const SGLanguage_pl[] = {
     "Clear (queue)", "Wyczyść",
     "Keep queue open", "Zostaw kolejkę otwartą",
     "Leave the queue open when the player minimizes", "Zostawia kolejkę otwartą po zminimalizowaniu odtwarzacza",
+    "Edit", "Edytuj",
+    "Edit Queue", "Edytuj kolejkę",
     0,
 };

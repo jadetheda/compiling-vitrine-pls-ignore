@@ -2943,5 +2943,7 @@ const char *const SGLanguage_pt_BR[] = {
     "Clear (queue)", "Limpar",
     "Keep queue open", "Manter fila aberta",
     "Leave the queue open when the player minimizes", "Deixar a fila aberta ao minimizar o player",
+    "Edit", "Editar",
+    "Edit Queue", "Editar fila",
     0,
 };

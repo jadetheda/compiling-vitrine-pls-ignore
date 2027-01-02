@@ -2943,5 +2943,7 @@ const char *const SGLanguage_zh_Hans[] = {
     "Clear (queue)", "清空",
     "Keep queue open", "保持待播清单打开",
     "Leave the queue open when the player minimizes", "最小化播放器时保持待播清单打开",
+    "Edit", "编辑",
+    "Edit Queue", "编辑队列",
     0,
 };

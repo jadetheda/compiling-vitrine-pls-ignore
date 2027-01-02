@@ -2943,5 +2943,7 @@ const char *const SGLanguage_it[] = {
     "Clear (queue)", "Svuota",
     "Keep queue open", "Mantieni aperta la coda",
     "Leave the queue open when the player minimizes", "Lascia la coda aperta quando il lettore viene ridotto",
+    "Edit", "Modifica",
+    "Edit Queue", "Modifica coda",
     0,
 };

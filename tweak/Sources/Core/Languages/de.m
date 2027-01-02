@@ -2943,5 +2943,7 @@ const char *const SGLanguage_de[] = {
     "Clear (queue)", "Leeren",
     "Keep queue open", "Warteschlange geöffnet lassen",
     "Leave the queue open when the player minimizes", "Warteschlange beim Minimieren des Players geöffnet lassen",
+    "Edit", "Bearbeiten",
+    "Edit Queue", "Warteschlange bearbeiten",
     0,
 };

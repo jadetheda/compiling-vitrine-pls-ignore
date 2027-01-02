@@ -2943,5 +2943,7 @@ const char *const SGLanguage_nl[] = {
     "Clear (queue)", "Wissen",
     "Keep queue open", "Wachtrij openhouden",
     "Leave the queue open when the player minimizes", "Laat de wachtrij openstaan wanneer de speler wordt geminimaliseerd",
+    "Edit", "Wijzig",
+    "Edit Queue", "Wachtrij wijzigen",
     0,
 };

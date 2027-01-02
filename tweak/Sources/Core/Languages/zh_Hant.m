@@ -2943,5 +2943,7 @@ const char *const SGLanguage_zh_Hant[] = {
     "Clear (queue)", "清除",
     "Keep queue open", "保持待播清單開啟",
     "Leave the queue open when the player minimizes", "最小化播放器時保持待播清單開啟",
+    "Edit", "編輯",
+    "Edit Queue", "編輯佇列",
     0,
 };

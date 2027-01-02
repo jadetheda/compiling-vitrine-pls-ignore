@@ -2943,5 +2943,7 @@ const char *const SGLanguage_ja[] = {
     "Clear (queue)", "消去",
     "Keep queue open", "キューを開いたままにする",
     "Leave the queue open when the player minimizes", "プレーヤーを最小化してもキューを開いたままにする",
+    "Edit", "編集",
+    "Edit Queue", "キューを編集",
     0,
 };
