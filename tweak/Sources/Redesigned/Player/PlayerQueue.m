@@ -1935,39 +1935,35 @@ static NSString *headerClearTitle(void) {
     [self setNeedsLayout];
 }
 
-- (void)measureForWidth:(CGFloat)width
-              outTitleH:(CGFloat *)outTitleH
-                outSubH:(CGFloat *)outSubH
-            outTrailW:(CGFloat *)outTrailW
-               outIconW:(CGFloat *)outIconW
-               outIconH:(CGFloat *)outIconH {
-    CGFloat contentW = MAX(40.0, width - _leadMargin - _trailMargin);
-    CGFloat trailW = 0.0;
+typedef struct {
+    CGFloat contentW, trailW, iconW, iconH, titleW, titleH, subW, subH, groupH;
+} SGRHeaderMetrics;
+
+static const CGFloat kHeaderTrailGap = 12.0;
+
+- (SGRHeaderMetrics)measureForWidth:(CGFloat)width {
+    SGRHeaderMetrics m = {0};
+    m.contentW = MAX(40.0, width - _leadMargin - _trailMargin);
     if (_showClear) {
-        CGSize cs = [_clearButton sizeThatFits:CGSizeMake(contentW, 44.0)];
-        trailW = MAX(44.0, ceil(cs.width)) + 12.0;
+        CGSize cs = [_clearButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
+        m.trailW = MAX(44.0, ceil(cs.width)) + kHeaderTrailGap;
     } else if (_showAutoplay) {
-        CGSize ss = [_autoplaySwitchWrap sizeThatFits:CGSizeMake(contentW, 44.0)];
-        trailW = ceil(ss.width) + 12.0;
+        CGSize ss = [_autoplaySwitchWrap sizeThatFits:CGSizeMake(m.contentW, 44.0)];
+        m.trailW = ceil(ss.width) + kHeaderTrailGap;
     }
-    CGFloat iconW = 0.0, iconH = 0.0;
     if (_showIcon && _iconView.image) {
-        iconW = ceil(_iconView.image.size.width);
-        iconH = ceil(_iconView.image.size.height);
+        m.iconW = ceil(_iconView.image.size.width);
+        m.iconH = ceil(_iconView.image.size.height);
     }
-    CGFloat titleW = MAX(40.0, contentW - trailW - (_showIcon ? (iconW + kHeaderIconGap) : 0.0));
-    CGFloat titleH = ceil([_titleLabel sizeThatFits:CGSizeMake(titleW, CGFLOAT_MAX)].height);
-    if (titleH < 1.0) titleH = ceil(_titleLabel.font.lineHeight);
-    CGFloat subH = 0.0;
+    m.titleW = MAX(40.0, m.contentW - m.trailW - (_showIcon ? (m.iconW + kHeaderIconGap) : 0.0));
+    m.titleH = ceil([_titleLabel sizeThatFits:CGSizeMake(m.titleW, CGFLOAT_MAX)].height);
+    if (m.titleH < 1.0) m.titleH = ceil(_titleLabel.font.lineHeight);
     if (_showSubtitle) {
-        CGFloat subW = _showAutoplay ? MAX(40.0, contentW - trailW) : contentW;
-        subH = ceil([_subtitleLabel sizeThatFits:CGSizeMake(subW, CGFLOAT_MAX)].height);
+        m.subW = _showAutoplay ? MAX(40.0, m.contentW - m.trailW) : m.contentW;
+        m.subH = ceil([_subtitleLabel sizeThatFits:CGSizeMake(m.subW, CGFLOAT_MAX)].height);
     }
-    if (outTitleH) *outTitleH = titleH;
-    if (outSubH) *outSubH = subH;
-    if (outTrailW) *outTrailW = trailW;
-    if (outIconW) *outIconW = iconW;
-    if (outIconH) *outIconH = iconH;
+    m.groupH = m.titleH + (_showSubtitle ? (kHeaderSubGap + m.subH) : 0.0);
+    return m;
 }
 
 - (void)layoutSubviews {
@@ -1975,44 +1971,37 @@ static NSString *headerClearTitle(void) {
     CGFloat w = self.contentView.bounds.size.width;
     if (w < 1.0) return;
     BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    CGFloat titleH = 0, subH = 0, trailW = 0, iconW = 0, iconH = 0;
-    [self measureForWidth:w outTitleH:&titleH outSubH:&subH outTrailW:&trailW outIconW:&iconW outIconH:&iconH];
+    SGRHeaderMetrics m = [self measureForWidth:w];
 
-    CGFloat contentW = MAX(40.0, w - _leadMargin - _trailMargin);
     CGFloat titleLineMidY = kHeaderTop + ceil(_titleLabel.font.lineHeight) * 0.5;
     CGFloat titleX = _leadMargin;
     if (_showIcon) {
-        _iconView.frame = mirrorRect(CGRectMake(_leadMargin, titleLineMidY - iconH * 0.5, iconW, iconH), w, rtl);
-        titleX += iconW + kHeaderIconGap;
+        _iconView.frame = mirrorRect(CGRectMake(_leadMargin, titleLineMidY - m.iconH * 0.5, m.iconW, m.iconH), w, rtl);
+        titleX += m.iconW + kHeaderIconGap;
     }
-    CGFloat titleW = MAX(40.0, contentW - trailW - (_showIcon ? (iconW + kHeaderIconGap) : 0.0));
-    _titleLabel.frame = mirrorRect(CGRectMake(titleX, kHeaderTop, titleW, titleH), w, rtl);
+    _titleLabel.frame = mirrorRect(CGRectMake(titleX, kHeaderTop, m.titleW, m.titleH), w, rtl);
 
     if (_showSubtitle) {
-        CGFloat subW = _showAutoplay ? MAX(40.0, contentW - trailW) : contentW;
-        CGFloat subY = kHeaderTop + titleH + kHeaderSubGap;
-        _subtitleLabel.frame = mirrorRect(CGRectMake(_leadMargin, subY, subW, subH), w, rtl);
+        CGFloat subY = kHeaderTop + m.titleH + kHeaderSubGap;
+        _subtitleLabel.frame = mirrorRect(CGRectMake(_leadMargin, subY, m.subW, m.subH), w, rtl);
     }
 
     if (_showClear) {
-        CGFloat btnW = trailW - 12.0;
+        CGFloat btnW = m.trailW - kHeaderTrailGap;
         CGFloat btnH = 38.0;
         _clearButton.contentHorizontalAlignment = rtl ? UIControlContentHorizontalAlignmentLeft : UIControlContentHorizontalAlignmentRight;
         _clearButton.frame = mirrorRect(CGRectMake(w - _trailMargin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
     } else if (_showAutoplay) {
-        CGFloat swW = trailW - 12.0, swH = kHeaderSwitchHeight;
-        CGFloat groupH = titleH + (_showSubtitle ? (kHeaderSubGap + subH) : 0.0);
-        CGFloat groupMidY = kHeaderTop + MAX(groupH, swH) * 0.5;
-        _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(w - _trailMargin - swW, groupMidY - swH * 0.5, swW, swH), w, rtl);
+        CGFloat swW = m.trailW - kHeaderTrailGap;
+        CGFloat groupMidY = kHeaderTop + MAX(m.groupH, kHeaderSwitchHeight) * 0.5;
+        _autoplaySwitchWrap.frame = mirrorRect(CGRectMake(w - _trailMargin - swW, groupMidY - kHeaderSwitchHeight * 0.5, swW, kHeaderSwitchHeight), w, rtl);
     }
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
     CGFloat w = size.width > 1.0 ? size.width : 320.0;
-    CGFloat titleH = 0, subH = 0;
-    [self measureForWidth:w outTitleH:&titleH outSubH:&subH outTrailW:NULL outIconW:NULL outIconH:NULL];
-    CGFloat groupH = titleH + (_showSubtitle ? (kHeaderSubGap + subH) : 0.0);
-    CGFloat contentH = _showAutoplay ? MAX(groupH, kHeaderSwitchHeight) : groupH;
+    SGRHeaderMetrics m = [self measureForWidth:w];
+    CGFloat contentH = _showAutoplay ? MAX(m.groupH, kHeaderSwitchHeight) : m.groupH;
     CGFloat h = kHeaderTop + contentH + (_showSubtitle ? kHeaderBottomSub : kHeaderBottomTitle);
     return CGSizeMake(w, ceil(h));
 }
