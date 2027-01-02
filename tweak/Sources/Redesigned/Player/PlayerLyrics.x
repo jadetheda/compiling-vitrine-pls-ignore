@@ -821,14 +821,14 @@ static NSArray<UIView *> *captureQueueControlsForHide(void) {
 }
 
 static void applyQueueControlsAlpha(BOOL hidden, NSArray<UIView *> *targets) {
-    for (UIView *view in (hidden ? targets : sg_queueControlsFaded.allObjects)) {
+    for (UIView *view in targets) {
         view.alpha = hidden ? 0.0 : 1.0;
     }
 }
 
 static void applyQueueControlsTransform(BOOL hidden, BOOL reduceMotion, NSArray<UIView *> *targets) {
     if (hidden && reduceMotion) return;
-    for (UIView *view in (hidden ? targets : sg_queueControlsFaded.allObjects)) {
+    for (UIView *view in targets) {
         NSValue *saved = [sg_queueControlsTransforms objectForKey:view];
         CGAffineTransform base = saved ? saved.CGAffineTransformValue : CGAffineTransformIdentity;
         view.transform = hidden ? CGAffineTransformTranslate(base, 0.0, kQueueControlsSlideY) : base;
@@ -852,7 +852,7 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
     sg_queueControlsHidden = hidden;
     NSUInteger gen = ++sg_queueControlsGen;
     BOOL reduceMotion = SGRReduceMotion();
-    NSArray<UIView *> *targets = hidden ? captureQueueControlsForHide() : nil;
+    NSArray<UIView *> *targets = hidden ? captureQueueControlsForHide() : sg_queueControlsFaded.allObjects;
 
     stopQueueControlsAnimator();
 
@@ -901,30 +901,24 @@ static void setQueueControlsHidden(BOOL hidden, BOOL animated) {
         return;
     }
 
+    UIViewPropertyAnimator *anim = nil;
     if (reduceMotion) {
         [UIView performWithoutAnimation:^{
             applyQueueControlsTransform(hidden, YES, targets);
             resizeQueue(NO);
         }];
-        UIViewPropertyAnimator *anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.18 curve:UIViewAnimationCurveEaseOut animations:^{
+        anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.18 curve:UIViewAnimationCurveEaseOut animations:^{
             applyQueueControlsAlpha(hidden, targets);
         }];
-        [anim addCompletion:^(__unused UIViewAnimatingPosition pos) {
-            if (gen == sg_queueControlsGen) sg_queueControlsAnim = nil;
-            cleanup();
+    } else {
+        UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:springMass stiffness:springStiffness damping:springDamping initialVelocity:CGVectorMake(0.0, 0.0)];
+        anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:spring];
+        [anim addAnimations:^{
+            applyQueueControlsTransform(hidden, NO, targets);
+            applyQueueControlsAlpha(hidden, targets);
+            resizeQueue(YES);
         }];
-        sg_queueControlsAnim = anim;
-        [anim startAnimation];
-        return;
     }
-
-    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:springMass stiffness:springStiffness damping:springDamping initialVelocity:CGVectorMake(0.0, 0.0)];
-    UIViewPropertyAnimator *anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:spring];
-    [anim addAnimations:^{
-        applyQueueControlsTransform(hidden, NO, targets);
-        applyQueueControlsAlpha(hidden, targets);
-        resizeQueue(YES);
-    }];
     [anim addCompletion:^(__unused UIViewAnimatingPosition pos) {
         if (gen == sg_queueControlsGen) sg_queueControlsAnim = nil;
         cleanup();
