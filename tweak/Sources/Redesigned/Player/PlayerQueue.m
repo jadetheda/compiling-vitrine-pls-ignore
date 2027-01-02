@@ -375,6 +375,8 @@ static const NSTimeInterval kSwipeCommitDelay = 0.1;     // resetContainerFromPo
 static const CGFloat kSwipeResetDamping = 0.6;
 static const CGFloat kSwipeResetSpringVelocity = 0.9;
 
+static const UIViewAnimationOptions kSwipeAnimOpts = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+
 static CGFloat swipeRevealOffsetForWidth(CGFloat width) {
     return MAX(1.0, width) * (kSwipeRevealPercentage * 0.5);
 }
@@ -384,13 +386,19 @@ static CGFloat swipeTriggerOffsetForWidth(CGFloat width) {
 }
 
 // Spotify SPTEncoreColors.gray30 (#535353) — translucent hint until triggered.
-static UIColor *swipeQueueHintGray(CGFloat alpha) {
-    return [UIColor colorWithRed:83.0 / 255.0 green:83.0 / 255.0 blue:83.0 / 255.0 alpha:alpha];
+static UIColor *swipeQueueHintGray(void) {
+    static UIColor *color;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ color = [UIColor colorWithRed:83.0 / 255.0 green:83.0 / 255.0 blue:83.0 / 255.0 alpha:kSwipeHintGrayAlpha]; });
+    return color;
 }
 
 // Spotify green (#1ED760) — action color once triggered.
 static UIColor *swipeQueueGreen(void) {
-    return [UIColor colorWithRed:30.0 / 255.0 green:215.0 / 255.0 blue:96.0 / 255.0 alpha:1.0];
+    static UIColor *color;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ color = [UIColor colorWithRed:30.0 / 255.0 green:215.0 / 255.0 blue:96.0 / 255.0 alpha:1.0]; });
+    return color;
 }
 
 static CGFloat swipeRubberBand(CGFloat raw, CGFloat limit, CGFloat width) {
@@ -769,7 +777,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     [_queueIcon.layer removeAllAnimations];
     _queueCapsule.hidden = YES;
     _queueCapsule.alpha = 0;
-    _queueCapsule.backgroundColor = swipeQueueHintGray(kSwipeHintGrayAlpha);
+    _queueCapsule.backgroundColor = swipeQueueHintGray();
     _queueCapsule.transform = CGAffineTransformIdentity;
     _queueIcon.tintColor = UIColor.whiteColor;
     _queueIcon.transform = CGAffineTransformIdentity;
@@ -798,7 +806,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 - (void)ensureQueueCapsule {
     if (_queueCapsule) return;
     _queueCapsule = [UIView new];
-    _queueCapsule.backgroundColor = swipeQueueHintGray(kSwipeHintGrayAlpha);
+    _queueCapsule.backgroundColor = swipeQueueHintGray();
     _queueCapsule.layer.cornerCurve = kCACornerCurveCircular;
     _queueCapsule.clipsToBounds = YES;
     _queueCapsule.alpha = 0;
@@ -886,7 +894,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     UIView *capsule = _queueCapsule;
     UIImageView *icon = _queueIcon;
     if (!capsule) return;
-    UIColor *targetColor = armed ? swipeQueueGreen() : swipeQueueHintGray(kSwipeHintGrayAlpha);
+    UIColor *targetColor = armed ? swipeQueueGreen() : swipeQueueHintGray();
     UIColor *targetIconColor = armed ? UIColor.blackColor : UIColor.whiteColor;
     void (^applyColor)(void) = ^{
         capsule.backgroundColor = targetColor;
@@ -895,7 +903,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     };
     if (animated && !SGRReduceMotion()) {
         [UIView animateWithDuration:kSwipeHighlightDuration delay:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                            options:kSwipeAnimOpts
                          animations:applyColor completion:nil];
     } else {
         applyColor();
@@ -963,7 +971,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
                     };
                     if (SGRReduceMotion()) { settleIcon(); doneIcon(YES); }
                     else [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.6
-                                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:settleIcon completion:doneIcon];
+                                             options:kSwipeAnimOpts animations:settleIcon completion:doneIcon];
                 }
             }
             [CATransaction begin];
@@ -1012,7 +1020,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         _leadingAnimating = YES;
         [UIView animateWithDuration:kSwipeResetDuration delay:delay
              usingSpringWithDamping:kSwipeResetDamping initialSpringVelocity:kSwipeResetSpringVelocity
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:finish];
+                            options:kSwipeAnimOpts animations:apply completion:finish];
     } else {
         _leadingAnimating = NO;
         apply();
