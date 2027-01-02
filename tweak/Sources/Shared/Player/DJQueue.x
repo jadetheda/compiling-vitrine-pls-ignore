@@ -961,13 +961,16 @@ static BOOL djQueueNextSetIsRequestMode(void) {
 BOOL SGDJQueueNextSetEnabled(void) {
     if (!SGDJQueueNextSetVisible() || SGDJQueueNextSetBusy()) return NO;
     if (djQueueNextSetIsRequestMode()) {
-        return [queuePlayer() respondsToSelector:NSSelectorFromString(@"signal:parameters:options:loggingParams:")];
+        static SEL signalSel;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ signalSel = NSSelectorFromString(@"signal:parameters:options:loggingParams:"); });
+        return [queuePlayer() respondsToSelector:signalSel];
     }
     return YES;
 }
 
 BOOL SGDJQueueHideTrack(SPTPlayerTrack *track, NSString *reason) {
-    if (!sDJActive || !track || isCoreQueued(track) || indexIn(sQueue, track) == NSNotFound) return NO;
+    if (!SGDJQueueIsManagedTrack(track)) return NO;
     if (isCardRow(track)) return YES;
     hideTrack(track, reason ?: @"removed from inline queue");
     sSignature = nil;
@@ -998,7 +1001,7 @@ BOOL SGDJQueueTapTrack(SPTPlayerTrack *track) {
 }
 
 BOOL SGDJQueueQueueTrack(SPTPlayerTrack *track, BOOL playNext) {
-    if (!sDJActive || !track || isCoreQueued(track) || indexIn(sQueue, track) == NSNotFound) return NO;
+    if (!SGDJQueueIsManagedTrack(track)) return NO;
     if (isCardRow(track)) return YES;
     SPTPlayerTrack *own = originalOf(track);
     if (!own) return NO;
