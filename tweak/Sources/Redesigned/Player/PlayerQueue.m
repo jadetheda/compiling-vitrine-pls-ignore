@@ -1177,7 +1177,6 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
     [self resetSwipeState];
-}
 - (void)dealloc {
     dispatch_block_t finish = _dragBackdropDone;
     _dragBackdropDone = nil;
