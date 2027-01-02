@@ -686,7 +686,18 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     _dragBackdropDone = nil;
     if (finish) finish();
 }
+- (void)restoreDragClips {
+    if (!_dragSavedClips) return;
+    self.clipsToBounds = _dragPrevClips;
+    _dragSavedClips = NO;
+}
+- (void)removeDragBackdropAnimations {
+    [_dragShadow.layer removeAllAnimations];
+    [_dragBlur.layer removeAllAnimations];
+}
 - (void)updateDragBackdropAnimated:(BOOL)animated {
+    static const UIViewAnimationOptions kAnimOpts = UIViewAnimationOptionBeginFromCurrentState
+        | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut;
     BOOL want = (_dragInteractive || _dragStateActive);
     BOOL settled = want ? (_dragBlur != nil) : (animated || (!_dragSavedClips && !_dragBackdropDone && (!_dragBlur || _dragBlur.hidden) && (!_dragShadow || _dragShadow.hidden)));
     if (want == _dragBackdropVisible && settled) return;
@@ -721,20 +732,15 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
             self->_dragBlur.alpha = 1.0;
         };
         if (animated && !SGRReduceMotion()) {
-            [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
-                             animations:show completion:nil];
+            [UIView animateWithDuration:0.14 delay:0 options:kAnimOpts animations:show completion:nil];
         } else {
-            [_dragShadow.layer removeAllAnimations];
-            [_dragBlur.layer removeAllAnimations];
+            [self removeDragBackdropAnimations];
             show();
         }
         return;
     }
     if (!_dragBlur && !_dragShadow) {
-        if (_dragSavedClips) {
-            self.clipsToBounds = _dragPrevClips;
-            _dragSavedClips = NO;
-        }
+        [self restoreDragClips];
         [self finishDragBackdropCompletion];
         return;
     }
@@ -750,18 +756,13 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         if (!cell || cell->_dragBackdropToken != token || cell->_dragBackdropVisible) return;
         cell->_dragShadow.hidden = YES;
         cell->_dragBlur.hidden = YES;
-        if (cell->_dragSavedClips) {
-            cell.clipsToBounds = cell->_dragPrevClips;
-            cell->_dragSavedClips = NO;
-        }
+        [cell restoreDragClips];
         [cell finishDragBackdropCompletion];
     };
     if (animated && !SGRReduceMotion()) {
-        [UIView animateWithDuration:0.13 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
-                         animations:hide completion:done];
+        [UIView animateWithDuration:0.13 delay:0 options:kAnimOpts animations:hide completion:done];
     } else {
-        [_dragShadow.layer removeAllAnimations];
-        [_dragBlur.layer removeAllAnimations];
+        [self removeDragBackdropAnimations];
         hide();
         done(YES);
     }
