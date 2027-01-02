@@ -1477,11 +1477,17 @@ BOOL SGRPlayerToggleQueue(void) {
     return YES;
 }
 
+static const CFTimeInterval kOpenQueueTimeout = 2.5;
+
+static void clearPendingOpenQueue(void) {
+    sg_openQueuePendingUntil = 0;
+    sg_openQueueRetryAfter = 0;
+}
+
 static BOOL pendingQueueWanted(void) {
     if (sg_openQueuePendingUntil <= 0) return NO;
     if (CACurrentMediaTime() > sg_openQueuePendingUntil || !SGRPlayerQueueFits()) {
-        sg_openQueuePendingUntil = 0;
-        sg_openQueueRetryAfter = 0;
+        clearPendingOpenQueue();
         return NO;
     }
     return YES;
@@ -1504,16 +1510,14 @@ static void openQueueNow(BOOL animated) {
 static void consumePendingOpenQueue(void) {
     if (!pendingQueueWanted()) return;
     if (SGRPlayerQueueOpen()) {
-        sg_openQueuePendingUntil = 0;
-        sg_openQueueRetryAfter = 0;
+        clearPendingOpenQueue();
         return;
     }
     UIView *host = sg_host;
     BOOL attached = host && (host.window != nil || host.superview != nil || sg_player.isBeingPresented);
     if (!attached || host.bounds.size.height < kLivingHeight || sg_moving) return;
     if (!layoutForMode(host, YES).ok) return;
-    sg_openQueuePendingUntil = 0;
-    sg_openQueueRetryAfter = 0;
+    clearPendingOpenQueue();
     openQueueNow(NO);
 }
 
@@ -1535,27 +1539,26 @@ void SGRPlayerOpenQueue(void) {
     BOOL playerVisible = (host && host.window != nil && player && !player.isBeingDismissed);
     if (playerVisible) {
         sg_reopenQueueAfterDismiss = NO;
-        sg_openQueuePendingUntil = 0;
-        sg_openQueueRetryAfter = 0;
+        clearPendingOpenQueue();
         if (SGRPlayerQueueOpen()) return;
         if (!sg_moving && layoutForMode(host, YES).ok) {
             openQueueNow(YES);
         } else {
-            sg_openQueuePendingUntil = CACurrentMediaTime() + 2.5;
+            sg_openQueuePendingUntil = CACurrentMediaTime() + kOpenQueueTimeout;
             [host setNeedsLayout];
         }
         return;
     }
     if (player && player.isBeingDismissed) {
         sg_reopenQueueAfterDismiss = YES;
-        sg_openQueuePendingUntil = CACurrentMediaTime() + 2.5;
+        sg_openQueuePendingUntil = CACurrentMediaTime() + kOpenQueueTimeout;
         sg_openQueueRetryAfter = 0;
         return;
     }
     sg_reopenQueueAfterDismiss = NO;
     CFTimeInterval now = CACurrentMediaTime();
     if (now < sg_openQueueRetryAfter) return;
-    sg_openQueuePendingUntil = now + 2.5;
+    sg_openQueuePendingUntil = now + kOpenQueueTimeout;
     sg_openQueueRetryAfter = now + 0.15;
     // Pre-open the queue before expanding so PlayerMorph targets the queue header thumbnail from frame 0
     // instead of expanding to the full cover and switching to queue afterward.
@@ -1565,8 +1568,7 @@ void SGRPlayerOpenQueue(void) {
         preopened = SGRPlayerQueueOpen();
     }
     if (!SGRNowPlayingBarOpenPlayer()) {
-        sg_openQueuePendingUntil = 0;
-        sg_openQueueRetryAfter = 0;
+        clearPendingOpenQueue();
         if (preopened && !playerVisible) setOpen(NO, NO);
         SGLog(@"redesign player: could not open player for legacy queue redirect");
     }
@@ -1703,8 +1705,7 @@ static void replace(void) {
     // The landscape screen outlives the lines for a track without lyrics, but not the player.
     SGRPlayerShowLandscape(NO);
     if (!((UIViewController *)self).isBeingPresented && !sg_reopenQueueAfterDismiss) {
-        sg_openQueuePendingUntil = 0;
-        sg_openQueueRetryAfter = 0;
+        clearPendingOpenQueue();
     }
     %orig;
 }
@@ -1756,8 +1757,7 @@ static void replace(void) {
     %orig;
     sg_playerVisible = YES;
     if (SGRPlayerQueueOpen()) {
-        sg_openQueuePendingUntil = 0;
-        sg_openQueueRetryAfter = 0;
+        clearPendingOpenQueue();
     } else {
         consumePendingOpenQueue();
     }
