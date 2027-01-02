@@ -183,9 +183,10 @@ CGFloat SGDJQueueActionLeadingEdge(UIView *page, UIView *edit) {
 
 static void renderNextDJSet(UIView *page, UIView *edit, BOOL visible) {
     BOOL requestMode = SGInt(SGKeyDJQueueSetMode, SGDJQueueSetModeSkip) == SGDJQueueSetModeRequest;
-    BOOL enabled = !sPickingSegment && !sHandingOver && (!requestMode ||
+    BOOL busy = SGDJQueueNextSetBusy();
+    BOOL enabled = !busy && (!requestMode ||
         [queuePlayer() respondsToSelector:NSSelectorFromString(@"signal:parameters:options:loggingParams:")]);
-    NSString *title = sPickingSegment ? SGL(@"Changing…") : SGL(@"Next DJ Set");
+    NSString *title = busy ? SGL(@"Changing…") : SGL(@"Next DJ Set");
     if (SGRedesignedUI()) SGRDJQueueDrawNextSet(page, edit, visible, enabled, requestMode, title);
     else SGDJNativeDrawNextSet(page, edit, visible, enabled, requestMode, title);
 }
@@ -956,6 +957,10 @@ BOOL SGDJQueueNextSetBusy(void) {
 
 static BOOL djQueueNextSetIsRequestMode(void) {
     return SGInt(SGKeyDJQueueSetMode, SGDJQueueSetModeSkip) == SGDJQueueSetModeRequest;
+}
+
+BOOL SGDJQueueNextSetRequestMode(void) {
+    return djQueueNextSetIsRequestMode();
 }
 
 BOOL SGDJQueueNextSetEnabled(void) {

@@ -5,3 +5,5 @@ void SGDJQueueNextSetTapped(void);
 CGFloat SGDJQueueActionLeadingEdge(UIView *page, UIView *edit);
 void SGDJNativeDrawNextSet(UIView *page, UIView *edit, BOOL visible, BOOL enabled, BOOL requestMode, NSString *title);
 void SGRDJQueueDrawNextSet(UIView *page, UIView *edit, BOOL visible, BOOL enabled, BOOL requestMode, NSString *title);
+UIButton *SGRDJQueueMakeNextSetButton(void);
+void SGRDJQueueUpdateNextSetButton(UIButton *button, BOOL enabled, BOOL requestMode, NSString *title, CGFloat fontSize);

@@ -163,9 +163,9 @@ static void clearEdgeFeatherMaskOnView(UIView *view) {
 NSString *SGRPlayerQueueTaken(void) {
     SPTPlayerState *state = SGPlayerState();
     NSString *context = SGURIString(state.contextURI), *jam = state.options.modes[@"jam"];
-    if (SGPlayerVoice() || [context hasPrefix:@"spotify:internal:"] || [context isEqualToString:SGDJPlaylistURI]) return @"the DJ plays";
+    if (SGPlayerVoice() || [context hasPrefix:@"spotify:internal:"]) return @"the DJ plays";
     // Spotify's DJ uses the inline queue through DJQueue.h when enabled; otherwise its own page opens.
-    if (([context isEqualToString:@"spotify:playlist:37i9dQZF1EYkqdzj48dyYq"]
+    if (([context isEqualToString:SGDJPlaylistURI]
          || ([context hasPrefix:@"spotify:playlist:"] && state.track.metadata[@"segment"]))
         && !SGDJQueueEnabledForState(state)) return @"the DJ plays";
     return jam && ![jam isEqualToString:@"off"] ? @"in a Jam" : nil;
@@ -1956,6 +1956,7 @@ static NSString *headerClearTitle(void) {
                trailMargin:(CGFloat)trailMargin
                      large:(BOOL)large;
 - (void)setActionTitle:(NSString *)title accessibilityLabel:(NSString *)label enabled:(BOOL)enabled;
+- (void)setNextSetVisible:(BOOL)visible title:(NSString *)title requestMode:(BOOL)requestMode enabled:(BOOL)enabled;
 @end
 
 @implementation SGRQueueHeaderCell {
@@ -1963,8 +1964,9 @@ static NSString *headerClearTitle(void) {
     UILabel *_subtitleLabel;
     UIImageView *_iconView;
     UIButton *_clearButton;
+    UIButton *_nextSetButton;
     CGFloat _leadMargin, _trailMargin;
-    BOOL _showIcon, _showSubtitle, _showClear, _showAutoplay;
+    BOOL _showIcon, _showSubtitle, _showClear, _showNextSet, _showAutoplay;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1998,6 +2000,10 @@ static NSString *headerClearTitle(void) {
     _clearButton.hidden = YES;
     [_clearButton addTarget:self action:@selector(handleClear) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:_clearButton];
+
+    _nextSetButton = SGRDJQueueMakeNextSetButton();
+    _nextSetButton.hidden = YES;
+    [self.contentView addSubview:_nextSetButton];
 
     _autoplaySwitchWrap = [SGRQueueSwitch new];
     _autoplaySwitchWrap.hidden = YES;
@@ -2064,6 +2070,17 @@ static NSString *headerClearTitle(void) {
     [self setNeedsLayout];
 }
 
+- (void)setNextSetVisible:(BOOL)visible title:(NSString *)title requestMode:(BOOL)requestMode enabled:(BOOL)enabled {
+    _showNextSet = visible;
+    _nextSetButton.hidden = !visible;
+    _nextSetButton.userInteractionEnabled = visible;
+    if (visible) {
+        CGFloat fontSize = SGRFont(UIFontTextStyleFootnote, UIFontWeightBold, UIContentSizeCategoryAccessibilityLarge).pointSize;
+        SGRDJQueueUpdateNextSetButton(_nextSetButton, enabled, requestMode, title ?: SGL(@"Next DJ Set"), fontSize);
+    }
+    [self setNeedsLayout];
+}
+
 typedef struct {
     CGFloat contentW, trailW, iconW, iconH, titleW, titleH, subW, subH, groupH;
 } SGRHeaderMetrics;
@@ -2073,7 +2090,11 @@ static const CGFloat kHeaderTrailGap = 12.0;
 - (SGRHeaderMetrics)measureForWidth:(CGFloat)width {
     SGRHeaderMetrics m = {0};
     m.contentW = MAX(40.0, width - _leadMargin - _trailMargin);
-    if (_showClear) {
+    if (_showNextSet) {
+        CGSize ns = [_nextSetButton sizeThatFits:CGSizeMake(200.0, 44.0)];
+        CGFloat maxTrail = MAX(100.0, m.contentW - 108.0);
+        m.trailW = MIN(ceil(ns.width), maxTrail) + kHeaderTrailGap;
+    } else if (_showClear) {
         CGSize cs = [_clearButton sizeThatFits:CGSizeMake(m.contentW, 44.0)];
         m.trailW = MAX(44.0, ceil(cs.width)) + kHeaderTrailGap;
     } else if (_showAutoplay) {
@@ -2115,7 +2136,11 @@ static const CGFloat kHeaderTrailGap = 12.0;
         _subtitleLabel.frame = mirrorRect(CGRectMake(_leadMargin, subY, m.subW, m.subH), w, rtl);
     }
 
-    if (_showClear) {
+    if (_showNextSet) {
+        CGFloat btnW = m.trailW - kHeaderTrailGap;
+        CGFloat btnH = 44.0;
+        _nextSetButton.frame = mirrorRect(CGRectMake(w - _trailMargin - btnW, titleLineMidY - btnH * 0.5, btnW, btnH), w, rtl);
+    } else if (_showClear) {
         CGFloat btnW = m.trailW - kHeaderTrailGap;
         CGFloat btnH = 38.0;
         _clearButton.contentHorizontalAlignment = rtl ? UIControlContentHorizontalAlignmentLeft : UIControlContentHorizontalAlignmentRight;
@@ -2127,10 +2152,20 @@ static const CGFloat kHeaderTrailGap = 12.0;
     }
 }
 
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit) return hit;
+    if (_showNextSet && !_nextSetButton.hidden && _nextSetButton.enabled && !self.hidden && self.alpha > 0.01 && self.userInteractionEnabled) {
+        CGPoint inButton = [_nextSetButton convertPoint:point fromView:self];
+        if ([_nextSetButton pointInside:inButton withEvent:event]) return _nextSetButton;
+    }
+    return nil;
+}
+
 - (CGSize)sizeThatFits:(CGSize)size {
     CGFloat w = size.width > 1.0 ? size.width : 320.0;
     SGRHeaderMetrics m = [self measureForWidth:w];
-    CGFloat contentH = _showAutoplay ? MAX(m.groupH, kHeaderSwitchHeight) : m.groupH;
+    CGFloat contentH = _showAutoplay ? MAX(m.groupH, kHeaderSwitchHeight) : (_showNextSet ? MAX(m.groupH, 32.0) : m.groupH);
     CGFloat h = kHeaderTop + contentH + (_showSubtitle ? kHeaderBottomSub : kHeaderBottomTitle);
     return CGSizeMake(w, ceil(h));
 }
@@ -2441,11 +2476,14 @@ static const CGFloat kHeaderTrailGap = 12.0;
 
 // The menu's actions, and the handle's two.
 - (NSArray<UIAccessibilityCustomAction *> *)spokenFor:(NSString *)identifier {
+    SPTPlayerTrack *track = _tracks[identifier ?: @""];
+    if (_djMode && SGDJQueueIsCardRow(track)) return @[];
     __weak SGRQueueView *weakSelf = self;
     NSMutableArray<UIAccessibilityCustomAction *> *spoken = [NSMutableArray array];
-    NSString *(^now)(void) = [self keyLater:identifier];
-    NSString *address = SGURIString(_tracks[identifier ?: @""].URI);
-    BOOL upcomingQueueable = ![identifier hasPrefix:@"<"]
+    BOOL played = [identifier hasPrefix:@"<"];
+    BOOL djManaged = _djMode && !played && SGDJQueueIsManagedTrack(track);
+    NSString *address = SGURIString(track.URI);
+    BOOL upcomingQueueable = !played && !djManaged
                           && ([address hasPrefix:@"spotify:track:"] || isEpisode(address));
     if (upcomingQueueable) {
         [spoken addObject:[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Add to Queue") image:[UIImage systemImageNamed:@"text.line.last.and.arrowtriangle.forward"]
@@ -2454,10 +2492,20 @@ static const CGFloat kHeaderTrailGap = 12.0;
             return YES;
         }]];
     }
-    if (![identifier hasPrefix:@"<"]) [spoken addObjectsFromArray:@[
-        [[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Move up") actionHandler:^BOOL(UIAccessibilityCustomAction *action) { return [weakSelf step:now() by:-1]; }],
-        [[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Move down") actionHandler:^BOOL(UIAccessibilityCustomAction *action) { return [weakSelf step:now() by:1]; }],
-    ]];
+    if (djManaged) {
+        NSInteger idx = [self djIndexOfTrack:track];
+        NSInteger minIdx = [self djMinManagedIndex];
+        if (idx != NSNotFound && minIdx != NSNotFound && idx > minIdx)
+            [spoken addObject:[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Move up") actionHandler:^BOOL(UIAccessibilityCustomAction *action) { return [weakSelf step:identifier by:-1]; }]];
+        if (idx != NSNotFound && minIdx != NSNotFound && idx >= minIdx && idx + 1 < (NSInteger)_djUpcoming.count)
+            [spoken addObject:[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Move down") actionHandler:^BOOL(UIAccessibilityCustomAction *action) { return [weakSelf step:identifier by:1]; }]];
+    } else if (!played) {
+        NSString *(^now)(void) = [self keyLater:identifier];
+        [spoken addObjectsFromArray:@[
+            [[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Move up") actionHandler:^BOOL(UIAccessibilityCustomAction *action) { return [weakSelf step:now() by:-1]; }],
+            [[UIAccessibilityCustomAction alloc] initWithName:SGL(@"Move down") actionHandler:^BOOL(UIAccessibilityCustomAction *action) { return [weakSelf step:now() by:1]; }],
+        ]];
+    }
     for (NSArray<UIAction *> *group in [self menuFor:identifier]) for (UIAction *item in group)
         [spoken addObject:[[UIAccessibilityCustomAction alloc] initWithName:item.title image:item.image actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
             [item performWithSender:nil target:nil];
@@ -2495,16 +2543,15 @@ static const CGFloat kHeaderTrailGap = 12.0;
     BOOL showAutoplay = (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable);
     BOOL showNextSet = (_djMode && part == SGQueuePartComing && SGDJQueueNextSetVisible());
     BOOL showClear = (part == SGQueuePartQueued);
-    BOOL showAction = showClear || showNextSet;
     CGFloat leadMargin = 0, trailMargin = 0;
     [self applyContainerMarginsToCell:header lead:&leadMargin trail:&trailMargin];
     __weak SGRQueueView *weakSelf = self;
-    header.onClear = showNextSet ? ^{ SGDJQueueNextSetTapped(); } : (showClear ? ^{ [weakSelf clear]; } : nil);
+    header.onClear = showClear ? ^{ [weakSelf clear]; } : nil;
     header.onAutoplay = showAutoplay ? ^(BOOL on) { [weakSelf setAutoplay:on]; } : nil;
     [header configureTitle:[self titleOf:part]
                   subtitle:subtitle
                       icon:icon
-                 showClear:showAction
+                 showClear:showClear
               showAutoplay:showAutoplay
                 autoplayOn:(_autoplay == SGAutoplayOn)
                 leadMargin:leadMargin
@@ -2513,8 +2560,11 @@ static const CGFloat kHeaderTrailGap = 12.0;
     if (showNextSet) {
         BOOL busy = SGDJQueueNextSetBusy();
         NSString *nextTitle = busy ? SGL(@"Changing…") : SGL(@"Next DJ Set");
-        [header setActionTitle:nextTitle accessibilityLabel:SGL(@"Next DJ Set") enabled:SGDJQueueNextSetEnabled()];
-    } else if (showClear) {
+        [header setNextSetVisible:YES title:nextTitle requestMode:SGDJQueueNextSetRequestMode() enabled:SGDJQueueNextSetEnabled()];
+    } else {
+        [header setNextSetVisible:NO title:nil requestMode:NO enabled:NO];
+    }
+    if (showClear) {
         [header setActionTitle:headerClearTitle() accessibilityLabel:SGL(@"Clear queue") enabled:YES];
     }
     if (showAutoplay) _switch = header.autoplaySwitchWrap.control;
@@ -3173,7 +3223,7 @@ static BOOL isDJManagedKey(NSString *key) {
 - (void)player:(id)player queueDidChange:(SPTPlayerQueueImplementation *)queue {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self->_observed || ![queue respondsToSelector:@selector(nextTracks)]) return;
-        self->_played = queue.prevTracks ?: @[];
+        if (!self->_djMode) self->_played = queue.prevTracks ?: @[];
         [self->_editor queueIs:queue.nextTracks ?: @[]];
     });
 }
@@ -3181,7 +3231,7 @@ static BOOL isDJManagedKey(NSString *key) {
 - (void)readQueue:(void (^)(id, NSArray<SPTPlayerTrack *> *))done {
     [(id<SGRQueuePlayer>)SGPlayer() getQueueWithCallback:^(SPTPlayerQueueImplementation *queue) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            self->_played = queue.prevTracks ?: @[];
+            if (!self->_djMode) self->_played = queue.prevTracks ?: @[];
             // One of an earlier song is shown and not written to: Spotify's next report is on its way. Nor is a Jam's or
             // the DJ's that began since.
             NSString *playing = SGPlayerState().track.UID;

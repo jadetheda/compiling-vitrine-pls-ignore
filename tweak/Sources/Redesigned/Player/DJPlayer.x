@@ -194,7 +194,7 @@ static void styleFooter(UIViewController *unit) {
     }
 
     SGRGlyphButton *queue = glyphButtonIn(host, &kQueueKey, @"list.bullet", @"Queue", SGRPrimary(), ^{
-        SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
+        if (!SGRPlayerToggleQueue()) SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
     });
     queue.bounds = CGRectMake(0, 0, 44, 44);
     queue.center = CGPointMake(slot(2), middleY);

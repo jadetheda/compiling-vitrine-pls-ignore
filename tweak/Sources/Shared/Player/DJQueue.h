@@ -34,6 +34,7 @@ NSInteger SGDJQueueTopPairEndIndex(void);
 BOOL SGDJQueueNextSetVisible(void);
 BOOL SGDJQueueNextSetEnabled(void);
 BOOL SGDJQueueNextSetBusy(void);
+BOOL SGDJQueueNextSetRequestMode(void);
 BOOL SGDJQueueHideTrack(SPTPlayerTrack *track, NSString *reason);
 BOOL SGDJQueueMoveTrack(NSInteger fromIndex, NSInteger toIndex);
 BOOL SGDJQueueTapTrack(SPTPlayerTrack *track);
