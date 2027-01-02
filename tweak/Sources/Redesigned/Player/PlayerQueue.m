@@ -2974,6 +2974,7 @@ static const CGFloat kHeaderTrailGap = 12.0;
 }
 
 - (void)dealloc {
+    if (SGRPlayerQueueControlsHidden()) SGRPlayerSetQueueControlsHidden(NO, NO);
     [self clearEdgeFeatherMasks];
     [_observed removePlayerQueueObserver:self];
 }
