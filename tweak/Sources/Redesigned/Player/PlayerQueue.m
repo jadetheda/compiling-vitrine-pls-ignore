@@ -38,8 +38,12 @@ static inline SGREdgeFeatherMetrics edgeFeatherMetricsForHeight(CGFloat height) 
     return (SGREdgeFeatherMetrics){topH, botH, midH};
 }
 
-static NSDictionary<NSString *, id<CAAction>> *edgeFeatherNoActions(void) {
-    static NSDictionary<NSString *, id<CAAction>> *actions;
+@interface CALayer (SGRQueue)
+@property (nonatomic) BOOL allowsGroupBlending;
+@end
+
+static NSDictionary *edgeFeatherNoActions(void) {
+    static NSDictionary *actions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         id nullAction = NSNull.null;
@@ -62,7 +66,7 @@ static BOOL isEdgeFeatherMaskLayer(CALayer *layer) {
 }
 
 static CALayer *makeEdgeFeatherMaskLayer(void) {
-    NSDictionary<NSString *, id<CAAction>> *noActions = edgeFeatherNoActions();
+    NSDictionary *noActions = edgeFeatherNoActions();
     CALayer *mask = [CALayer layer];
     mask.name = kSGREdgeFeatherMaskName;
     mask.anchorPoint = CGPointMake(0.5, 0.0);
@@ -698,10 +702,6 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 - (void)dealloc {
     _backdrop.delegate = nil;
 }
-@end
-
-@interface CALayer (SGRQueue)
-@property (nonatomic) BOOL allowsGroupBlending;
 @end
 
 @interface SGRQueueCell : UICollectionViewListCell <UIGestureRecognizerDelegate>
