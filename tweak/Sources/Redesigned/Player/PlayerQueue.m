@@ -158,21 +158,18 @@ static NSString *stripHTMLTags(NSString *text) {
 static NSString *decodeHTMLEntities(NSString *text) {
     if (!text.length || [text rangeOfString:@"&"].location == NSNotFound) return text;
     static NSRegularExpression *entities;
+    static NSDictionary<NSString *, NSString *> *named;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         entities = [NSRegularExpression regularExpressionWithPattern:@"&(amp|lt|gt|quot|apos|nbsp|#x[0-9a-fA-F]+|#[0-9]+);" options:0 error:nil];
+        named = @{@"amp": @"&", @"lt": @"<", @"gt": @">", @"quot": @"\"", @"apos": @"'", @"nbsp": @" "};
     });
     NSMutableString *mut = [text mutableCopy];
     NSArray<NSTextCheckingResult *> *matches = [entities matchesInString:mut options:0 range:NSMakeRange(0, mut.length)];
     for (NSTextCheckingResult *match in [matches reverseObjectEnumerator]) {
-        NSString *tok = [mut substringWithRange:[match rangeAtIndex:1]], *rep = nil;
-        if ([tok isEqualToString:@"amp"]) rep = @"&";
-        else if ([tok isEqualToString:@"lt"]) rep = @"<";
-        else if ([tok isEqualToString:@"gt"]) rep = @">";
-        else if ([tok isEqualToString:@"quot"]) rep = @"\"";
-        else if ([tok isEqualToString:@"apos"]) rep = @"'";
-        else if ([tok isEqualToString:@"nbsp"]) rep = @" ";
-        else if ([tok hasPrefix:@"#"]) {
+        NSString *tok = [mut substringWithRange:[match rangeAtIndex:1]];
+        NSString *rep = named[tok];
+        if (!rep && [tok hasPrefix:@"#"]) {
             BOOL hex = [tok hasPrefix:@"#x"] || [tok hasPrefix:@"#X"];
             unsigned long cp = strtoul(tok.UTF8String + (hex ? 2 : 1), NULL, hex ? 16 : 10);
             if (cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) {
