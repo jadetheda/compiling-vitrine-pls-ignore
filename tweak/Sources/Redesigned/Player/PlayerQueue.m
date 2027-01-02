@@ -20,6 +20,18 @@
 
 static const CGFloat kCover = SGSongCoverSide, kRowPadding = 4, kFade = 16;
 static const NSUInteger kAskedAtOnce = 50;
+static NSString *const kSGREdgeFeatherMaskName = @"sgr_edgeFeather";
+
+static NSArray<NSNumber *> *fadeLocationsForHeight(CGFloat height) {
+    CGFloat topEnd = MIN(0.5, (kFade * 0.5) / height);
+    CGFloat botStart = MAX(topEnd, 1.0 - kFade / height);
+    return @[@0, @(topEnd), @(botStart), @1];
+}
+
+static void clearEdgeFeatherMaskOnView(UIView *view) {
+    CALayer *mask = view.layer.mask;
+    if ([mask.name isEqualToString:kSGREdgeFeatherMaskName]) view.layer.mask = nil;
+}
 
 @interface SPTPlayerQueueImplementation : NSObject <NSCopying>
 @property (nonatomic, readonly) SPTPlayerTrack *track;
@@ -1052,6 +1064,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
     _dragInteractive = NO;
     _dragStateActive = NO;
     _dragDropSettling = NO;
+    clearEdgeFeatherMaskOnView(self);
     if (_dragBackdropVisible || _dragBlur || _dragShadow || _dragSavedClips || _dragBackdropDone) [self updateDragBackdropAnimated:NO];
     self.alpha = 1.0;
     self.transform = CGAffineTransformIdentity;
@@ -1107,15 +1120,18 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
 @end
 @interface SGRQueueList : UICollectionView
 @property (nonatomic, readonly) BOOL hasInteractiveMovement;
+@property (nonatomic, readonly, weak) SGRQueueCell *backdropCell;
 @property (nonatomic, copy) dispatch_block_t interactiveMovementDidBegin;
 @property (nonatomic, copy) dispatch_block_t interactiveMovementDidEnd;
 @property (nonatomic, copy) dispatch_block_t dragBackdropDidBegin;
+@property (nonatomic, copy) dispatch_block_t dragBackdropDidUpdate;
 @property (nonatomic, copy) dispatch_block_t dragBackdropDidEnd;
 @end
 @implementation SGRQueueList {
     NSUInteger _movementGeneration;
     NSUInteger _backdropGeneration;
     __weak SGRQueueCell *_draggedCell;
+    __weak SGRQueueCell *_backdropCell;
     NSInteger _draggedSection;
     BOOL _hasDraggedSection;
     BOOL _hasDragBounds;
@@ -1212,12 +1228,11 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         _backdropGeneration++;
         _backdropActive = YES;
         [self setDragBackdropUnclipped:YES];
-        if (_dragBackdropDidBegin) _dragBackdropDidBegin();
         UICollectionViewCell *cell = [self cellForItemAtIndexPath:indexPath];
-        if ([cell isKindOfClass:SGRQueueCell.class]) {
-            _draggedCell = (SGRQueueCell *)cell;
-            [_draggedCell setDragInteractive:YES animated:!SGRReduceMotion()];
-        }
+        _draggedCell = [cell isKindOfClass:SGRQueueCell.class] ? (SGRQueueCell *)cell : nil;
+        _backdropCell = _draggedCell;
+        if (_dragBackdropDidBegin) _dragBackdropDidBegin();
+        if (_draggedCell) [_draggedCell setDragInteractive:YES animated:!SGRReduceMotion()];
         if (_interactiveMovementDidBegin) _interactiveMovementDidBegin();
     } else {
         [self resetDragBounds];
@@ -1258,6 +1273,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         targetPosition.x = CGRectGetMidX(self.bounds);
     }
     [super updateInteractiveMovementTargetPosition:targetPosition];
+    if (_backdropActive && _dragBackdropDidUpdate) _dragBackdropDidUpdate();
 }
 
 - (dispatch_block_t)makeBackdropFinishForGeneration:(NSUInteger)backdropGeneration {
@@ -1266,6 +1282,7 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         SGRQueueList *list = weakSelf;
         if (!list || list->_backdropGeneration != backdropGeneration || list->_hasInteractiveMovement) return;
         list->_backdropActive = NO;
+        list->_backdropCell = nil;
         [list setDragBackdropUnclipped:NO];
         if (list->_dragBackdropDidEnd) list->_dragBackdropDidEnd();
     };
@@ -2011,6 +2028,7 @@ static NSString *headerClearTitle(void) {
 
 - (void)prepareForReuse {
     [super prepareForReuse];
+    clearEdgeFeatherMaskOnView(self);
     _onClear = nil;
     _onAutoplay = nil;
 }
@@ -2042,6 +2060,7 @@ static NSString *headerClearTitle(void) {
     BOOL _needsSettleAfterDrag;                               // defers inset/offset settle until interactive movement ends
     BOOL _dragHidMask;                                        // dropped _listWrap mask while dragBlur lifted a row
     BOOL _needsLayoutAfterDrag;                               // invalidates compositional layout once drag return settles
+    NSHashTable<UIView *> *_maskedEdgeViews;                  // non-dragged rows/headers feathered while _listWrap.layer.mask is nil
     SGAutoplay _autoplay;                                     // Spotify's setting as it is shown, unavailable for an episode
     BOOL _autoplayWasOff;                                     // since the list opened: its heading stays under the finger
     __weak UISwitch *_switch;
@@ -2094,17 +2113,20 @@ static NSString *headerClearTitle(void) {
         SGRQueueView *view = weakSelf;
         if (!view) return;
         SGPlayFeedback(SGFeedbackGrab);
-        // Drop the offscreen layer.mask compositing pass while keeping rectilinear vertical clipping on _listWrap.
+        // Drop _listWrap's offscreen mask so CABackdropLayer inside the lifted row can sample behind the queue,
+        // and apply the same top/bottom feather gradient directly to the non-dragged rows/headers at the edges.
         view->_dragHidMask = YES;
         view->_listWrap.layer.mask = nil;
+        [view updateEdgeFeatherMasks];
+    };
+    _list.dragBackdropDidUpdate = ^{
+        SGRQueueView *view = weakSelf;
+        if (view && view->_dragHidMask) [view updateEdgeFeatherMasks];
     };
     _list.dragBackdropDidEnd = ^{
         SGRQueueView *view = weakSelf;
         if (!view || view->_list.hasInteractiveMovement) return;
-        if (view->_dragHidMask) {
-            view->_dragHidMask = NO;
-            view->_listWrap.layer.mask = view->_fade;
-        }
+        [view restoreListMask];
     };
     _list.interactiveMovementDidEnd = ^{
         SGRQueueView *view = weakSelf;
@@ -2582,6 +2604,77 @@ static NSString *headerClearTitle(void) {
     if (outTrail) *outTrail = rtl ? left : right;
 }
 
+- (void)clearEdgeFeatherMasks {
+    if (!_maskedEdgeViews.count) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (UIView *view in _maskedEdgeViews) clearEdgeFeatherMaskOnView(view);
+    [_maskedEdgeViews removeAllObjects];
+    [CATransaction commit];
+}
+
+- (void)restoreListMask {
+    if (!_dragHidMask) return;
+    _dragHidMask = NO;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _listWrap.layer.mask = _fade;
+    [self clearEdgeFeatherMasks];
+    [CATransaction commit];
+}
+
+- (void)updateEdgeFeatherMasks {
+    if (!_dragHidMask) return;
+    CGRect wrapBounds = _listWrap.bounds;
+    CGFloat height = wrapBounds.size.height;
+    if (!isfinite(height) || height < 1.0) {
+        [self clearEdgeFeatherMasks];
+        return;
+    }
+    NSArray<NSNumber *> *locations = fadeLocationsForHeight(height);
+    CGFloat topEndY = locations[1].doubleValue * height;
+    CGFloat botStartY = locations[2].doubleValue * height;
+    NSArray *colors = _fade.colors;
+    UIView *skipCell = _list.backdropCell;
+    __block NSHashTable<UIView *> *active = nil;
+
+    void (^applyToView)(UIView *) = ^(UIView *view) {
+        if (!view || view == skipCell) return;
+        CALayer *existing = view.layer.mask;
+        BOOL isOurs = [existing isKindOfClass:CAGradientLayer.class] && [existing.name isEqualToString:kSGREdgeFeatherMaskName];
+        if (existing && !isOurs) return;
+        CGRect inWrap = [_listWrap convertRect:view.bounds fromView:view];
+        if (CGRectIsNull(inWrap) || CGRectIsInfinite(inWrap) || !isfinite(inWrap.origin.y) || !isfinite(inWrap.size.height)) return;
+        BOOL hitsTop = CGRectGetMinY(inWrap) < topEndY && CGRectGetMaxY(inWrap) > 0.0;
+        BOOL hitsBot = CGRectGetMaxY(inWrap) > botStartY && CGRectGetMinY(inWrap) < height;
+        if (!hitsTop && !hitsBot) return;
+        CGRect maskFrame = [view convertRect:wrapBounds fromView:_listWrap];
+        if (CGRectIsNull(maskFrame) || CGRectIsInfinite(maskFrame) || !isfinite(maskFrame.origin.y) || !isfinite(maskFrame.size.height) || maskFrame.size.height < 1.0) return;
+        CAGradientLayer *mask = isOurs ? (CAGradientLayer *)existing : nil;
+        if (!mask) {
+            mask = [CAGradientLayer layer];
+            mask.name = kSGREdgeFeatherMaskName;
+            mask.actions = @{@"bounds": NSNull.null, @"position": NSNull.null, @"locations": NSNull.null, @"colors": NSNull.null};
+            mask.colors = colors;
+            view.layer.mask = mask;
+        }
+        if (!CGRectEqualToRect(mask.frame, maskFrame)) mask.frame = maskFrame;
+        if (![mask.locations isEqualToArray:locations]) mask.locations = locations;
+        if (!active) active = [NSHashTable weakObjectsHashTable];
+        [active addObject:view];
+    };
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (UIView *cell in _list.visibleCells) applyToView(cell);
+    for (UIView *header in [_list visibleSupplementaryViewsOfKind:UICollectionElementKindSectionHeader]) applyToView(header);
+    for (UIView *prev in _maskedEdgeViews) {
+        if (!active || ![active containsObject:prev]) clearEdgeFeatherMaskOnView(prev);
+    }
+    _maskedEdgeViews = active;
+    [CATransaction commit];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     BOOL animFade = _hasPendingBottomFadeSpring;
@@ -2603,9 +2696,7 @@ static NSString *headerClearTitle(void) {
     CGRect wrapBounds = _listWrap.bounds;
     CGPoint targetPos = CGPointMake(CGRectGetMidX(wrapBounds), CGRectGetMinY(wrapBounds));
     if (!CGRectEqualToRect(_fade.bounds, wrapBounds) || fabs(_fade.position.x - targetPos.x) > 0.25 || fabs(_fade.position.y - targetPos.y) > 0.25 || fabs(_lastFadeHeight - height) > 0.25) {
-        CGFloat topEnd = MIN(0.5, (kFade * 0.5) / height);
-        CGFloat botStart = MAX(topEnd, 1.0 - kFade / height);
-        NSArray<NSNumber *> *targetLocations = @[@0, @(topEnd), @(botStart), @1];
+        NSArray<NSNumber *> *targetLocations = fadeLocationsForHeight(height);
         CGRect fromBounds = CGRectZero;
         CGPoint fromPos = CGPointZero;
         NSArray *fromLocations = nil;
@@ -2660,6 +2751,7 @@ static NSString *headerClearTitle(void) {
             _list.frame = listFrame;
         }
     }
+    if (_dragHidMask) [self updateEdgeFeatherMasks];
     if (insetsChanged) {
         if (_list.hasInteractiveMovement) {
             _needsSettleAfterDrag = YES;
@@ -2716,10 +2808,7 @@ static NSString *headerClearTitle(void) {
     if (!self.window) {
         if (_list.hasInteractiveMovement) [_list cancelInteractiveMovement];
         SGRPlayerSetQueueControlsHidden(NO, NO);
-        if (_dragHidMask) {
-            _dragHidMask = NO;
-            _listWrap.layer.mask = _fade;
-        }
+        [self restoreListMask];
         if (_editor.busy) _held = self;
         else [self unobserve];
         return;
@@ -2745,6 +2834,7 @@ static NSString *headerClearTitle(void) {
 }
 
 - (void)dealloc {
+    [self clearEdgeFeatherMasks];
     [_observed removePlayerQueueObserver:self];
 }
 
@@ -2910,7 +3000,13 @@ static BOOL lacks(SPTPlayerTrack *track) {
 
 // By a finger, VoiceOver, or a row held at the edge. UIKit moves the list as well, when a row or a heading turns out
 // taller than it had guessed.
+- (void)collectionView:(UICollectionView *)list didEndDisplayingSupplementaryView:(UICollectionReusableView *)view
+      forElementOfKind:(NSString *)elementKind atIndexPath:(NSIndexPath *)indexPath {
+    clearEdgeFeatherMaskOnView(view);
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
+    if (_dragHidMask) [self updateEdgeFeatherMasks];
     if (_placing || SGRPlayerQueueControlsHidden()) return;
     if (_list.hasInteractiveMovement) {
         _needsSettleAfterDrag = YES;
