@@ -797,7 +797,10 @@ static CGRect fullWidthRectInView(UIView *view, CGRect bounds) {
         __weak SGRQueueCell *weakSelf = self;
         [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.6
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{ if (weakSelf) weakSelf->_checkmark.transform = CGAffineTransformIdentity; }
+                         animations:^{
+                             SGRQueueCell *cell = weakSelf;
+                             if (cell) cell->_checkmark.transform = CGAffineTransformIdentity;
+                         }
                          completion:nil];
     } else {
         _checkmark.transform = CGAffineTransformIdentity;
@@ -2213,6 +2216,7 @@ static void configureEditPillBackdrop(UIButton *btn) {
 
     _titleLabel.font = headerTitleFont();
     _titleLabel.textColor = SGRPrimary();
+    _titleLabel.attributedText = nil;
     _titleLabel.text = title;
     _titleLabel.numberOfLines = large ? 2 : 1;
 
@@ -2805,11 +2809,9 @@ static const CGFloat kHeaderActionGap = 10.0;
     [cell setSelectedForEdit:(editingRow && [_selectedKeys containsObject:identifier]) animated:NO];
     cell.configurationUpdateHandler = ^(UICollectionViewCell *shown, UICellConfigurationState *state) {
         UIBackgroundConfiguration *ground = UIBackgroundConfiguration.clearConfiguration;
-        BOOL clearDrag = YES;
         BOOL dragging = state.cellDragState != UICellConfigurationDragStateNone;
-        if (clearDrag && shown.backgroundView) shown.backgroundView.backgroundColor = UIColor.clearColor;
-        BOOL tint = state.isHighlighted || (!clearDrag && dragging);
-        if (clearDrag && dragging) tint = NO;
+        if (shown.backgroundView) shown.backgroundView.backgroundColor = UIColor.clearColor;
+        BOOL tint = state.isHighlighted && !dragging;
         if (tint) ground.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
         shown.backgroundConfiguration = ground;
         if ([shown isKindOfClass:SGRQueueCell.class]) {
@@ -3360,10 +3362,9 @@ static BOOL isDJManagedKey(NSString *key) {
     [_source applySnapshot:snapshot animatingDifferences:edit && self.window && !SGRReduceMotion()];
     [self settle];
     _placing = YES;
-    if (kept) _list.contentOffset = CGPointMake(0, MAX(0, CGRectGetMinY([_list layoutAttributesForItemAtIndexPath:[_source indexPathForItemIdentifier:kept]].frame) - y));
-    else if (_scrolled && !edit && before.numberOfItems) _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
+    [self restoreScrollOffsetAfterSnapshotForKept:kept y:y from:from edit:edit hadItems:before.numberOfItems > 0];
     _placing = NO;
-    if (_editMode && !comes) {
+    if (_editMode && (!comes || [self editHeaderPart] == NSNotFound)) {
         [self setEditMode:NO animated:NO];
     } else if (_editMode) {
         [self fillHeaderOf:SGQueuePartQueued];
@@ -3442,10 +3443,9 @@ static BOOL isDJManagedKey(NSString *key) {
     [_source applySnapshot:snapshot animatingDifferences:edit && self.window && !SGRReduceMotion()];
     [self settle];
     _placing = YES;
-    if (kept) _list.contentOffset = CGPointMake(0, MAX(0, CGRectGetMinY([_list layoutAttributesForItemAtIndexPath:[_source indexPathForItemIdentifier:kept]].frame) - y));
-    else if (_scrolled && !edit && before.numberOfItems) _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
+    [self restoreScrollOffsetAfterSnapshotForKept:kept y:y from:from edit:edit hadItems:before.numberOfItems > 0];
     _placing = NO;
-    if (_editMode && !comes) {
+    if (_editMode && (!comes || [self editHeaderPart] == NSNotFound)) {
         [self setEditMode:NO animated:NO];
     } else if (_editMode) {
         [self fillHeaderOf:SGQueuePartQueued];
@@ -3471,6 +3471,16 @@ static BOOL isDJManagedKey(NSString *key) {
         return kept;
     }
     return nil;
+}
+
+- (void)restoreScrollOffsetAfterSnapshotForKept:(NSString *)kept y:(CGFloat)y from:(CGFloat)from edit:(BOOL)edit hadItems:(BOOL)hadItems {
+    if (kept) {
+        NSIndexPath *keptPath = [_source indexPathForItemIdentifier:kept];
+        UICollectionViewLayoutAttributes *keptAttrs = keptPath ? [_list layoutAttributesForItemAtIndexPath:keptPath] : nil;
+        if (keptAttrs) _list.contentOffset = CGPointMake(0, MAX(0, CGRectGetMinY(keptAttrs.frame) - y));
+    } else if (_scrolled && !edit && hadItems) {
+        _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
+    }
 }
 
 // What comes is at the top until the listener scrolls, with what played above it, out of sight.

@@ -2090,7 +2090,8 @@ BOOL SGRNowPlayingBarOpenPlayer(void) {
             });
             return YES;
         }
-        UIView *stop = (container.viewIfLoaded && [rootView isDescendantOfView:container.viewIfLoaded]) ? container.viewIfLoaded : rootView;
+        UIView *containerView = container.viewIfLoaded;
+        UIView *stop = (containerView && [rootView isDescendantOfView:containerView]) ? containerView : rootView;
         UIView *card = sg_card;
         UIView *artwork = sg_cardArtwork;
         CGPoint sample;
